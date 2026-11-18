@@ -12,7 +12,9 @@ concurrency:
 jobs:
   full-stack:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Full backend and browser suites alone have taken over two hours combined.
+    # Keep individual test deadlines unchanged; allow the complete release gate.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
