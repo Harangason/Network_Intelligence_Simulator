@@ -46,8 +46,19 @@ if (-not (Test-ReadablePath $Docker)) {
 if (-not $Docker) {
   throw "Docker CLI wurde nicht gefunden."
 }
+$ComposePrefix = @()
 if (-not (Test-ReadablePath $Compose)) {
-  throw "Docker Compose wurde nicht gefunden: $Compose"
+  # Kein eigenstaendiges Compose-Plugin am konfigurierten Pfad: "docker compose" verwenden.
+  $PreviousErrorAction = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  & $Docker compose version *> $null
+  $ComposeProbeExitCode = $LASTEXITCODE
+  $ErrorActionPreference = $PreviousErrorAction
+  if ($ComposeProbeExitCode -ne 0) {
+    throw "Docker Compose wurde nicht gefunden: $Compose"
+  }
+  $Compose = $Docker
+  $ComposePrefix = @("compose")
 }
 
 $env:AI_PROVIDER = [string]$Config.ai.active_provider
@@ -74,6 +85,8 @@ $env:MKL_NUM_THREADS = $NumericThreads
 $env:NUMEXPR_NUM_THREADS = $NumericThreads
 
 function Wait-DockerEngine {
+  # Docker schreibt bei gestoppter Engine nach stderr; das darf in Windows PowerShell 5.1 nicht abbrechen.
+  $ErrorActionPreference = "Continue"
   & $Docker info *> $DockerDiag
   if ($LASTEXITCODE -eq 0) {
     return
@@ -121,7 +134,9 @@ if (-not $HostMetricsReady) {
     throw "Python fuer die Windows-Hosttelemetrie wurde nicht gefunden."
   }
   Write-Host "Starte Windows-Hosttelemetrie..."
-  Start-Process -FilePath $HostPython -ArgumentList @($HostMetricsScript, "--port", $HostMetricsPort) -WorkingDirectory $Root -WindowStyle Hidden
+  $HostMetricsLog = Join-Path $env:TEMP "networkis-host-metrics.log"
+  $HostMetricsErr = Join-Path $env:TEMP "networkis-host-metrics.err.log"
+  Start-Process -FilePath $HostPython -ArgumentList @("`"$HostMetricsScript`"", "--port", $HostMetricsPort) -WorkingDirectory $Root -WindowStyle Hidden -RedirectStandardOutput $HostMetricsLog -RedirectStandardError $HostMetricsErr
   for ($i = 0; $i -lt 20; $i++) {
     Start-Sleep -Milliseconds 250
     try {
@@ -133,6 +148,10 @@ if (-not $HostMetricsReady) {
   }
 }
 if (-not $HostMetricsReady) {
+  if ($HostMetricsErr -and (Test-Path -LiteralPath $HostMetricsErr)) {
+    Write-Warning "Letzte Fehlerausgabe der Hosttelemetrie ($HostMetricsErr):"
+    Get-Content -LiteralPath $HostMetricsErr -Tail 15 -ErrorAction SilentlyContinue | ForEach-Object { Write-Warning $_ }
+  }
   throw "Windows-Hosttelemetrie ist auf Port $HostMetricsPort nicht erreichbar."
 }
 $env:NETWORKIS_HOST_METRICS_URL = "http://host.docker.internal:$HostMetricsPort/metrics"
@@ -170,7 +189,10 @@ Write-Host "Starte NetworkIS inklusive Engineering-Datenbank..."
 Push-Location $Root
 try {
   $ComposeArguments = @("-f", $ComposeFile)
+  $PreviousErrorAction = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
   $GpuRuntimeAvailable = ((& $Docker info --format "{{json .Runtimes}}" 2>$null) -match '"nvidia"')
+  $ErrorActionPreference = $PreviousErrorAction
   if ($GpuRuntimeAvailable -and $GpuComposeFile -and (Test-ReadablePath $GpuComposeFile)) {
     $ComposeArguments += @("-f", $GpuComposeFile)
     Write-Host "CUDA-Rechenpfad wird für NetworkIS aktiviert."
@@ -192,12 +214,16 @@ try {
   } else {
     # A restart reuses the exact installed artifact. Source edits enter production
     # only through a successful disposable release gate and its image receipt.
+    $PreviousErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     $InstalledImage = (& $Docker inspect NetworkIS --format "{{.Image}}" 2>$null)
-    if ($LASTEXITCODE -ne 0 -or -not $InstalledImage -or $InstalledImage -notmatch '^sha256:[a-f0-9]{64}$') {
+    $InspectExitCode = $LASTEXITCODE
+    $ErrorActionPreference = $PreviousErrorAction
+    if ($InspectExitCode -ne 0 -or -not $InstalledImage -or $InstalledImage -notmatch '^sha256:[a-f0-9]{64}$') {
       throw "Kein installiertes NetworkIS-Image gefunden. Zuerst scripts/run-release-gate.py ausfuehren, danach start-networkis.ps1 -ReleaseReceipt <receipt.json>."
     }
     $env:NETWORKIS_RELEASE_IMAGE = $InstalledImage
-    & $Compose @ComposeArguments up -d --no-build
+    & $Compose @ComposePrefix @ComposeArguments up -d --no-build
   }
   if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE

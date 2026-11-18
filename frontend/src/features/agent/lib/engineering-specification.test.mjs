@@ -269,7 +269,8 @@ import { readFileSync } from 'node:fs';
 test('complete requirements document recognizes named controller chapters without turning requirements into inventory', () => {
   const source = readFileSync(new URL('../../../../e2e/fixtures/document-intake-vehicle.txt', import.meta.url), 'utf8');
   assert.ok(source.length > 12000);
-  const result = extractEngineeringSpecification(source);
+  for (const options of [{}, { preview: true, sourceOnly: true }]) {
+  const result = extractEngineeringSpecification(source, {}, undefined, false, options);
   assert.equal(result.domain, 'automotive');
   assert.equal(engineeringDomainEvidence(source).domain, 'automotive');
   const controllers = result.chains.filter(chain => chain.device_type === 'ECU');
@@ -292,6 +293,7 @@ test('complete requirements document recognizes named controller chapters withou
   assert.equal(result.communicationSystemCounts.LIN, 1);
   assert.ok(result.communicationSystems.includes('CAN'));
   assert.ok(result.communicationSystems.includes('CAN_FD'));
+  }
 });
 
 test('device-type overviews remain unknown while separately declared actuator instances are retained', () => {
@@ -1874,4 +1876,76 @@ test('structured request preview still recognizes explicit nonautomotive devices
   assert.notEqual(preview.documentReviewRequired, true);
   assert.deepEqual([...new Set(preview.chains.map(chain => chain.hardware_name))].sort(), ['Encoder1', 'PLC1']);
   assert.ok(preview.chains.every(chain => chain.interface_type === 'EtherCAT'));
+});
+
+
+test('wizard source-only preview never enables example templates from source prose or embedded mode lines', () => {
+  for (const marker of ['Beispielprojekt', 'Musterprojekt', 'Skalierungsziel', '- Generierungsmodus: EXAMPLE_PROJECT', 'per Wizard-Uebernehmen bestaetigt']) {
+    const source = `${marker}\nIndustrie: Automotive\n- 3 ECUs\n- 4 Sensoren\n- 5 Aktoren`;
+    const preview = extractEngineeringSpecification(source, {}, 'automotive', false, { preview: true, sourceOnly: true });
+    assert.deepEqual(preview.chains, [], marker);
+    assert.equal(preview.targetCounts.ecus, 3, marker);
+    assert.equal(preview.targetCounts.sensors, 4, marker);
+    assert.equal(preview.targetCounts.actuators, 5, marker);
+  }
+});
+
+test('source-only structured text retains declared scope without enabling example templates', () => {
+  for (const heading of ['# Verbindliche Anlage', '# Beispielprojekt Montage']) {
+    const source = `${heading}\n## Systemumfang\n- 3 ECUs\n- 4 Sensoren\n- 5 Aktoren`;
+    const preview = extractEngineeringSpecification(source, {}, 'industrial_automation', false, { preview: true, sourceOnly: true });
+    assert.equal(preview.interfaceType, 'Other');
+    assert.deepEqual(preview.chains, []);
+    assert.equal(preview.targetCounts.ecus, 3);
+    assert.equal(preview.domain, 'industrial_automation');
+  }
+});
+
+
+test('source-only vehicle preview accepts reviewed camera quantities and retains unresolved source groups', () => {
+  const source = readFileSync(new URL('../../../../e2e/fixtures/document-intake-vehicle.txt', import.meta.url), 'utf8');
+  const camera = documentDeviceQuestions(source).find(question => question.label === 'Kamera');
+  assert.ok(camera);
+  const equipment = reviewDocumentEquipment(source, null, { [camera.id]: '2' }, true);
+  const preview = extractEngineeringSpecification(`${source}\n- Dokument-Geräte: ${JSON.stringify(equipment)}`, {}, undefined, false, { preview: true, sourceOnly: true });
+  assert.notEqual(preview.documentReviewRequired, true);
+  assert.equal(preview.targetCounts.ecus, 5);
+  assert.equal(preview.targetCounts.sensors, 2);
+  assert.equal(preview.targetCounts.actuators, 0);
+  assert.deepEqual(preview.chains.filter(chain => chain.device_type === 'SensorController').map(chain => chain.hardware_name), ['Kamera1', 'Kamera2']);
+  assert.ok(preview.unresolvedInventoryGroups.some(finding => finding.includes('IMU')));
+  assert.ok(preview.unresolvedInventoryGroups.some(finding => finding.includes('Radar')));
+  assert.ok(preview.chains.filter(chain => chain.device_type === 'SensorController').every(chain => chain.configuration.document_equipment_evidence.minimum === true));
+});
+
+test('reviewed aggregate source totals remain planning requirements instead of anonymous singleton participants', () => {
+  const rows = [['**50 Funktions-ECUs**','CONTROLLER',50], ['**100 Sensoren**','SENSOR',100],
+    ['**100 Aktuatoren**','ACTUATOR',100], ['Zentrales Gateway','GATEWAY',1], ['Temperatursensor','SENSOR',3]];
+  const source = rows.map(([name]) => name).join('\n');
+  const facts = rows.map(([name,role,quantity]) => ({name,role,quantity,kind:'INSTANCE',source_quote:name}));
+  const equipment = reviewDocumentEquipment(source, {source_sha256:'a'.repeat(64),source_chars:source.length,
+    source_name:'Anforderungen',interpretation:{components:facts,technologies:[]}}, {}, false);
+  for (const industry of ['automotive','industrial_automation']) {
+    const preview = extractEngineeringSpecification(`${source}\n- Dokument-Geräte: ${JSON.stringify(equipment)}`, {}, industry, false, {preview:true,sourceOnly:true});
+    assert.equal(preview.sourcePlanningRequired, true);
+    assert.deepEqual(preview.targetCounts, {ecus:50,sensors:100,actuators:100,gateways:1,explicit:true});
+    assert.equal(preview.chains.length, 4);
+    assert.ok(preview.chains.every(chain => !/\*\*|Funktions-ECUs|100/.test(chain.hardware_name)));
+    assert.deepEqual(preview.chains.filter(chain => chain.device_type === 'SensorController').map(chain => chain.hardware_name),
+      ['Temperatursensor1','Temperatursensor2','Temperatursensor3']);
+    assert.equal(equipment.devices.length,5);
+    assert.deepEqual(equipment.facts,facts);
+  }
+});
+
+test('separate source count groups retain their combined required scope without fabricated identities', () => {
+  const source = '# Anlage A\n2 Sensoren\n# Anlage B\n3 Sensoren';
+  const facts = [2,3].map((quantity,index) => ({name:`${quantity} Sensoren`,kind:'INSTANCE',role:'SENSOR',quantity,
+    source_quote:`${quantity} Sensoren`,source_context:[`Anlage ${index ? 'B' : 'A'}`]}));
+  const equipment = reviewDocumentEquipment(source, {source_sha256:'b'.repeat(64),source_chars:source.length,
+    source_name:'Zwei Anlagen',interpretation:{components:facts,technologies:[]}}, {}, false);
+  const preview = extractEngineeringSpecification(source+'\n- Dokument-Geräte: '+JSON.stringify(equipment), {}, 'industrial_automation', false, {preview:true,sourceOnly:true});
+  assert.equal(preview.targetCounts.sensors,5);
+  assert.deepEqual(preview.chains,[]);
+  assert.equal(preview.sourcePlanningRequired,true);
 });

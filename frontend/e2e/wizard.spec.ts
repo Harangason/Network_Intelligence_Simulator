@@ -1,4 +1,4 @@
-import { expectIntakeStartReady, startReviewedIntake } from './support/wizard-intake';
+import { expectIntakeStartReady, expectPrestartOverview, startReviewedIntake } from './support/wizard-intake';
 import { test, expect, type Page } from 'playwright/test';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -618,6 +618,10 @@ test('new small wizard traverses all nine stages and survives reload/restart @sm
     const submit = dialog.locator('.eng-agent-questionnaire-head').getByRole('button');
     await expect(submit).toBeEnabled();
     const name = await submit.innerText();
+    if (name === 'Auftrag starten') {
+      await expectPrestartOverview(dialog);
+      await testInfo.attach('prestart-overview', { body: await dialog.screenshot(), contentType: 'image/png' });
+    }
     await submit.click();
     if (name === 'Auftrag starten') break;
     if (step === 9) throw new Error('Questionnaire did not offer submit.');

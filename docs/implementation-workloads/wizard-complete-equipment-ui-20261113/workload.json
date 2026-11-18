@@ -1,0 +1,311 @@
+{
+  "goal_id": "wizard-complete-equipment-ui-20261113",
+  "kind": "repair",
+  "repository": "I:\\PycharmProjects\\My_first_Network_Simulator",
+  "modify_code": true,
+  "allow_repair": true,
+  "required_outcomes": [
+    "full_equipment_ui",
+    "source_review_preserved",
+    "neu9_regression",
+    "verified_production_delivery"
+  ],
+  "validation_requirements": [
+    "typecheck",
+    "frontend_tests",
+    "release_gate",
+    "production_verification"
+  ],
+  "revision_before": {
+    "frontend/src/features/agent/ui/agent-chat-core.tsx": "a51f68b22f1e71b904b6ebeff94a7d701792dd1c58f6106beb48d73a52813e9f",
+    "frontend/e2e/document-intake.spec.ts": "56a1574b97f17aa4daf693c3d1745ebb66e8fa5fb2889310323376e1ee2519fc",
+    "docs/WIZARD_EXECUTION_CONTRACT.md": "1a5c55c9df4cfe0bdb8e5ca1a161046addc5522420702e64db1838ded449e608",
+    "docs/WIZARD_RELEASE_GATE.md": "177f0cdffe946c8235d29a247504f2507d81053383f4f8a08d8baef494a4339f"
+  },
+  "repair": {
+    "owner": "PROJECT_PRODUCT",
+    "root_cause": "Equipment JSX uses documentReviewRequired as an exclusive replacement for the complete equipment step. Native function list also disappears when no reviewed facts exist.",
+    "first_failing_layer": "frontend equipment rendering",
+    "reproduction": "User neu 9 screenshot shows scope-only replacement; source conditional confirmed.",
+    "evidence": [
+      {
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\requirements.txt",
+        "sha256": "ae0d174e93c1f113eadf5dffec8bca519ab891fe1267d527a2dc166224aacbec"
+      }
+    ],
+    "affected_files": [
+      "frontend/src/features/agent/ui/agent-chat-core.tsx",
+      "frontend/e2e/document-intake.spec.ts",
+      "docs/WIZARD_EXECUTION_CONTRACT.md",
+      "docs/WIZARD_RELEASE_GATE.md"
+    ],
+    "weaken_assertions_to_pass": false,
+    "acceptance_criteria": [
+      "neu 9 raw source displays complete equipment and function sections",
+      "document review can be initiated and adopted from equipment step",
+      "unreviewed source remains blocked and produces no fabricated devices",
+      "exact tested image delivered"
+    ],
+    "targeted_tests": [
+      "frontend/e2e/document-intake.spec.ts",
+      "frontend/src/features/agent/lib/engineering-specification.test.mjs"
+    ]
+  },
+  "delivery": {
+    "decision": "YES",
+    "authorization": "Standing AGENTS.md production authorization; concrete wizard correction task",
+    "target": "canonical NetworkIS stack",
+    "tested_version": "sha256:45e523960f93296968294cd15c4681b0d9a36985627d702cd117132f30391cf0",
+    "running_version": "sha256:45e523960f93296968294cd15c4681b0d9a36985627d702cd117132f30391cf0",
+    "checks": {
+      "release": {
+        "status": "PASSED",
+        "evidence": [
+          {
+            "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-48daad0fe21d\\9f649b9d61f9\\receipt.json",
+            "sha256": "b9f45525d86e468803cab73244c510a1d6c99c6459fa3654f50e03f49410f90d"
+          },
+          {
+            "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\production-verification.json",
+            "sha256": "fae045af56b56aa1ce0f371fa5a884b8aa3a96428eb07e939b36802340de1c19"
+          },
+          {
+            "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\production-ui.jpg",
+            "sha256": "46900dedd6895e59ab2c1a9ef30e9329c4987038e9b0744845f8f9512faaa7ca"
+          }
+        ]
+      },
+      "deployment": {
+        "status": "PASSED",
+        "evidence": [
+          {
+            "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-48daad0fe21d\\9f649b9d61f9\\receipt.json",
+            "sha256": "b9f45525d86e468803cab73244c510a1d6c99c6459fa3654f50e03f49410f90d"
+          },
+          {
+            "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\production-verification.json",
+            "sha256": "fae045af56b56aa1ce0f371fa5a884b8aa3a96428eb07e939b36802340de1c19"
+          },
+          {
+            "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\production-ui.jpg",
+            "sha256": "46900dedd6895e59ab2c1a9ef30e9329c4987038e9b0744845f8f9512faaa7ca"
+          }
+        ]
+      },
+      "health": {
+        "status": "PASSED",
+        "evidence": [
+          {
+            "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-48daad0fe21d\\9f649b9d61f9\\receipt.json",
+            "sha256": "b9f45525d86e468803cab73244c510a1d6c99c6459fa3654f50e03f49410f90d"
+          },
+          {
+            "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\production-verification.json",
+            "sha256": "fae045af56b56aa1ce0f371fa5a884b8aa3a96428eb07e939b36802340de1c19"
+          },
+          {
+            "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\production-ui.jpg",
+            "sha256": "46900dedd6895e59ab2c1a9ef30e9329c4987038e9b0744845f8f9512faaa7ca"
+          }
+        ]
+      },
+      "functional": {
+        "status": "PASSED",
+        "evidence": [
+          {
+            "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-48daad0fe21d\\9f649b9d61f9\\receipt.json",
+            "sha256": "b9f45525d86e468803cab73244c510a1d6c99c6459fa3654f50e03f49410f90d"
+          },
+          {
+            "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\production-verification.json",
+            "sha256": "fae045af56b56aa1ce0f371fa5a884b8aa3a96428eb07e939b36802340de1c19"
+          },
+          {
+            "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\production-ui.jpg",
+            "sha256": "46900dedd6895e59ab2c1a9ef30e9329c4987038e9b0744845f8f9512faaa7ca"
+          }
+        ]
+      }
+    }
+  },
+  "completion_status": "COMPLETED",
+  "files_changed": [
+    "frontend/src/features/agent/ui/agent-chat-core.tsx",
+    "frontend/e2e/document-intake.spec.ts",
+    "docs/WIZARD_EXECUTION_CONTRACT.md",
+    "docs/WIZARD_RELEASE_GATE.md"
+  ],
+  "files_inspected": [
+    "frontend/src/features/agent/ui/agent-chat-core.tsx",
+    "frontend/e2e/document-intake.spec.ts",
+    "docs/WIZARD_EXECUTION_CONTRACT.md",
+    "docs/WIZARD_RELEASE_GATE.md",
+    "frontend/AGENTS.md",
+    "docs/WIZARD_EXECUTION_CONTRACT.md",
+    "docs/WIZARD_RELEASE_GATE.md"
+  ],
+  "before": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\before\\frontend\\src\\features\\agent\\ui\\agent-chat-core.tsx",
+      "sha256": "5c120cdf44cf67c00f9457fd54de4e15e692aaea5bef74374e4b318589f610fa"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\before\\frontend\\e2e\\document-intake.spec.ts",
+      "sha256": "5c0579ffb6cb4dfe25f6f51f9a000cad7664eb8d1fbeed4c544d0d7cd1bf6b9a"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\before\\docs\\WIZARD_EXECUTION_CONTRACT.md",
+      "sha256": "fae787a2b02864a5bedbf189aefc0f267847a38d4b41555f73f5a726c24fea2c"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\before\\docs\\WIZARD_RELEASE_GATE.md",
+      "sha256": "a363a55310af491d54c1c84b4162a7f0a0745f9ed5dd3ed19f68f06b3d56cf17"
+    }
+  ],
+  "after": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\after\\frontend\\src\\features\\agent\\ui\\agent-chat-core.tsx",
+      "sha256": "d00af3e33164b43596e1c151690f423eaf302405445aefe0b46869c3a2f1bbf7"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\after\\frontend\\e2e\\document-intake.spec.ts",
+      "sha256": "56a1574b97f17aa4daf693c3d1745ebb66e8fa5fb2889310323376e1ee2519fc"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\after\\docs\\WIZARD_EXECUTION_CONTRACT.md",
+      "sha256": "1a5c55c9df4cfe0bdb8e5ca1a161046addc5522420702e64db1838ded449e608"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\after\\docs\\WIZARD_RELEASE_GATE.md",
+      "sha256": "177f0cdffe946c8235d29a247504f2507d81053383f4f8a08d8baef494a4339f"
+    }
+  ],
+  "diff": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\implementation.diff",
+      "sha256": "83e415970358333ef3a2fc8b35fc3d27c5bba23311d13c0a562ee4d0ee9f186a"
+    }
+  ],
+  "outcomes": {
+    "full_equipment_ui": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\report.md",
+          "sha256": "08f5fd015f720f3cd8f73ac4e129c2d6449163ed52eb6148200a0d771808e583"
+        },
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-48daad0fe21d\\9f649b9d61f9\\browser-e2e.log",
+          "sha256": "406ed4f0233bac1f801a4d51dfedb7b550ee6d67ce3c039c3acd318d645f944b"
+        },
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\production-verification.json",
+          "sha256": "fae045af56b56aa1ce0f371fa5a884b8aa3a96428eb07e939b36802340de1c19"
+        }
+      ]
+    },
+    "source_review_preserved": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\report.md",
+          "sha256": "08f5fd015f720f3cd8f73ac4e129c2d6449163ed52eb6148200a0d771808e583"
+        },
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-48daad0fe21d\\9f649b9d61f9\\browser-e2e.log",
+          "sha256": "406ed4f0233bac1f801a4d51dfedb7b550ee6d67ce3c039c3acd318d645f944b"
+        },
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\production-verification.json",
+          "sha256": "fae045af56b56aa1ce0f371fa5a884b8aa3a96428eb07e939b36802340de1c19"
+        }
+      ]
+    },
+    "neu9_regression": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\report.md",
+          "sha256": "08f5fd015f720f3cd8f73ac4e129c2d6449163ed52eb6148200a0d771808e583"
+        },
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-48daad0fe21d\\9f649b9d61f9\\browser-e2e.log",
+          "sha256": "406ed4f0233bac1f801a4d51dfedb7b550ee6d67ce3c039c3acd318d645f944b"
+        },
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\production-verification.json",
+          "sha256": "fae045af56b56aa1ce0f371fa5a884b8aa3a96428eb07e939b36802340de1c19"
+        }
+      ]
+    },
+    "verified_production_delivery": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\report.md",
+          "sha256": "08f5fd015f720f3cd8f73ac4e129c2d6449163ed52eb6148200a0d771808e583"
+        },
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-48daad0fe21d\\9f649b9d61f9\\browser-e2e.log",
+          "sha256": "406ed4f0233bac1f801a4d51dfedb7b550ee6d67ce3c039c3acd318d645f944b"
+        },
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\production-verification.json",
+          "sha256": "fae045af56b56aa1ce0f371fa5a884b8aa3a96428eb07e939b36802340de1c19"
+        }
+      ]
+    }
+  },
+  "validations": {
+    "typecheck": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-48daad0fe21d\\9f649b9d61f9\\typecheck.log",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-48daad0fe21d\\9f649b9d61f9\\receipt.json",
+          "sha256": "b9f45525d86e468803cab73244c510a1d6c99c6459fa3654f50e03f49410f90d"
+        }
+      ]
+    },
+    "frontend_tests": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-48daad0fe21d\\9f649b9d61f9\\frontend-tests.log",
+          "sha256": "2156084e332a1e23cc02e81c471473dc723372ee4687f6ae7e3532b26fc0edf3"
+        }
+      ]
+    },
+    "release_gate": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-48daad0fe21d\\9f649b9d61f9\\receipt.json",
+          "sha256": "b9f45525d86e468803cab73244c510a1d6c99c6459fa3654f50e03f49410f90d"
+        }
+      ]
+    },
+    "production_verification": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\production-verification.json",
+          "sha256": "fae045af56b56aa1ce0f371fa5a884b8aa3a96428eb07e939b36802340de1c19"
+        },
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\production-ui.jpg",
+          "sha256": "46900dedd6895e59ab2c1a9ef30e9329c4987038e9b0744845f8f9512faaa7ca"
+        },
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-complete-equipment-ui-20261113\\production-ui.txt",
+          "sha256": "fa8b650fef720e54ad1798a98c9e99c65502c462bf5715d61bd8074a1552a480"
+        }
+      ]
+    }
+  },
+  "remaining_findings": [],
+  "unresolved_decisions": []
+}

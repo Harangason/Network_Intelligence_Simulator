@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { extractEngineeringSpecification, expandEngineeringSignalModel, applyIndustryGenerationPath,
   packEngineeringChains, reconcileConfirmedGraphDevices, applyConfirmedClusterGraph, readDocumentReferenceDesign } from './engineering-specification.ts';
 import { documentFactIdentity } from './document-clarification.ts';
+import { buildEquipmentClusters } from './equipment-clustering.ts';
 const sha = text => createHash('sha256').update(text).digest('hex');
 function example() {
   const source = 'Controller\nSensor\nAktor\nRegelung\nDiagnose\nREQ-001: Erhalten';
@@ -77,4 +78,29 @@ test('compiler refuses source loss, unknown wire technology and implicit group a
     assert.throws(()=>extractEngineeringSpecification(ex.prompt()),undefined,mutation);
   }
   assert.equal(readDocumentReferenceDesign('No accepted design'),undefined);
+});
+
+test('reviewed source plan restores functional branches and I/O ownership despite contrary project history', () => {
+  const ex = example();
+  ex.design.proposal.devices[0].name = 'Motorsteuerung';
+  ex.design.proposal.devices[1].name = 'Druckmessung';
+  ex.design.proposal.devices[2].name = 'Stellventil';
+  ex.design.proposal.devices.push({id:'BODY',name:'BodyControl',kind:'CONTROLLER',quantity:1,
+    source_fact_ids:[ex.ids[0]],rationale:'Geprüfter zweiter Funktionscontroller'});
+  const original = JSON.stringify(ex.design);
+  const spec = extractEngineeringSpecification('- Generierungsmodus: REAL_PROJECT\n' + ex.prompt(), {}, 'automotive', false, {preview:true,sourceOnly:true});
+  const clusters = buildEquipmentClusters(spec.chains, [{id:'can_fd',label:'CAN-FD',count:1}], 'automotive',
+    [{endpoint_name:'Druckmessung',controller_name:'BodyControl',confidence:1,reason:'Frühere andere Anlage'}]);
+  const motor = clusters.flatMap(cluster => cluster.controllers).find(branch => branch.name === 'Motorsteuerung');
+  assert.deepEqual(motor.sensors.map(leaf => leaf.name), ['Druckmessung']);
+  assert.deepEqual(motor.actuators.map(leaf => leaf.name), ['Stellventil']);
+  assert.match(motor.sensors[0].reason, /geprüften Geräteplan/);
+  assert.deepEqual(motor.functions.map(fn => fn.name).sort(), ['Motorsteuerung_Diagnose','Motorsteuerung_Regelung']);
+  assert.equal(clusters.flatMap(cluster => cluster.unassigned).length, 0);
+  assert.equal(clusters.reduce((n,cluster) => n + cluster.devices.length,0), 4);
+  assert.ok(clusters.every(cluster => !/Systemgruppe/.test(cluster.label)));
+  assert.equal(clusters.find(cluster => cluster.controllers.some(branch => branch.name === 'Motorsteuerung')).label, 'Antriebsstrang');
+  assert.equal(clusters.find(cluster => cluster.controllers.some(branch => branch.name === 'BodyControl')).label, 'Karosserie / Komfort');
+  assert.equal(JSON.stringify(ex.design), original);
+  assert.ok(spec.chains.every(chain => chain.configuration.design_evidence === 'REFERENCE_ASSUMPTION'));
 });

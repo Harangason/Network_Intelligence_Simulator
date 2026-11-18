@@ -19,6 +19,41 @@ def codec_case():
     return prepared, target, full, value, schema, codec, compact
 
 
+@pytest.mark.parametrize('purpose', [None, 'Temperature measurement.', 'x' * 240])
+def test_private_inventory_purpose_accepts_null_and_concise_native_decisions(purpose):
+    prepared, target, _, _, schema, codec, compact = codec_case()
+    original = deepcopy(prepared)
+    for row in compact['inventory_choices'].values():
+        row['purpose'] = purpose
+    Draft202012Validator(schema).validate(compact)
+    restored = r._reference_expand_inventory_choices([], compact['inventory_choices'],
+        inventory_target=target, inventory_codec=codec)
+    assert len(restored) == 8
+    assert all(row['purpose'] == purpose for row in restored)
+    assert prepared == original  # The full source/catalog is not shortened.
+
+
+@pytest.mark.parametrize('purpose', ['x' * 241,
+    'Battery Status: indirekt beeinflussbar; Fault Level: LOW; ' * 172])
+def test_private_inventory_decoder_rejects_purpose_repetition_before_output_limit(purpose):
+    _, _, _, _, schema, _, compact = codec_case()
+    next(iter(compact['inventory_choices'].values()))['purpose'] = purpose
+    with pytest.raises(ValidationError):
+        Draft202012Validator(schema).validate(compact)
+
+
+def test_private_purpose_bound_does_not_shrink_public_review_contract():
+    from backend.nis.agent.orchestration.project_intake import ReferenceDevice
+    _, _, _, value, _, _, _ = codec_case()
+    row = deepcopy(next(iter(value['inventory_choices'].values())))
+    row.pop('choice_kind')
+    row['purpose'] = 'x' * 500
+    assert ReferenceDevice.model_validate(row).purpose == row['purpose']
+    row['purpose'] += 'x'
+    with pytest.raises(ValueError):
+        ReferenceDevice.model_validate(row)
+
+
 def test_native_wire_omits_only_offered_constants_and_restores_exact_public_rows():
     prepared, target, full, value, schema, codec, compact = codec_case()
     Draft202012Validator(schema).validate(compact)

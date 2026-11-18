@@ -120,6 +120,19 @@ Prüfumfang, bekannte Grenzen und reproduzierbare Tests:
   vor Endlosschleifen, ungebremster Objekterzeugung und zu großen
   Laufzeit-Eventmengen.
 
+### So startest du NetworkIS
+
+| Ziel | Startweg |
+| --- | --- |
+| Nutzen, ohne Code zu ändern (empfohlen) | `.\start-networkis.bat` (Docker, siehe Abschnitt Docker-Start) |
+| Entwickeln und Code-Änderungen sofort sehen | `.\start-networkis-local-ai.bat` |
+| Geänderten Code geprüft ausliefern | `python scripts/release-and-deploy.py` |
+
+Der Docker-Start verwendet das bereits installierte Image. Existiert noch keines,
+muss einmalig `python scripts/run-release-gate.py` laufen (vollständige Prüfung,
+dauert länger). `.env.local` ist optional und wird nur für Cloud-Schlüssel gebraucht;
+eine Vorlage steht in `.env.example`.
+
 Erstinstallation:
 
 ```powershell
@@ -152,7 +165,7 @@ weil sonst Workflow, "Neu" und Engineering-Daten ohne Backend/DB instabil
 werden.
 
 Der Launcher prüft, ob Ollama unter `http://127.0.0.1:11434` erreichbar und das
-Modell `qwen3.8:27b` installiert ist. Der Engineering-Chat läuft über den Python
+Modell `llama3.1:8b` installiert ist. Der Engineering-Chat läuft über den Python
 Agent Core und echte MCP-Aufrufe. Das lokale Modell wird durch `LOCAL_AI_MODEL`
 bestimmt. Die empfohlenen Ressourcenvariablen stehen in
 `runtime-performance.env.example`. Standardmäßig nutzt das Backend 16

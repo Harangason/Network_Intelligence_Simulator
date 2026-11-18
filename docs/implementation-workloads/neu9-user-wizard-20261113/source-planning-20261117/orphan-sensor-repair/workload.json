@@ -1,0 +1,129 @@
+{
+  "goal_id": "neu9-source-orphan-sensors-20261117",
+  "kind": "repair",
+  "repository": "I:\\PycharmProjects\\My_first_Network_Simulator",
+  "modify_code": true,
+  "allow_repair": true,
+  "status": "VALIDATING",
+  "revision_before": {
+    "frontend/src/features/agent/ui/agent-chat-core.tsx": "a7f98b83b5c50609a4c34a9c8ddc9cd5efec9249a6db5ff9eb8b3007f88f4c45",
+    "frontend/e2e/document-intake.spec.ts": "028d87abdc14b2710c90be56e8a4be677b2d5c17b966f70aef9fc21cb837183a"
+  },
+  "before": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\orphan-sensor-repair\\before\\frontend\\src\\features\\agent\\ui\\agent-chat-core.tsx",
+      "sha256": "a7f98b83b5c50609a4c34a9c8ddc9cd5efec9249a6db5ff9eb8b3007f88f4c45"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\orphan-sensor-repair\\before\\frontend\\e2e\\document-intake.spec.ts",
+      "sha256": "028d87abdc14b2710c90be56e8a4be677b2d5c17b966f70aef9fc21cb837183a"
+    }
+  ],
+  "required_outcomes": [
+    "source_totals_do_not_invent_sensor_rows",
+    "accepted_named_sensors_and_manual_intake_preserved",
+    "exact_verified_production_delivery"
+  ],
+  "validation_requirements": [
+    "typecheck",
+    "frontend_regressions",
+    "browser_source_lifecycle",
+    "complete_release_gate",
+    "production_identity_and_controls"
+  ],
+  "repair": {
+    "owner": "PROJECT_PRODUCT",
+    "first_failing_layer": "Wizard sensorRows derivation after canonical source-only extraction",
+    "reproduction": "Native neu9 adopts78facts with100sensor target count; chains remain empty while pending source plan, but UI displays Sensor1 through Sensor100 and orphan measurement fields.",
+    "root_cause": "sensorRows uses target equipmentCounts.sensors even when sourcePlanningRequired. This recreates anonymous devices after the source-only extractor correctly preserved counts without identities.",
+    "evidence": [
+      {
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\native-before-source-plan.txt",
+        "sha256": "5ad754683b77b785f65b0a77062ae2b1c69b9ef46cbce94f8ff4e43cf21e1fb1"
+      }
+    ],
+    "affected_files": [
+      "frontend/src/features/agent/ui/agent-chat-core.tsx",
+      "frontend/e2e/document-intake.spec.ts"
+    ],
+    "acceptance_criteria": [
+      "No placeholder measurement controls from aggregate source quantities while a source plan is required.",
+      "Known named sensors remain visible; after explicit plan acceptance named I/O and function clusters remain available.",
+      "Ordinary manual intake retains its established guided count workflow."
+    ],
+    "targeted_tests": [
+      "source totals automatically reach a reviewable plan and named I/O clusters @document-contract",
+      "existing manual sensor and engineering specification tests"
+    ],
+    "weaken_assertions_to_pass": false
+  },
+  "foundation_bindings": {
+    "identity_scope": "Existing project-bound plannedEquipment identities; no persistence or authorization changes.",
+    "source_revision": "Existing sourceOnly and sourcePlanningRequired remain authoritative. No source editing or inference changes.",
+    "commands_rights_audit": "Read-only UI derivation; no new writes, commands, permissions, or audit event type.",
+    "retry_persistence": "Existing plan retry and durable reference design remain unchanged; prestart recovery finding tracked separately.",
+    "failure_unknown": "Counts remain targets, missing identities remain open; no invented sensor measurements.",
+    "operation_recovery": "Normal exact-image release gate and rollback apply."
+  },
+  "unresolved_decisions": [],
+  "remaining_findings": [],
+  "files_changed": [
+    "frontend/src/features/agent/ui/agent-chat-core.tsx",
+    "frontend/e2e/document-intake.spec.ts"
+  ],
+  "after": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\orphan-sensor-repair\\after\\frontend\\src\\features\\agent\\ui\\agent-chat-core.tsx",
+      "sha256": "26455830826784126ce47aeabfd2bc596c11603e0032af7c510cc9460c6950ee"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\orphan-sensor-repair\\after\\frontend\\e2e\\document-intake.spec.ts",
+      "sha256": "e5213c06b8c7c9dacc497fde7ca4baba1148d9fdef4bac9f9d93b5b04893420b"
+    }
+  ],
+  "diff": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\orphan-sensor-repair\\repair.patch",
+      "sha256": "fb77a315086b9aecac5d2de3edab848a514dc34fc8cd064e5f88f2a4cdb42f6e"
+    }
+  ],
+  "tests": {
+    "frontend": "738 PASS across standard733 and additional5 runtime-chart-data cases discovered by the complete release gate; browser lifecycle not yet run",
+    "typecheck": "PASS"
+  },
+  "validations": {
+    "typecheck": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\orphan-sensor-repair\\typecheck.log",
+          "sha256": "ac68ddebed8e966d1ec1b44bd6f6f7a92ea0e5f1889a0897c93039432164437c"
+        }
+      ]
+    },
+    "frontend_regressions": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\orphan-sensor-repair\\frontend-tests.log",
+          "sha256": "66092bf394ee748183ecd737832a2ef8b9872110e87f5724fb003f08f0f7ad83"
+        },
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\orphan-sensor-repair\\frontend-results-tests.log",
+          "sha256": "cd3146b8d3a624fb0dcd0768f27835b876ccafe51c610a85e786060ba597566f"
+        }
+      ]
+    }
+  },
+  "delivery": {
+    "status": "PENDING_RELEASE_IMAGE_SLOT",
+    "authorization": "Standing exact verified production delivery remains authorized; deletion of additional historical PASS image is awaiting explicit user answer.",
+    "current_production_image": "sha256:5632fc5d2807ce11641595e298c26361039eed499a23d63a20b1053aa11ce085",
+    "new_repair_deployed": false,
+    "archive_candidate": "networkis:candidate-952edd277e95",
+    "archive": "F:\\CodexOrdner\\NIS-Archive\\historical-candidates\\952edd277e95\\image.tar",
+    "archive_sha256": "a099323e30a566456832a448e037680b4d1cd0e4205115a16893c10ba42ba76b",
+    "image_count": 100,
+    "next": "Continue actual native neu9, bundle verified repairs, complete exact release gate; no additional deletion without approval."
+  }
+}

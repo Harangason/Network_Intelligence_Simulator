@@ -97,3 +97,36 @@ def test_loaded_contract_identity_does_not_follow_later_disk_edits(monkeypatch):
     identity = b.contract_source_hash()
     monkeypatch.setattr(b.Path, 'read_bytes', lambda _: b'changed file, not loaded code')
     assert b.contract_source_hash() == identity
+
+
+def test_llama_count_uses_bound_native_render_and_completion_special_tokens(monkeypatch):
+    original = request()
+    original['descriptor']['renderer'] = h.LLAMA_CONTRACT
+    binding = (original['descriptor'], 'a' * 64, 131072, 12345)
+    monkeypatch.setattr(h, '_binding', lambda _: binding)
+    calls = []
+    prompt = '<header>Full source µ<assistant>'
+    def native(port, endpoint, data=None):
+        calls.append((port, endpoint))
+        if endpoint == 'api/chat':
+            assert port == 11434 and data['_debug_render_only'] is True
+            assert data['truncate'] is False and data['messages'] == original['messages']
+            return {'model': original['model'], '_debug_info': {'rendered_template': prompt}}
+        assert port == 12345 and endpoint == 'tokenize'
+        assert data == {'content': prompt, 'add_special': True}
+        return {'tokens': [128000, 1, 2, 3]}
+    monkeypatch.setattr(h, '_http', native)
+    proof = h.count_chat(original)
+    assert proof['contract'] == h.LLAMA_CONTRACT and proof['input_tokens'] == 4
+    assert calls == [(11434, 'api/chat'), (12345, 'tokenize')]
+
+
+def test_llama_unavailable_binding_never_calls_render_or_loads_model(monkeypatch):
+    original = request()
+    original['descriptor']['renderer'] = h.LLAMA_CONTRACT
+    def unavailable(_):
+        raise ValueError('Requested model is not the loaded immutable model')
+    monkeypatch.setattr(h, '_binding', unavailable)
+    monkeypatch.setattr(h, '_http', lambda *a: pytest.fail('No render/load before binding'))
+    with pytest.raises(ValueError, match='not the loaded'):
+        h.count_chat(original)

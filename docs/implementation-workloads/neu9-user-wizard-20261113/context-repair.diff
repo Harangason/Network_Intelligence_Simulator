@@ -1,0 +1,301 @@
+diff --git a/backend/nis/agent/orchestration/host_tokenizer.py b/backend/nis/agent/orchestration/host_tokenizer.py
+index d019182d..47d913e4 100644
+--- a/backend/nis/agent/orchestration/host_tokenizer.py
++++ b/backend/nis/agent/orchestration/host_tokenizer.py
+@@ -15,7 +15,8 @@ import threading
+ import urllib.request
+ 
+ from .reference_token_budget import (
+-    CONTRACT, contract_source_hash, digest, model_descriptor, render_supported_chat,
++    CONTRACT, LLAMA_CONTRACT, contract_source_hash, digest, model_descriptor, render_supported_chat,
++    native_render_request, native_rendered_prompt,
+ )
+ 
+ _lock = threading.Lock()
+@@ -115,7 +116,7 @@ def count_chat(request):
+             or request['think'] is not False or not isinstance(request['model'], str)
+             or request['contract_source_sha256'] != contract_source_hash()):
+         raise ValueError('Unsupported tokenizer request contract')
+-    prompt = render_supported_chat(request['messages'])
++    render_supported_chat(request['messages'])
+     if not _lock.acquire(blocking=False):
+         raise ValueError('Tokenizer observation already in progress')
+     try:
+@@ -123,12 +124,19 @@ def count_chat(request):
+         descriptor, identity, context, port = before
+         if descriptor != request['descriptor']:
+             raise ValueError('Caller model/template binding is stale')
+-        tokens = _http(port, 'tokenize', {'content': prompt, 'add_special': False}).get('tokens')
++        native_llama = descriptor.get('renderer') == LLAMA_CONTRACT
++        if native_llama:
++            rendered = _http(11434, 'api/chat', native_render_request(
++                request['model'], request['messages'], context))
++            prompt = native_rendered_prompt(rendered, request['model'], request['messages'])
++        else:
++            prompt = render_supported_chat(request['messages'])
++        tokens = _http(port, 'tokenize', {'content': prompt, 'add_special': native_llama}).get('tokens')
+         if not isinstance(tokens, list) or not tokens or any(type(t) is not int or t < 0 for t in tokens):
+             raise ValueError('Native tokenizer did not return actual token IDs')
+         if _binding(request['model']) != before:
+             raise ValueError('Provider/worker/tokenizer changed during tokenization')
+-        return {'schema_version': 1, 'contract': CONTRACT,
++        return {'schema_version': 1, 'contract': LLAMA_CONTRACT if native_llama else CONTRACT,
+             'host_source_sha256': _SOURCE_HASH,
+             'contract_source_sha256': contract_source_hash(), 'descriptor': descriptor,
+             'worker_identity': identity, 'worker_context': context,
+diff --git a/backend/nis/agent/orchestration/reference_token_budget.py b/backend/nis/agent/orchestration/reference_token_budget.py
+index bdfb1d46..62ec11fd 100644
+--- a/backend/nis/agent/orchestration/reference_token_budget.py
++++ b/backend/nis/agent/orchestration/reference_token_budget.py
+@@ -1,8 +1,8 @@
+ """Optional verified native token counts; the conservative byte guard remains default.
+ 
+-Text renderer contract: Ollama v0.33.1 model/renderers/qwen35.go and renderer.go.
+-Only the verified text-only, think=false subset is supported. This is not a
+-tokenizer implementation: token IDs always come from the actual loaded worker.
++Renderer contracts: Ollama v0.33.1 Qwen35 text renderer and the exact Llama31
++Go template through the provider's render-only API. Only verified text-only,
++think=false input is supported. Token IDs come from the actual loaded worker.
+ """
+ from __future__ import annotations
+ 
+@@ -17,6 +17,8 @@ import httpx
+ 
+ 
+ CONTRACT = 'ollama-0.33.1-qwen35-text-nothink-v1'
++LLAMA_CONTRACT = 'ollama-0.33.1-llama31-native-render-text-v1'
++LLAMA_TEMPLATE_SHA256 = '948af2743fc78a328dcb3b0f5a31b3d75f415840fdb699e8b1235978392ecf85'
+ _CONTRACT_SOURCE_HASH = hashlib.sha256(Path(__file__).read_bytes().replace(b'\r\n', b'\n')).hexdigest()
+ HOST_SOURCE_HASH = hashlib.sha256(Path(__file__).with_name('host_tokenizer.py').read_bytes().replace(b'\r\n', b'\n')).hexdigest()
+ GO_SPACE = '\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000'
+@@ -61,24 +63,52 @@ def model_descriptor(model, version, tags, show):
+     if not re.fullmatch('[0-9a-f]{64}', identity):
+         raise ValueError('Missing immutable model digest')
+     header = show.get('modelfile', '').split('\nLICENSE ', 1)[0]
+-    if (show.get('template', '').strip() != '{{ .Prompt }}'
+-            or re.findall(r'^RENDERER (.+)$', header, re.M) != ['qwen3.5']
+-            or re.findall(r'^PARSER (.+)$', header, re.M) != ['qwen3.5']
+-            or show.get('details', {}).get('family') != 'qwen35'
+-            or show.get('model_info', {}).get('tokenizer.ggml.add_bos_token') is not False
++    qwen = (show.get('template', '').strip() == '{{ .Prompt }}'
++            and re.findall(r'^RENDERER (.+)$', header, re.M) == ['qwen3.5']
++            and re.findall(r'^PARSER (.+)$', header, re.M) == ['qwen3.5']
++            and show.get('details', {}).get('family') == 'qwen35'
++            and show.get('model_info', {}).get('tokenizer.ggml.add_bos_token') is False)
++    llama = (hashlib.sha256(show.get('template', '').encode('utf8')).hexdigest() == LLAMA_TEMPLATE_SHA256
++             and show.get('details', {}).get('family') == 'llama'
++             and not re.search(r'^(?:RENDERER|PARSER) ', header, re.M)
++             and not show.get('renderer') and not show.get('parser'))
++    if (not (qwen or llama)
+             or show.get('system') or show.get('messages')
++            or show.get('remote_host') or show.get('remote_model')
+             or re.search(r'^ADAPTER ', header, re.M)):
+         raise ValueError('Unverified model/template configuration')
+     sources = re.findall(r'^FROM (.+)$', header, re.M)
+     if not sources or not re.search(r'sha256-[0-9a-f]{64}$', sources[0]):
+         raise ValueError('Missing tokenizer model artifact')
+     return {'model': model, 'model_digest': identity, 'provider_version': '0.33.1',
+-            'template_sha256': digest(show['template']), 'renderer': CONTRACT,
++            'template_sha256': digest(show['template']), 'renderer': CONTRACT if qwen else LLAMA_CONTRACT,
+             'model_blob_sha256': sources[0][-64:],
+             'configuration_sha256': digest({k: show.get(k) for k in
+                 ('template', 'parameters', 'system', 'messages', 'details')})}
+ 
+ 
++def native_render_request(model, messages, maximum):
++    # Validate the same text-only shape as the established count path. The
++    # returned value is not this renderer's output: Ollama renders its own
++    # immutable Go template with truncation explicitly disabled.
++    render_supported_chat(messages)
++    return {'model': model, 'messages': messages, 'think': False, 'stream': False,
++            '_debug_render_only': True, 'truncate': False, 'shift': False,
++            'options': {'num_ctx': maximum, 'num_predict': 1}}
++
++
++def native_rendered_prompt(body, model, messages):
++    info = body.get('_debug_info') or {}
++    prompt = info.get('rendered_template')
++    if (body.get('model') != model or not isinstance(prompt, str) or not prompt
++            or info.get('image_count', 0) != 0 or body.get('eval_count', 0) != 0
++            or (body.get('message') or {}).get('content')
++            or (body.get('message') or {}).get('tool_calls')
++            or any(row['content'] and row['content'] not in prompt for row in messages)):
++        raise ValueError('Native render-only response did not retain complete text-only input')
++    return prompt
++
++
+ class _NeedsCount(Exception):
+     def __init__(self, messages):
+         self.messages = messages
+@@ -112,14 +142,27 @@ class ReferenceTokenBudget:
+         if not self.available:
+             return None
+         try:
+-            prompt = render_supported_chat(messages)
+             descriptor = await self._descriptor()
++            if descriptor['renderer'] == LLAMA_CONTRACT:
++                loaded_response = await self.client.get(self.api_root + '/api/ps', timeout=15)
++                loaded_response.raise_for_status()
++                loaded = [row for row in loaded_response.json().get('models', [])
++                          if row.get('name') == self.model]
++                if (len(loaded) != 1 or loaded[0].get('digest', '').removeprefix('sha256:')
++                        != descriptor['model_digest'] or loaded[0].get('context_length') != self.maximum):
++                    return None  # Observation never deliberately loads another model.
++                rendered = await self.client.post(self.chat_url,
++                    json=native_render_request(self.model, messages, self.maximum), timeout=30)
++                rendered.raise_for_status()
++                prompt = native_rendered_prompt(rendered.json(), self.model, messages)
++            else:
++                prompt = render_supported_chat(messages)
+             response = await self.client.post(self.bridge_url, json={
+                 'model': self.model, 'messages': messages, 'think': False,
+                 'descriptor': descriptor, 'contract_source_sha256': contract_source_hash()}, timeout=30)
+             response.raise_for_status()
+             proof = response.json()
+-            if (proof.get('schema_version') != 1 or proof.get('contract') != CONTRACT
++            if (proof.get('schema_version') != 1 or proof.get('contract') != descriptor['renderer']
+                     or proof.get('contract_source_sha256') != contract_source_hash()
+                     or proof.get('host_source_sha256') != HOST_SOURCE_HASH
+                     or proof.get('request_sha256') != digest(messages)
+diff --git a/backend/tests/test_host_tokenizer.py b/backend/tests/test_host_tokenizer.py
+index fe58955d..ab9caff2 100644
+--- a/backend/tests/test_host_tokenizer.py
++++ b/backend/tests/test_host_tokenizer.py
+@@ -97,3 +97,36 @@ def test_loaded_contract_identity_does_not_follow_later_disk_edits(monkeypatch):
+     identity = b.contract_source_hash()
+     monkeypatch.setattr(b.Path, 'read_bytes', lambda _: b'changed file, not loaded code')
+     assert b.contract_source_hash() == identity
++
++
++def test_llama_count_uses_bound_native_render_and_completion_special_tokens(monkeypatch):
++    original = request()
++    original['descriptor']['renderer'] = h.LLAMA_CONTRACT
++    binding = (original['descriptor'], 'a' * 64, 131072, 12345)
++    monkeypatch.setattr(h, '_binding', lambda _: binding)
++    calls = []
++    prompt = '<header>Full source µ<assistant>'
++    def native(port, endpoint, data=None):
++        calls.append((port, endpoint))
++        if endpoint == 'api/chat':
++            assert port == 11434 and data['_debug_render_only'] is True
++            assert data['truncate'] is False and data['messages'] == original['messages']
++            return {'model': original['model'], '_debug_info': {'rendered_template': prompt}}
++        assert port == 12345 and endpoint == 'tokenize'
++        assert data == {'content': prompt, 'add_special': True}
++        return {'tokens': [128000, 1, 2, 3]}
++    monkeypatch.setattr(h, '_http', native)
++    proof = h.count_chat(original)
++    assert proof['contract'] == h.LLAMA_CONTRACT and proof['input_tokens'] == 4
++    assert calls == [(11434, 'api/chat'), (12345, 'tokenize')]
++
++
++def test_llama_unavailable_binding_never_calls_render_or_loads_model(monkeypatch):
++    original = request()
++    original['descriptor']['renderer'] = h.LLAMA_CONTRACT
++    def unavailable(_):
++        raise ValueError('Requested model is not the loaded immutable model')
++    monkeypatch.setattr(h, '_binding', unavailable)
++    monkeypatch.setattr(h, '_http', lambda *a: pytest.fail('No render/load before binding'))
++    with pytest.raises(ValueError, match='not the loaded'):
++        h.count_chat(original)
+diff --git a/backend/tests/test_reference_token_budget.py b/backend/tests/test_reference_token_budget.py
+index 0df64da3..1e63f2cc 100644
+--- a/backend/tests/test_reference_token_budget.py
++++ b/backend/tests/test_reference_token_budget.py
+@@ -171,3 +171,96 @@ def test_small_byte_bounded_requests_never_require_host_tokenizer():
+             budget = b.ReferenceTokenBudget(client, 'http://127.0.0.1:11434/api/chat', 'any:model', 131072)
+             assert await budget.admit([{'role': 'user', 'content': 'Complete small source'}]) == 131072
+     asyncio.run(run())
++
++
++def llama_fixture(monkeypatch):
++    b = module()
++    template = 'authored exact Llama Go template'
++    monkeypatch.setattr(b, 'LLAMA_TEMPLATE_SHA256', hashlib.sha256(template.encode()).hexdigest())
++    show = {'template': template, 'modelfile': 'FROM /models/sha256-' + 'a' * 64 + '\n',
++            'details': {'family': 'llama'}}
++    return {'version': '0.33.1'}, {'models': [{'name': 'test:llama', 'digest': 'b' * 64}]}, show
++
++
++@pytest.mark.parametrize('tokens,allowed', [(120832, True), (120833, False)])
++def test_llama_native_render_count_keeps_complete_source_and_boundary(monkeypatch, tokens, allowed):
++    b = module()
++    version, tags, show = llama_fixture(monkeypatch)
++    descriptor = b.model_descriptor('test:llama', version, tags, show)
++    messages = [{'role': 'system', 'content': ' Exact system µ\n'},
++                {'role': 'user', 'content': 'Complete unchanged source\n' * 10000}]
++    before = deepcopy(messages)
++    prompt = '<system>' + messages[0]['content'] + '<user>' + messages[1]['content'] + '<assistant>'
++    proof = {'schema_version': 1, 'contract': b.LLAMA_CONTRACT,
++        'host_source_sha256': b.HOST_SOURCE_HASH, 'contract_source_sha256': b.contract_source_hash(),
++        'descriptor': descriptor, 'worker_identity': 'c' * 64, 'worker_context': 131072,
++        'request_sha256': b.digest(messages), 'prompt_sha256': hashlib.sha256(prompt.encode()).hexdigest(),
++        'input_tokens': tokens}
++    calls = []
++    def handle(request):
++        calls.append(request.url.path)
++        if request.url.path == '/api/chat':
++            incoming = json.loads(request.content)
++            assert incoming['messages'] == before
++            assert incoming['_debug_render_only'] is True
++            assert incoming['truncate'] is incoming['shift'] is False
++            assert incoming['options'] == {'num_ctx': 131072, 'num_predict': 1}
++            return httpx.Response(200, json={'model': 'test:llama',
++                '_debug_info': {'rendered_template': prompt}})
++        values = {'/api/version': version, '/api/tags': tags, '/api/show': show,
++            '/api/ps': {'models': [{'name': 'test:llama', 'digest': 'b' * 64, 'context_length': 131072}]},
++            '/tokenize-chat': proof}
++        return httpx.Response(200, json=values[request.url.path])
++    async def run():
++        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
++            budget = b.ReferenceTokenBudget(client, 'http://127.0.0.1:11434/api/chat', 'test:llama', 131072)
++            if allowed:
++                assert await budget.admit(messages) == 131072
++                await budget.verify_response(messages, {'model': 'test:llama', 'prompt_eval_count': tokens})
++                assert budget.evidence(messages) == proof
++            else:
++                with pytest.raises(ValueError, match='keine Quelle gekürzt'):
++                    await budget.admit(messages)
++    asyncio.run(run())
++    assert messages == before and '/api/chat' in calls
++
++
++@pytest.mark.parametrize('corrupt', ['template', 'renderer', 'parser', 'system', 'remote_host'])
++def test_llama_unknown_or_hidden_configuration_cannot_use_native_count(monkeypatch, corrupt):
++    version, tags, show = llama_fixture(monkeypatch)
++    show[corrupt] = 'unverified'
++    with pytest.raises(ValueError):
++        module().model_descriptor('test:llama', version, tags, show)
++
++
++@pytest.mark.parametrize('corrupt', ['missing_debug', 'cut_source', 'generated_text', 'generated_tokens', 'model', 'image'])
++def test_native_render_only_proof_rejects_missing_or_changed_input(corrupt):
++    messages = [{'role': 'user', 'content': 'Entire original source µ'}]
++    body = {'model': 'test:llama', '_debug_info': {'rendered_template': 'Entire original source µ'}}
++    if corrupt == 'missing_debug': body.pop('_debug_info')
++    elif corrupt == 'cut_source': body['_debug_info']['rendered_template'] = 'Entire original source'
++    elif corrupt == 'generated_text': body['message'] = {'content': 'unrequested generation'}
++    elif corrupt == 'generated_tokens': body['eval_count'] = 1
++    elif corrupt == 'model': body['model'] = 'different'
++    else: body['_debug_info']['image_count'] = 1
++    with pytest.raises(ValueError):
++        module().native_rendered_prompt(body, 'test:llama', messages)
++
++
++@pytest.mark.parametrize('loaded', [[], [{'name': 'other:model'}],
++    [{'name': 'test:llama', 'digest': 'b' * 64, 'context_length': 65536}],
++    [{'name': 'test:llama', 'digest': 'c' * 64, 'context_length': 131072}]])
++def test_llama_missing_loaded_identity_never_renders_or_loads_model(monkeypatch, loaded):
++    b = module()
++    version, tags, show = llama_fixture(monkeypatch)
++    def handle(request):
++        assert request.url.path not in {'/api/chat', '/tokenize-chat'}
++        values = {'/api/version': version, '/api/tags': tags, '/api/show': show,
++                  '/api/ps': {'models': loaded}}
++        return httpx.Response(200, json=values[request.url.path])
++    async def run():
++        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
++            budget = b.ReferenceTokenBudget(client, 'http://127.0.0.1:11434/api/chat', 'test:llama', 131072)
++            with pytest.raises(ValueError, match='keine Quelle gekürzt'):
++                await budget.admit([{'role': 'user', 'content': 'Complete source\n' * 10000}])
++    asyncio.run(run())

@@ -1,0 +1,158 @@
+{
+  "revision_before": {
+    "frontend/src/features/agent/lib/document-intake-response.test.mjs": "5dea41828b888ce254f8bf51c30dc814bf8099a7f47ed2df9993aed42d478497",
+    "frontend/src/features/agent/lib/engineering-agent.ts": "fbfc3f1fad9299f5a70a52a60bdf9c86a767bef0b6c090d12413e022b399f5eb"
+  },
+  "validation_requirements": [
+    "transport_regressions",
+    "typecheck",
+    "complete_release_gate",
+    "production_identity_and_controls"
+  ],
+  "status": "WAITING_FOR_DECISION",
+  "repository": "I:\\PycharmProjects\\My_first_Network_Simulator",
+  "allow_repair": true,
+  "kind": "repair",
+  "unresolved_decisions": [],
+  "remaining_findings": [],
+  "before": [
+    {
+      "sha256": "fbfc3f1fad9299f5a70a52a60bdf9c86a767bef0b6c090d12413e022b399f5eb",
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\stream-limit-repair\\before\\frontend\\src\\features\\agent\\lib\\engineering-agent.ts"
+    },
+    {
+      "sha256": "c5b031bd3e5666fe2fabfca61e18ebc3465a12850ab724582f43718bffbb5f06",
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\stream-limit-repair\\before\\frontend\\src\\features\\agent\\lib\\document-intake-response.test.mjs"
+    }
+  ],
+  "files_changed": [
+    "frontend/src/features/agent/lib/engineering-agent.ts",
+    "frontend/src/features/agent/lib/document-intake-response.test.mjs"
+  ],
+  "repair": {
+    "evidence": [
+      {
+        "sha256": "0e1ab540f395dbcfadac2a82bccb95c7087d01d856dbfa78ab0ce98937ce18fe",
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\native-stream-size-failure.txt"
+      },
+      {
+        "sha256": "1737f5064efffc0e3814242644951409f8c52663cb6eb2c0e84b1c7ec9e12842",
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\native-stream-size-failure.png"
+      },
+      {
+        "sha256": "c717670cb33e37a7c6626c378636441260b1bd2a2dcc5e85d2c4656653f8902e",
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\native-stream-size-draft-canceled.json"
+      },
+      {
+        "sha256": "3d48e1fcd9de218c0258ee7becf9a2df4125dba0e574302ccc3ae5defbf7304f",
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\native-stream-size-backend.log"
+      }
+    ],
+    "acceptance_criteria": [
+      "Complete many bounded progress frames followed by an intact final result even when total stream exceeds maxBytes.",
+      "Reject any oversized individual frame including unterminated frames and multi-byte UTF8 payloads; preserve cancellation and original errors.",
+      "No source, authority, review, persistence, or native model validation bypass."
+    ],
+    "root_cause": "readDocumentIntakeResponse applies maxBytes to cumulative stream bytes including already consumed progress and heartbeat frames. A long bounded stream exhausts final-response allowance.",
+    "weaken_assertions_to_pass": false,
+    "first_failing_layer": "Frontend NDJSON reader cumulative byte limit",
+    "owner": "PROJECT_PRODUCT",
+    "targeted_tests": [
+      "document-intake-response.test.mjs",
+      "reference-design.test.mjs"
+    ],
+    "affected_files": [
+      "frontend/src/features/agent/lib/engineering-agent.ts",
+      "frontend/src/features/agent/lib/document-intake-response.test.mjs"
+    ],
+    "reproduction": "Native neu9 source plan canceled at 2026-11-18T02:31:10Z after 77 earlier native replies; UI reports Die lokale Dokumentantwort ist zu groß before a final result."
+  },
+  "foundation_bindings": {
+    "retry_persistence": "Normal explicit retry, abort handling, and durable result path retained. No partial result promoted.",
+    "source_revision": "Existing source request/hash and review paths unchanged; parsed data returned intact.",
+    "failure_unknown": "Oversized frame, malformed JSON, missing result, canceled stream remain errors.",
+    "identity_scope": "Existing project-scoped fetch and response; no identity or server-rights changes.",
+    "operation_recovery": "Exact tested-image release required; current production has old reader.",
+    "commands_rights_audit": "Transport consumption only; no new commands, writes, model access, or registry."
+  },
+  "modify_code": true,
+  "goal_id": "neu9-stream-frame-limit-20261118",
+  "required_outcomes": [
+    "long_progress_stream_completes",
+    "oversized_frames_still_rejected",
+    "exact_verified_production_delivery"
+  ],
+  "delivery": {
+    "unresolved_decision": "Deletion of additional historical PASS image 952e requires pending user answer. This is independent of authorized local transport repair.",
+    "deployed": false,
+    "status": "BLOCKED_IMAGE_BUDGET",
+    "receipt": {
+      "path": "F:/CodexOrdner/NIS-Archive/release-gates/delivery-dbe9c6918c0a/f2ff10d0382b/receipt.json",
+      "sha256": "2d8e56ee52ee0cbab4daa949ecf376eda6fbcbb499786ff0d2dc7647f93a48c8"
+    },
+    "new_image_created": false,
+    "active_image": "sha256:5632fc5d2807ce11641595e298c26361039eed499a23d63a20b1053aa11ce085"
+  },
+  "after": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\stream-limit-repair\\after\\frontend\\src\\features\\agent\\lib\\engineering-agent.ts",
+      "sha256": "65b0cc176a3e57979d1d9bd39ea21b2300d1f8bd7f0b8e1480d61f72705434b6"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\stream-limit-repair\\after\\frontend\\src\\features\\agent\\lib\\document-intake-response.test.mjs",
+      "sha256": "1e80fb8912ef6434b8d70cfaa71ebfa2b81c45049d2c026999e931c27994cf0d"
+    }
+  ],
+  "validations": {
+    "frontend_regressions": {
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\stream-limit-repair\\frontend-tests.log",
+          "sha256": "88dd672ceb4e8c7efee4b27feec59d09f98bff04b989d5e2119164b4afa33ad1"
+        }
+      ],
+      "status": "PASSED"
+    },
+    "frontend_nested_results": {
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\stream-limit-repair\\frontend-results-tests.log",
+          "sha256": "f324bc83c1fd393ab97d699e283996c96c3ab1d55a2c3aabf1af2d1d265737d4"
+        }
+      ],
+      "status": "PASSED"
+    },
+    "typecheck": {
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\stream-limit-repair\\typecheck.log",
+          "sha256": "ac68ddebed8e966d1ec1b44bd6f6f7a92ea0e5f1889a0897c93039432164437c"
+        }
+      ],
+      "status": "PASSED"
+    },
+    "transport_regressions": {
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\stream-limit-repair\\regression-after.log",
+          "sha256": "9b5bdf690b2a5c908d2fdcccbebe06669ee71033d4f591e8896cdd76bbacf7b8"
+        }
+      ],
+      "status": "PASSED"
+    }
+  },
+  "tests": {
+    "typecheck": "PASS",
+    "targeted_after": "31 PASS",
+    "frontend": "740 standard +5 nested PASS",
+    "native": "Actual original run CANCELED, no canonical model or simulation",
+    "before": "3 expected regression failures preserved;22 prior/negative cases passed",
+    "browser": "New image not yet available; no browser PASS claimed"
+  },
+  "diff": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\source-planning-20261117\\stream-limit-repair\\repair.patch",
+      "sha256": "c0830fad347eae1359261b814a4d87066c7bd895a20fcf28ab0139acf8e2f4e7"
+    }
+  ]
+}

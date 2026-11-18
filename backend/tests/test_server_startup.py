@@ -244,7 +244,7 @@ def test_runtime_environment_uses_selected_local_ai_and_thread_workers(
     environment = LAUNCHER._runtime_environment()
 
     assert environment["AI_PROVIDER"] == "local"
-    assert environment["LOCAL_AI_MODEL"] == "llama3.1:8b"
+    assert environment["LOCAL_AI_MODEL"] == "qwen3.5:9b"
     assert environment["LOCAL_AI_FAST_MODEL"] == "llama3.1:8b"
     assert environment["CLOUD_ESCALATION"] == "never"
     assert environment["OLLAMA_CONTEXT_LENGTH"] == "8192"

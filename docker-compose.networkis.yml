@@ -23,7 +23,8 @@ services:
     container_name: NetworkIS
     restart: unless-stopped
     env_file:
-      - .env.local
+      - path: .env.local
+        required: false
     depends_on:
       networkis-db:
         condition: service_healthy
@@ -46,6 +47,7 @@ services:
       LOCAL_AI_BASE_URL: ${LOCAL_AI_BASE_URL:-http://host.docker.internal:11434/v1}
       LOCAL_AI_MODEL: ${LOCAL_AI_MODEL:-llama3.1:8b}
       LOCAL_AI_FAST_MODEL: ${LOCAL_AI_FAST_MODEL:-llama3.1:8b}
+      LOCAL_AI_VISION_MODEL: ${LOCAL_AI_VISION_MODEL:-qwen3.5:9b}
       LOCAL_AI_API_KEY: ${LOCAL_AI_API_KEY:-ollama}
       NETWORKIS_HOST_METRICS_URL: ${NETWORKIS_HOST_METRICS_URL:-http://host.docker.internal:13502/metrics}
       OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-8192}

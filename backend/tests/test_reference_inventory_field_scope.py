@@ -66,6 +66,7 @@ def test_owned_existing_sensor_keeps_function_host_reference():
 
 
 def test_logical_function_keeps_executor_reference_with_keyed_selection():
+    from backend.tests.test_reference_reasoner import native_function_choice
     prepared = intake.prepare_reference_design(fixture_request(
         references=[reference(('function_hosts',))]))
     design = intake.ReferenceDesignProposal.model_validate(complete_design(prepared)).model_dump(mode='json')
@@ -73,8 +74,7 @@ def test_logical_function_keeps_executor_reference_with_keyed_selection():
     function['field_references'] = {'function_hosts': ['R1']}
     fact = function['source_fact_id']
     value = {**intake.ReferenceDesignProposal().model_dump(mode='json'),
-             'functions_by_fact': {fact: {key: deepcopy(item) for key, item in function.items()
-                                         if key != 'source_fact_id'}}}
+             'functions_by_fact': {fact: native_function_choice(function)}}
     schema = reasoner._reference_schema_for_stage(prepared, {'functions'}, function_ids=[fact])
     Draft202012Validator(schema).validate(value)
     reviewed = intake.validate_reference_design(design, prepared)

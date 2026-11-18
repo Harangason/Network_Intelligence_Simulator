@@ -49,13 +49,21 @@ manifest, and starts that image with a disposable database and runtime. It runs:
   topology/scene identity, real persisted simulation jobs, trace events and
   complete ALL-scope route/network/signal evidence.
 
-Browser and HTTP acceptance insert no generated model rows directly, and no
-successful write response is mocked.
+Nine-stage browser and HTTP acceptance insert no generated model rows directly,
+and no successful write response is mocked in those acceptance cases. Separate
+UI contract tests use explicitly labelled controlled analysis/planning responses;
+these do not count as native inference, persistence or nine-stage acceptance.
 The raw sample-file preview additionally uploads the byte-preserved historical
 `neu 9.txt` source as `document-preview-example.txt`, traverses equipment and final
 status, and verifies that declared scope is not presented as concrete generated
-devices. Its missing-review action returns to the explicit document review while
-retaining the complete attachment; neither inference nor START is automatic.
+devices. Both the neutral filename and `neu 9.txt` retain the complete equipment UI,
+including counts, communication systems and an empty cluster state. Function host review appears once actual source facts exist; empty placeholder cards are absent.
+Document analysis starts automatically after complete source input; controlled
+transport failure verifies one attempt, retained source, explicit retry and a new
+attempt for a changed source. Review/adoption remain explicit in the equipment
+step; typed handoff coverage verifies function-host assignment there. START is
+never automatic. The raw parser cases isolate model transport failures so they
+continue to verify literal unresolved scope independently of inference.
 This case is source-preview coverage, not native model or Original acceptance.
 The large and amendment positive fixtures separately supply explicitly reviewed
 virtual LIN and IPv4/UDP Ethernet serializer profiles through the normal parameter API.
@@ -189,3 +197,11 @@ the exact container/network names recorded in that receipt afterward.
 The workflow file is a repository check. Hosting-side required-check/branch
 protection must also require `Wizard release gate / full-stack` before merging;
 the repository cannot configure that remote policy by itself.
+
+
+Source-bound wizard regressions also verify that reference options occur only in
+project notes, retain their values while collapsed, and keep checkbox/text geometry
+within the card. Catalog coverage compares all registered technology IDs with the
+visible choices, preserves selection through Boolean/fuzzy filtering and navigation,
+reports malformed queries, and keeps PLANNED/NOT_SUPPORTED entries disabled. Original
+source wording is never evidence of permission to enable example device templates.

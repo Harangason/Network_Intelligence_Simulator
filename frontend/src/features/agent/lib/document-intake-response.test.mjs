@@ -39,6 +39,56 @@ test('document transport preserves UTF8 progress and waits for the terminal tool
   assert.deepEqual(progress, ['Abschnitt prüfen: äußere Sensorik']);
 });
 
+for (const coalesced of [false, true]) {
+  test(`long native planning keeps its result allowance after consumed progress (coalesced=${coalesced})`, async () => {
+    const encoder = new TextEncoder();
+    const progressText = 'Geräte prüfen: äußere Sensorik. '.repeat(40);
+    const progressLine = JSON.stringify({ type: 'PROGRESS', text: progressText }) + '\n';
+    const progress = encoder.encode(progressLine);
+    const repetitions = Math.ceil(24_000_000 / progress.byteLength) + 1;
+    const data = { source_complete: true, source_name: 'neu 9.txt', devices: ['Äußerer Sensor'] };
+    const terminal = encoder.encode(JSON.stringify({ type: 'RESULT', result: { success: true, data } }) + '\n');
+    let sent = 0;
+    const body = coalesced
+      ? encoder.encode(progressLine.repeat(repetitions) + new TextDecoder().decode(terminal))
+      : new ReadableStream({ pull(controller) {
+        if (sent++ < repetitions) controller.enqueue(progress);
+        else { controller.enqueue(terminal); controller.close(); }
+      } });
+    let received = 0;
+    const response = new Response(body, { headers: { 'Content-Type': 'application/x-ndjson' } });
+    assert.deepEqual(await readDocumentIntakeResponse(response, text => {
+      assert.equal(text, progressText); received++;
+    }, 2_000), data);
+    assert.equal(received, repetitions);
+    assert.equal(response.body.locked, false);
+  });
+}
+
+for (const type of ['PROGRESS', 'RESULT']) {
+  for (const newline of ['', '\n']) {
+    test(`frame size counts UTF8 bytes across chunks (${type}, terminated=${!!newline})`, async () => {
+      const event = type === 'RESULT'
+        ? { type, result: { success: true, data: { name: 'ä'.repeat(80) } } }
+        : { type, text: 'ä'.repeat(80) };
+      const text = JSON.stringify(event);
+      const limit = text.length;
+      assert.ok(new TextEncoder().encode(text).byteLength > limit);
+      const response = fragmentedResponse(text + newline);
+      await assert.rejects(readDocumentIntakeResponse(response, () => assert.fail('Oversized progress must not be delivered'), limit), /zu groß/);
+      assert.equal(response.body.locked, false);
+    });
+  }
+}
+
+test('a frame exactly at the byte bound succeeds and malformed trailing data still fails', async () => {
+  const data = { name: 'äußere Sensorik' };
+  const line = JSON.stringify({ type: 'RESULT', result: { success: true, data } });
+  const limit = new TextEncoder().encode(line).byteLength;
+  assert.deepEqual(await readDocumentIntakeResponse(fragmentedResponse(line + '\n'), () => {}, limit), data);
+  await assert.rejects(readDocumentIntakeResponse(fragmentedResponse(line + '\n{'), () => {}, limit), SyntaxError);
+});
+
 test('heartbeat-only or failed later processing is never interpreted as a successful proposal', async () => {
   await assert.rejects(readDocumentIntakeResponse(fragmentedResponse('{"type":"HEARTBEAT"}\n'), () => {}), /fehlgeschlagen/);
   await assert.rejects(readDocumentIntakeResponse(fragmentedResponse(JSON.stringify({ type: 'RESULT', result: {

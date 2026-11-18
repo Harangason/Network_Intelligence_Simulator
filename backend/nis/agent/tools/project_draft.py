@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.nis.infrastructure.persistence.db import ConcurrentUpdateError
+from backend.nis.infrastructure.persistence.db import ConcurrentUpdateError, get_connection, get_pool
 from backend.nis.engineering.requirements.generation_rule_manager import industry_candidates as generation_industry_candidates
 from backend.nis.engineering.requirements.generation_rule_manager import resolve_generation_policy
 from backend.nis.engineering.projects.project_context import current_project_id
@@ -333,22 +333,44 @@ def generate_reference_design(arguments):
     from backend.nis.agent.orchestration.local_reasoner import LocalEngineeringReasoner
     prepared = prepare_reference_design({key: value for key, value in arguments.items() if not key.startswith('_')})
     operation_id = prepared['request'].get('source_request_id') or str(uuid4())
+    project_id = current_project_id()
+    lock_name = f'nis:wizard-reference:{project_id}'
     state = conversation.read()
     draft = deepcopy(state.get('engineering_draft') or {
         'schema_version': 2, 'source_format': 'REFERENCE_DOCUMENT', 'draft_id': str(uuid4()),
-        'revision': 0, 'project_id': current_project_id(), 'mode': 'EXAMPLE_PROJECT',
+        'revision': 0, 'project_id': current_project_id(), 'mode': prepared['request']['mode'],
         'original_requirement': prepared['source_evidence']['source_text'],
         'devices': [], 'issues': [], 'sources': [{'source': 'REVIEWED_DOCUMENT', 'text': prepared['source_evidence']['source_text'],
             'source_sha256': prepared['source_sha256']}], 'removed_device_ids': [],
     })
     pending = draft.get('reference_generation') or {}
+    if draft.get('source_format') == 'REFERENCE_DOCUMENT':
+        draft['mode'] = prepared['request']['mode']
     if pending.get('operation_id') == operation_id and pending.get('request_sha256') != prepared['request_sha256']:
         raise ConcurrentUpdateError('Dieselbe Referenzoperation darf nicht andere Quellen verwenden.')
-    if pending.get('status') == 'RUNNING' and pending.get('request_sha256') == prepared['request_sha256']:
-        raise ConcurrentUpdateError('Dieser Referenzauftrag läuft bereits. Den gespeicherten Stand abwarten.')
+    if pending.get('status') == 'RUNNING':
+        # A server restart releases session locks. A saved RUNNING row alone
+        # must not prevent a new worker from resuming the same source.
+        with get_connection() as conn:
+            available = conn.execute(
+                'SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0)) AS available',
+                (lock_name,),
+            ).fetchone()['available']
+        if not available:
+            raise ConcurrentUpdateError('Dieser Referenzauftrag läuft bereits. Den gespeicherten Stand abwarten.')
     existing = draft.get('reference_design')
-    if existing and existing.get('request_sha256') == prepared['request_sha256']:
-        return deepcopy(existing)
+    if existing:
+        prior_request = existing.get('request') or {}
+        # A retry carries a new transport operation ID. Equivalent source
+        # inputs still refer to the already validated project draft revision.
+        same_inputs = (
+            {key: value for key, value in prior_request.items() if key != 'source_request_id'}
+            == {key: value for key, value in prepared['request'].items() if key != 'source_request_id'}
+        )
+        if (existing.get('request_sha256') == prepared['request_sha256']
+                or (same_inputs and existing.get('catalog_sha256') == prepared['catalog_sha256']
+                    and existing.get('source_sha256') == prepared['source_sha256'])):
+            return deepcopy(existing)
     if existing:
         history = draft.setdefault('reference_design_history', [])
         history.append(deepcopy(existing))
@@ -363,9 +385,10 @@ def generate_reference_design(arguments):
     state['engineering_draft'] = draft
     conversation.write(state)
     from backend.nis.agent.tools.runtime import PostCommitAction
-    def dispatch():
+    def generate():
         async def infer():
             reasoner = LocalEngineeringReasoner()
+            reasoner.reference_checkpoint_project = current_project_id()
             try:
                 return await reasoner.plan_reference_design(prepared)
             finally:
@@ -404,6 +427,28 @@ def generate_reference_design(arguments):
             draft['status'] = 'REFERENCE_REVIEW_REQUIRED'
         conversation.write(state)
         return deepcopy(record)
+
+    def dispatch():
+        # This session is separate from the project mutation transaction and
+        # keeps the worker claim across inference without holding row locks.
+        with get_pool().connection() as lock_conn:
+            acquired = lock_conn.execute(
+                'SELECT pg_try_advisory_lock(hashtextextended(%s, 0)) AS acquired', (lock_name,),
+            ).fetchone()['acquired']
+            if not acquired:
+                raise ConcurrentUpdateError('Eine Referenzplanung für dieses Projekt läuft bereits.')
+            try:
+                current = lock_conn.execute(
+                    "SELECT state #>> '{engineering_draft,reference_generation,token}' AS token "
+                    'FROM engineering_agent_conversations WHERE project_id=%s', (project_id,),
+                ).fetchone()
+                lock_conn.commit()
+                if not current or current['token'] != generation_token:
+                    raise ConcurrentUpdateError('Ein neuerer Referenzauftrag hat diesen Entwurf abgelöst.')
+                return generate()
+            finally:
+                lock_conn.rollback()
+                lock_conn.execute('SELECT pg_advisory_unlock(hashtextextended(%s, 0))', (lock_name,))
     return PostCommitAction(dispatch, lambda: None)
 
 

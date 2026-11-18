@@ -120,11 +120,82 @@ Eine gegliederte Beispielquelle bleibt vor der Übernahme typisierter Dokumentbe
 eine Quelle mit genanntem Sollumfang. Die reine Wizard-Vorschau darf daraus weder
 lexikalische Textfunde noch ergänzte Branchentemplates als konkrete Geräte ausgeben
 und keine gerätebezogenen Anschlussfragen daraus ableiten. Sie führt stattdessen
-zur vorhandenen ausdrücklichen lokalen Dokumentauswertung und Quellenprüfung.
+zur vorhandenen lokalen Dokumentauswertung und Quellenprüfung.
 Stückzahlantworten ohne typisierte Befunde ersetzen diese Prüfung nicht.
+
+Die vollständige Oberfläche des Geräteumfangs bleibt auch für ungeprüfte
+Beispielquellen wie „neu 9“ sichtbar: Funktionszuordnung, Stückzahlen,
+Kommunikationssysteme und Systemcluster werden nicht durch einen Hinweis ersetzt.
+Fehlende geprüfte Befunde erscheinen als offene Zustände, nicht als erfundene
+Teilnehmer. Die vorhandene Dokumentauswertung, Quellenübernahme und
+Referenzplanung sind auch direkt in diesem Schritt bedienbar. START bleibt bis
+zur vollständigen Prüfung gesperrt. Der automatische Analysestart folgt der unten
+beschriebenen aktuellen Nutzerentscheidung.
 
 Vollständiger Quelltext und ausdrücklich genannte Sollzahlen/Technologien bleiben
 erhalten. Geprüfte Dokumentbefunde und angenommene Referenzentwürfe verwenden ihre
 normalen vorhandenen Wege. Kurze eindeutige strukturierte Aufträge und bereits
-bestätigte Erzeugungsaufträge behalten ihren Ablauf. Die Quellenanzeige löst weder
-automatisch einen Modellrequest noch eine Projektmodelländerung aus.
+bestätigte Erzeugungsaufträge behalten ihren Ablauf. Das Anzeigen bereits geprüfter Quellen löst keine erneute Analyse oder
+Projektmodelländerung aus.
+
+
+### Verbindliche Originalquelle und optionale Ergänzungen (17.11.2026)
+
+Eine im Wizard angegebene Datei oder Textquelle bleibt die vollständige Grundlage
+für Geräte, Funktionen und Umfang. Wörter wie „Beispielprojekt“, Überschriften oder
+Moduszeilen innerhalb der Quelle aktivieren keine Beispielvorlagen. Ohne separat
+geprüfte und übernommene Referenzannahmen startet der Wizard im REAL_PROJECT-Modus.
+Die vollständige Quellenanalyse und Prüfung erkannter Angaben bleiben erforderlich;
+fehlende Gerätefunktionen oder Zuordnungen werden nicht automatisch erfunden.
+Optionale Referenzergänzungen stehen ausschließlich bei den Projektanmerkungen.
+Ausführende Controller/Gateways werden bei tatsächlich erkannten Funktionsbefunden
+im Geräteumfang zugeordnet; eine leere große Erklärungskarte entfällt.
+Der Technologiekatalog bleibt vollständig sichtbar und durchsuchbar. Suche ändert
+keine Auswahl oder Freigabe; nicht ausführbare Profile bleiben entsprechend gesperrt.
+
+### Fachliche Ausarbeitung einer Originalquelle (17.11.2026)
+
+Nach ausdrücklicher Auswahl von „Geräteplan aus Quelle erstellen“ arbeitet der
+vorhandene zentrale Entwurfsplaner die vollständig geprüften Quellenanforderungen
+im REAL_PROJECT-Modus aus. Der Zugang verlangt keine Beispielvorlage oder
+Referenz-Checkbox. Stückzahlen, belegte Werte und bestätigte Zuordnungen bleiben
+verbindlich. Neue Details sind begründete prüfbare Auslegungsannahmen, keine
+Originalbelege oder Hardwarequalifikation. Die bestehende Entwurfsrevision,
+Quellen-/Katalogbindung, Prüfung und Übernahme gelten unverändert. START behält
+REAL_PROJECT bei; der Entwurf ersetzt weder Modell-Review/Apply noch Preflight,
+Simulation oder deren Nachweise. EXAMPLE_PROJECT bleibt ein gesonderter expliziter
+Planungsmodus und darf aus Quellenwörtern nicht automatisch aktiviert werden.
+
+### Automatische Quellenanalyse und funktionale Cluster (17.11.2026)
+
+Nach dem vollständigen Einlesen einer Quelldatei oder dem Beenden der Eingabe
+eines mehrzeiligen Quelltexts startet die lokale Dokumentanalyse automatisch.
+Kurze strukturierte Aufträge behalten ihre deterministische Auswertung. Pro
+aktueller Quelle wird ein Versuch gestartet; Fehler und Abbruch führen zu einer
+sichtbaren Meldung und einer ausdrücklichen Wiederholungsaktion. Navigation
+startet keinen zweiten Versuch. Quellen- oder Projektwechsel brechen alte
+Anfragen ab; verspätete Antworten werden verworfen.
+
+Nach Übernahme geprüfter Mengenbefunde arbeitet der vorhandene REAL_PROJECT-
+Planer fehlende konkrete Teilnehmer und Zuordnungen automatisch aus, sobald
+Industrie und Kommunikationsvorgaben geklärt sind. Mengen wie „100 Sensoren“
+bleiben Sollumfang; daraus entstehen keine nummerierten Ersatzidentitäten.
+Der Geräteplan wird weiterhin ausdrücklich geprüft und übernommen. Danach
+verwenden die vorhandenen Systemcluster dessen benannte Teilnehmer, Funktionen
+und Sensor-/Aktor-Owner. Früheres Projektwissen überschreibt diese geprüften
+Zuordnungen nicht. Funktionszuordnungen aus dem Plan erscheinen in den
+Controllerzweigen; doppelte manuelle Zuordnungskarten entfallen. Analyse und
+Planung autorisieren keinen START, kein Apply und keinen Hardware-/Timingnachweis.
+
+Bei einer ausdrücklichen Wiederholung verwenden Dokumentanalyse und Referenzplaner
+bereits validierte lokale Modellantworten erneut, wenn Projekt, Quelle, Modell,
+Provider, Code und die vollständige Modellanfrage übereinstimmen. Die Antwort
+durchläuft nochmals die normale Validierung. Ein gespeichertes Zwischenergebnis
+ist keine Aussage über den fertigen Entwurf. Eine projektspezifische Datenbanksperre
+kennzeichnet den aktiven Referenzplaner. Nach einem Serverabbruch kann eine neue
+Anfrage einen zurückgelassenen RUNNING-Zustand übernehmen, sobald die Sperre frei ist.
+
+PDF-Seiten ohne lesbaren Text werden im Wizard lokal gerendert und mit dem
+konfigurierten Bildmodell als prüfpflichtige Transkription gelesen. Textseiten
+behalten ihren Text und jede Seite ihre Nummer. Benötigen mehr als acht Seiten
+Bildauswertung, fordert der Wizard zum Aufteilen der Datei auf.

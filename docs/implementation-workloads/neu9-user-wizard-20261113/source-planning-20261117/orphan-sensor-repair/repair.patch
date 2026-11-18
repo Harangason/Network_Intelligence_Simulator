@@ -1,0 +1,29 @@
+--- before/frontend/src/features/agent/ui/agent-chat-core.tsx
++++ after/frontend/src/features/agent/ui/agent-chat-core.tsx
+@@ -1340,8 +1340,13 @@
+   const connectionInventory = [...new Map(plannedEquipment.chains.map(chain => [chain.hardware_name, chain])).values()];
+   const sensorInventory = connectionInventory.filter(chain => chain.device_type === 'SensorController');
+   const namedSensors = sensorInventory.filter(chain => !/^Sensor\d+$/.test(chain.hardware_name));
+-  const sensorRows = Array.from({ length: plannedEquipment.documentReviewRequired ? 0 : Math.min(1000, Math.max(equipmentCounts.sensors || 0, sensorInventory.length)) }, (_, index) => {
+-    const chain = namedSensors[index] ?? sensorInventory.find(item => item.hardware_name === `Sensor${index + 1}`);
++  // Source quantities are targets, not identities. Only expose known sensors
++  // until the source plan has been reviewed and accepted.
++  const sensorRowCount = plannedEquipment.sourcePlanningRequired
++    ? sensorInventory.length : Math.max(equipmentCounts.sensors || 0, sensorInventory.length);
++  const sensorRows = Array.from({ length: plannedEquipment.documentReviewRequired ? 0 : Math.min(1000, sensorRowCount) }, (_, index) => {
++    const chain = plannedEquipment.sourcePlanningRequired ? sensorInventory[index]
++      : namedSensors[index] ?? sensorInventory.find(item => item.hardware_name === `Sensor${index + 1}`);
+     return { name: chain?.hardware_name ?? `Sensor${index + 1}`,
+       label: chain?.hardware_name ? `Sensor ${index + 1} · ${chain.hardware_name}` : `Sensor ${index + 1}`,
+       measurementLabel: `Sensor ${index + 1}: Messgröße`, chain };
+--- before/frontend/e2e/document-intake.spec.ts
++++ after/frontend/e2e/document-intake.spec.ts
+@@ -289,6 +289,8 @@
+   await expect(planning.getByText(/Geräteplan zur Prüfung/)).toBeVisible();
+   expect(plans).toBe(1); expect(accepts).toBe(0);
+   await expect(dialog.getByRole('region', {name:'Funktionen zuordnen',exact:true})).toHaveCount(0);
++  await expect(dialog.getByRole('combobox', {name:/^Sensor \d+: Messgröße$/})).toHaveCount(0);
++  await expect(dialog.getByRole('spinbutton', {name:'Sensoren: verbindliche Anzahl',exact:true})).toHaveValue('2');
+   await expect(dialog.getByRole('region', {name:'Intelligente Systemcluster'})).not.toContainText('Systemgruppe · 1 Teilnehmer');
+   await planning.getByRole('button', {name:'Geprüften Geräteplan übernehmen',exact:true}).click();
+   await expect(planning.getByText(/Geräteplan übernommen/)).toBeVisible();

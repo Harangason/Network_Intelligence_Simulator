@@ -1,0 +1,870 @@
+--- before/frontend/src/features/agent/ui/agent-chat-core.tsx
++++ after/frontend/src/features/agent/ui/agent-chat-core.tsx
+@@ -17,6 +17,7 @@
+ import { FormEvent, KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+ import type { EngineeringAgentUIMessage, EngineeringProposal } from "@/features/agent/lib/engineering-agent";
+ import { loadWizardProposal } from '@/features/agent/lib/proposal-client';
++import { registeredTechnologies, searchTechnologies } from "@/features/communication/lib/technology-catalog-selection";
+ import { getCatalog } from "@/shared/api/api";
+ import { selectSimulationSnapshot } from "@/features/simulation/lib/simulation-result";
+ import {
+@@ -39,7 +40,7 @@
+ import { agentBuildProgressPercent, agentRunHasDurableOutcome, agentRunIsActive, agentReviewStep, readAgentRunStatus, resolveAgentRunStep, wizardCanReturnToQuestionnaire, wizardRunCanRetry, wizardRunNeedsAutomaticRecovery } from "@/features/agent/lib/agent-run-status";
+ import { requestWizardCancellation } from "@/features/agent/lib/wizard-cancellation";
+ import { parameterProgressTarget, parametersAreWorking, symbolicProgressAt, wizardAnalysisHeading } from "@/features/agent/lib/wizard-progress";
+-import { canonicalCommunicationSystem, engineeringDomainEvidence, engineeringGenerationMode, extractEngineeringSpecification, extractNetworkArchitectureMode, isEngineeringControllerDevice, type EngineeringHardwareCounts } from "@/features/agent/lib/engineering-specification";
++import { canonicalCommunicationSystem, engineeringDomainEvidence, extractEngineeringSpecification, extractNetworkArchitectureMode, isEngineeringControllerDevice, type EngineeringHardwareCounts } from "@/features/agent/lib/engineering-specification";
+ import { SENSOR_MEASUREMENTS, sensorMeasurement, selectSensorMeasurement, selectSensorMeasurements } from '@/features/agent/lib/sensor-measurements';
+ import { actuatorCommands, actuatorCommandChoice, proposedActuatorCommand, resolvedActuatorCommands, selectActuatorCommand, unresolvedActuatorCommands } from '@/features/agent/lib/actuator-commands';
+ import { proposedDeviceConnection, selectDeviceConnectionInTask } from '@/features/agent/lib/device-connections';
+@@ -76,7 +77,6 @@
+ import {
+   defaultWizardTechnologyIds,
+   normalizeEngineeringWizardSettings,
+-  unscopedWizardBusTechnologies,
+   wizardQuestionnaireSteps,
+   WIZARD_PROCESS_GROUP as PROCESS_GROUP,
+   WIZARD_SCOPE_GROUP as SCOPE_GROUP,
+@@ -1233,7 +1233,6 @@
+     return <>
+           <button className="button secondary" type="button" disabled={effectiveBusy || documentIntakeBusy || !taskReady || !!taskAttachmentError}
+             onClick={() => void reviewDocumentWithQwen()}>{documentIntakeBusy ? 'Lokale KI prüft das Dokument …' : documentIntakeError ? 'Dokument erneut prüfen' : 'Lokalen KI-Vorschlag erstellen'}</button>
+-          {referenceReview()}
+           {documentIntakeBusy && <p role="status">{documentIntakeProgress} <button className="button secondary tiny" type="button"
+             onClick={() => { documentRequestRef.current?.abort(); setDocumentIntakeError('Dokumentauswertung abgebrochen.'); }}>Abbrechen</button></p>}
+           {documentIntakeError && <p className="notice error" role="alert">{documentIntakeError}</p>}
+@@ -1286,7 +1285,7 @@
+   // reviewed systems/counts while a device's connection or function is clarified.
+   const equipmentReviewSource = documentReviewSource(taskSource);
+   const recognizedEquipment = useMemo(
+-    () => extractEngineeringSpecification(taskSource, {}, previewDomain, false, { preview: true }),
++    () => extractEngineeringSpecification(taskSource, {}, previewDomain, false, { preview: true, sourceOnly: true }),
+     [previewDomain, taskSource],
+   );
+   const equipmentValues = Object.fromEntries(EQUIPMENT_CATEGORIES.map(({ key }) => [key,
+@@ -1303,7 +1302,7 @@
+     setNetworkArchitecture(extractNetworkArchitectureMode(taskSource));
+   }, [taskSource]);
+   const plannedEquipment = useMemo(
+-    () => extractEngineeringSpecification(taskSource, equipmentCounts, previewDomain, false, { preview: true }),
++    () => extractEngineeringSpecification(taskSource, equipmentCounts, previewDomain, false, { preview: true, sourceOnly: true }),
+     [equipmentCounts.actuators, equipmentCounts.ecus, equipmentCounts.gateways, equipmentCounts.sensors, previewDomain, taskSource],
+   );
+   const documentFunctionHostChains = plannedEquipment.chains.filter(chain => isEngineeringControllerDevice(chain.device_type) || chain.device_type === 'Gateway');
+@@ -1468,19 +1467,12 @@
+     () => domains.find((domain) => domain.id === selectedIndustry) ?? domains[0],
+     [domains, selectedIndustry],
+   );
+-  const allTechnologies = useMemo(() => domains.flatMap((domain) => domain.technologies), [domains]);
+-  const technologyChoices = useMemo(() => {
+-    const executable = (technology: Technology) => !["PLANNED", "NOT_SUPPORTED"].includes(technology.implementation_status ?? "IMPLEMENTED");
+-    if (mode === "can") return allTechnologies.filter((technology) => executable(technology) && isCanTechnology(technology.id, technology.family));
+-    if (!recognizedEquipment.communicationSystems.length) {
+-      return unscopedWizardBusTechnologies(domains).filter(executable);
+-    }
+-    const domainChoices = (selectedDomain?.technologies ?? []).filter(technology => technology.implementation_status !== "EXPERIMENTAL");
+-    const explicitlyRequestedChoices = allTechnologies.filter(technology =>
+-      recognizedEquipment.communicationSystems.some(system => technologyMatchesRecognizedSystem(technology, system)));
+-    const choices = [...domainChoices, ...explicitlyRequestedChoices];
+-    return [...new Map(choices.filter(executable).map(technology => [technology.id, technology])).values()];
+-  }, [allTechnologies, domains, mode, selectedDomain, recognizedEquipment.communicationSystems]);
++  const allTechnologies = useMemo(() => registeredTechnologies({ domains }), [domains]);
++  const technologyChoices = useMemo(() => mode === "can"
++    ? allTechnologies.filter(technology => isCanTechnology(technology.id, technology.family))
++    : allTechnologies, [allTechnologies, mode]);
++  const [technologySearch, setTechnologySearch] = useState('');
++  const technologySearchResult = useMemo(() => searchTechnologies(technologyChoices, technologySearch), [technologyChoices, technologySearch]);
+ 
+   useEffect(() => {
+     let active = true;
+@@ -1579,7 +1571,7 @@
+ 
+   useEffect(() => {
+     if (!wizardPreferencesReady || wizardRestoreError || phase !== 'questionnaire' || manualTechnologyScopeRef.current === `${mode}:${selectedDomain?.id}`) return;
+-    const requested = technologyChoices.filter(technology => recognizedEquipment.communicationSystems
++    const requested = technologyChoices.filter(technology => !["PLANNED", "NOT_SUPPORTED"].includes(technology.implementation_status ?? "IMPLEMENTED") && recognizedEquipment.communicationSystems
+       .some(system => technologyMatchesRecognizedSystem(technology, system))).map(technology => technology.id);
+     if (requested.length) {
+       setSelectedTechnologies(requested);
+@@ -1918,15 +1910,13 @@
+       };
+     }),
+   }), [technologyChoices]);
+-  const showAllUnqualifiedBusOptions = mode !== "can" && recognizedEquipment.communicationSystems.length === 0;
+-  const recommendedTechnologyOptions = technologyGroup.options.filter((option) => {
+-    if (showAllUnqualifiedBusOptions) return true;
+-    const technology = technologyChoices.find((item) => item.id === option.id);
+-    return (technology?.implementation_status ?? 'IMPLEMENTED') === 'IMPLEMENTED'
+-      || recognizedEquipment.communicationSystems.some((system) => technology && technologyMatchesRecognizedSystem(technology, system))
+-      || selectedTechnologies.includes(option.id);
++  const technologyOptionsById = new Map(technologyGroup.options.map(option => [option.id, option]));
++  const visibleTechnologyOptions = technologySearchResult.technologies.flatMap(technology => {
++    const option = technologyOptionsById.get(technology.id);
++    return option ? [option] : [];
+   });
+-  const additionalTechnologyOptions = technologyGroup.options.filter((option) => !recommendedTechnologyOptions.includes(option));
++  const unavailableTechnologyIds = new Set(technologyChoices.filter(technology =>
++    ['PLANNED', 'NOT_SUPPORTED'].includes(technology.implementation_status ?? 'IMPLEMENTED')).map(technology => technology.id));
+   const selectedDeviceConnectionTypes = useMemo(() => [...new Set(allTechnologies
+     .filter((technology) => selectedTechnologies.includes(technology.id))
+     .map((technology) => canonicalCommunicationSystem(`${technology.id} ${technology.family} ${technology.label ?? ""}`))
+@@ -2323,10 +2313,10 @@
+   }
+ 
+   function referenceReview() {
+-    return <section className="agent-cluster-review agent-reference-review" aria-label="Beispiel und Referenzannahmen">
+-      <h3>Beispielprojekt mit Referenzentwurf</h3>
++    return <section className="agent-cluster-review agent-reference-review" aria-label="Optionale Ergänzungen zur Quelle">
++      <h3>Optionale Ergänzungen zur Quelle</h3>
+       <label><input type="checkbox" disabled={effectiveBusy} checked={referenceExample} onChange={event => setReferenceExample(event.target.checked)} />
+-        Fehlende Beispieldaten von NIS als prüfbare Referenzannahmen planen lassen</label>
++        <span>Fehlende Angaben als prüfbare Referenzannahmen ergänzen lassen</span></label>
+       {referenceExample && <>
+         <p>Originalquelle und Stückzahlen bleiben verbindlich. Ergänzungen bleiben Referenzannahmen.</p>
+         <details className="agent-reference-options">
+@@ -2349,7 +2339,7 @@
+           <p role="status">{currentReference.status === 'ACCEPTED' ? 'Referenzannahmen übernommen' : 'Referenzannahmen zur Prüfung'} · {currentReference.proposal.devices.length} Teilnehmerentwürfe · {currentReference.proposal.functions.length} Funktionen · {currentReference.proposal.communication.length} Kommunikationsbeziehungen</p>
+           <details><summary>Alle Referenzannahmen mit Begründung prüfen</summary>
+             <p>Belegart: REFERENCE_ASSUMPTION. Keine bestätigte Hardwareeignung, Verarbeitungsausführung oder funktionale Zeitbewertung.</p>
+-            <p>Hardware- und Zeitnachweise bleiben ungeprüft. Die Freigabe dieses Beispielentwurfs ersetzt weder Preflight noch die technische Qualifikation.</p>
++            <p>Hardware- und Zeitnachweise bleiben ungeprüft. Die Freigabe dieser Ergänzungen ersetzt weder Preflight noch die technische Qualifikation.</p>
+             {(currentReference.qualification_findings?.length ?? 0) > 0 && <details><summary>Offene technische Nachweise ({currentReference.qualification_findings?.length})</summary>
+               <ul>{currentReference.qualification_findings?.map((row, index) => <li key={index}>{row.target_ref} · {row.technology} · {row.parameter} · {row.value_role}: {String(row.finding.message ?? row.finding.code ?? 'Nachweis offen')}</li>)}</ul>
+             </details>}
+@@ -2526,7 +2516,7 @@
+     const clusterSummary = equipmentClusterSummary(equipmentClusterAssignments);
+     const prompt =
+       "Strukturierte Vorgaben fuer den Engineering-Agenten:\n" +
+-        `- Generierungsmodus: ${acceptedReference ? 'EXAMPLE_PROJECT' : engineeringGenerationMode(confirmedTaskSource)}\n` +
++        `- Generierungsmodus: ${acceptedReference ? 'EXAMPLE_PROJECT' : 'REAL_PROJECT'}\n` +
+         `- Lauf-ID: ${nextRunId}\n` +
+         `- Projektname: ${projectName.trim()}\n` +
+         `- Abfrage erfolgt: true\n` +
+@@ -3020,7 +3010,7 @@
+     </div>;
+   };
+   const startBlockers = [
+-    ...(plannedEquipment.documentReviewRequired ? [{ step: 'project', text: 'Das Beispieldokument vollständig mit der lokalen KI auswerten und die Quellenbefunde prüfen und übernehmen.' }] : []),
++    ...(plannedEquipment.documentReviewRequired ? [{ step: 'project', text: 'Die angegebene Quelle vollständig auswerten und die erkannten Geräte und Funktionen prüfen und übernehmen.' }] : []),
+     ...(referenceExample && !acceptedReference ? [{ step: 'project', text: 'Die aktuellen Referenzannahmen vollständig prüfen und übernehmen.' }] : []),
+     ...(unresolvedDocumentFunctions.length ? [{ step: 'equipment', text: `Ausführenden Controller für ${unresolvedDocumentFunctions.length} Funktionsbefunde festlegen und übernehmen.` }] : []),
+     ...(!projectReady ? [{ step: 'project', text: 'Bitte einen Projektnamen eingeben.' }] : []),
+@@ -3375,6 +3365,7 @@
+               value={notes}
+             />
+           </label>
++          {referenceReview()}
+           <label className="agent-file-drop">
+             <input
+               accept={SUPPORTED_EVIDENCE_ACCEPT}
+@@ -3395,7 +3386,7 @@
+             </span>
+           </label>
+           {taskAttachmentError && <p className="notice error" role="alert">{taskAttachmentError}</p>}
+-          {plannedEquipment.documentReviewRequired && <p className="notice" role="status">Dieses Beispieldokument nennt Sollzahlen und Beispiele. Vor konkreten Geräte-, Funktions- und Anschlussvorschlägen muss die vollständige Quelle ausgewertet und geprüft werden.</p>}
++          {plannedEquipment.documentReviewRequired && <p className="notice" role="status">Die angegebene Quelle wird vollständig verwendet. Noch nicht bestätigte Geräte, Funktionen und Anschlüsse bleiben zur Prüfung offen.</p>}
+           {documentReviewControls()}
+           {reviewedDocumentEvidence()}
+           {taskFiles.some((file) => file.source === "task") && (
+@@ -3417,14 +3408,25 @@
+       {activeGroup && (
+         <fieldset className="agent-choice-group">
+           <legend>{activeGroup.label}</legend>
++          {activeGroup.id === 'technologies' && <div className="agent-technology-search">
++            <label>Technologien suchen<input type="search" aria-label="Technologien suchen" value={technologySearch}
++              maxLength={4096} onChange={event => setTechnologySearch(event.target.value)} placeholder="z. B. (Ethernet ODER CAN) UND NICHT Generic" /></label>
++            <small>Fehlertolerante Suche · UND, ODER, NICHT · Klammern und Anführungszeichen. Auswahlen bleiben beim Filtern erhalten.</small>
++            <p role="status">{visibleTechnologyOptions.length} von {technologyChoices.length} Technologien · {selectedTechnologies.length} ausgewählt</p>
++            {technologySearchResult.error && <p role="alert">{technologySearchResult.error}</p>}
++            {!technologySearchResult.error && !visibleTechnologyOptions.length && <p>Keine passende Technologie gefunden.</p>}
++            <small>Geplante oder nicht unterstützte Profile sind sichtbar und nicht auswählbar. Die technische Qualifikation wird weiterhin separat geprüft.</small>
++          </div>}
++
+           <div className="agent-choice-grid">
+-            {(activeGroup.id === 'technologies' ? recommendedTechnologyOptions : activeGroup.options).map((option) => {
++            {(activeGroup.id === 'technologies' ? visibleTechnologyOptions : activeGroup.options).map((option) => {
+               const checked = selectedFor(activeGroup).includes(option.id);
+               return (
+                 <label className={`agent-choice ${checked ? "selected" : ""}`} key={option.id}>
+                   <input
+                     checked={checked}
+-                    disabled={busy}
++                    value={option.id}
++                    disabled={busy || (activeGroup.id === 'technologies' && unavailableTechnologyIds.has(option.id))}
+                     onChange={() => toggle(activeGroup, option.id)}
+                     type="checkbox"
+                   />
+@@ -3436,14 +3438,7 @@
+               );
+             })}
+           </div>
+-          {activeGroup.id === 'technologies' && additionalTechnologyOptions.length > 0 && <details className="agent-advanced-technologies">
+-            <summary>Weitere experimentelle Technologien ({additionalTechnologyOptions.length})</summary>
+-            <p>Nur wählen, wenn diese Technologie ausdrücklich zum Auftrag gehört. Für experimentelle Profile kann die Ausführung gesperrt sein.</p>
+-            <div className="agent-choice-grid">{additionalTechnologyOptions.map((option) => <label className="agent-choice" key={option.id}>
+-              <input checked={selectedTechnologies.includes(option.id)} disabled={busy} onChange={() => toggle(activeGroup, option.id)} type="checkbox" />
+-              <span><strong>{option.label}</strong><small>{option.detail}</small></span>
+-            </label>)}</div>
+-          </details>}
++
+         </fieldset>
+       )}
+       {activeStepId === "parameters" && (
+@@ -3567,13 +3562,10 @@
+       {activeStepId === "equipment" && (
+         <fieldset className="agent-choice-group">
+           <legend>Geräteumfang prüfen</legend>
+-          {plannedEquipment.documentReviewRequired && <section className="agent-cluster-review" aria-label="Dokumentprüfung erforderlich">
+-            <h3>Beispieldokument zuerst prüfen</h3>
+-            <p>Die Quelle enthält Sollzahlen und beispielhafte Funktionen. Konkrete Geräte und ihre Anschlüsse sind noch nicht aus geprüften Dokumentbefunden abgeleitet.</p>
+-            <h4>Genannter Sollumfang</h4>
+-            <dl>{EQUIPMENT_CATEGORIES.map(({ key, label }) => <div key={key}><dt>{label}</dt><dd>{recognizedEquipment.targetCounts[key]}</dd></div>)}</dl>
+-            <p>Prüfe die Quelle hier im Geräteumfang oder im ersten Schritt. Die vollständige Oberfläche bleibt verfügbar; konkrete Geräte und Funktionen werden erst aus geprüften Quellenbefunden übernommen. Fehlende Beispieldaten können als Referenzannahmen geplant und gesondert freigegeben werden.</p>
+-            <button className="button secondary" type="button" disabled={effectiveBusy} onClick={() => setStep(visibleSteps.findIndex(item => item.id === 'project'))}>Zur Dokumentprüfung</button>
++          {plannedEquipment.documentReviewRequired && <section className="agent-cluster-review agent-source-review" aria-label="Dokumentprüfung erforderlich">
++            <h3>Geräte und Funktionen aus der Quelle übernehmen</h3>
++            <p>Die vollständige angegebene Quelle ist verbindlich. Die erkannten Angaben werden vor der Übernahme geprüft; fehlende Angaben bleiben offen.</p>
++            <dl aria-label="Genannter Sollumfang">{EQUIPMENT_CATEGORIES.map(({ key, label }) => <div key={key}><dt>{label}</dt><dd>{recognizedEquipment.targetCounts[key]}</dd></div>)}</dl>
+           </section>}
+           {documentReviewControls()}
+           {domainMismatch && !domainMismatchAccepted && (
+@@ -3606,12 +3598,9 @@
+             <p className="agent-domain-override"><strong>Bewusste Abweichung:</strong> {selectedDomain?.label ?? selectedIndustry} wird trotz erkannter {detectedDomainOption?.label ?? detectedDomain.domain}-Evidence verwendet.</p>
+           )}
+           {reviewedDocumentEvidence()}
+-          <section className="agent-cluster-review" aria-label="Funktionen zuordnen">
++          {documentFunctionFacts.length > 0 && <section className="agent-cluster-review agent-source-review" aria-label="Funktionen zuordnen">
+             <h3>Ausführende Controller und Gateways</h3>
+             <p>Quellengebundene Aufgaben behalten ihren belegten Ausführer. Wähle bei offenen Zuordnungen den ausführenden Controller oder das Gateway.</p>
+-            {documentFunctionFacts.length === 0 && <p>{plannedEquipment.documentReviewRequired
+-              ? 'Funktionsbefunde noch ungeprüft. Erstelle den lokalen Dokumentvorschlag und übernimm die geprüften Angaben; anschließend kannst du die ausführenden Controller zuordnen.'
+-              : 'Keine gesonderten Funktionsbefunde aus einer Dokumentprüfung übernommen. Erkannte Funktionsentwürfe stehen bei ihren Controllern in der Systemstruktur.'}</p>}
+             {documentFunctionFacts.map(fact => <label key={documentFactIdentity(fact)} className="agent-device-choice"><span>{fact.name}</span>
+               {fact.source_context?.length ? <small>{fact.source_context.join(' / ')}</small> : null}
+               <select aria-label={`Controller für Funktion ${fact.name}`} disabled={effectiveBusy}
+@@ -3621,7 +3610,7 @@
+               </select>
+             </label>)}
+             {documentFunctionFacts.length > 0 && <button className="button secondary" type="button" disabled={effectiveBusy} onClick={adoptDocumentEquipment}>Funktionszuordnungen übernehmen</button>}
+-          </section>
++          </section>}
+           {documentQuestions.length > 0 && <section className="agent-cluster-review" aria-label="Gezielte Dokument-Rückfragen">
+             <h3>Geräteangaben gezielt klären</h3>
+             <p>Wie viele Teilnehmer sollen aus jeder genannten Geräteart in das Kommunikationsmodell aufgenommen werden? Eine leere Angabe bleibt offen. Bei 0 wird kein Teilnehmer daraus erzeugt; der Quellenbefund bleibt erhalten. Geräteart, Anschlüsse und Funktionen werden im normalen Review geprüft.</p>
+--- before/frontend/src/app/globals.css
++++ after/frontend/src/app/globals.css
+@@ -6192,7 +6192,7 @@
+   font-weight: 700;
+ }
+ 
+-.agent-project-name-step input {
++.agent-project-name-step > label > input:not([type="file"]) {
+   width: 100%;
+   min-height: 44px;
+   border: 1px solid var(--border);
+@@ -6204,7 +6204,7 @@
+   font-size: 14px;
+ }
+ 
+-.agent-project-name-step input:focus {
++.agent-project-name-step > label > input:not([type="file"]):focus {
+   border-color: #668943;
+   box-shadow: 0 0 0 3px var(--accent-soft);
+ }
+@@ -6614,7 +6614,20 @@
+ .agent-reference-review { gap: 8px; }
+ .agent-reference-review > h3 { margin: 0; font-size: 14px; }
+ .agent-reference-review > label { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; }
+-.agent-reference-review > label input { flex: 0 0 auto; margin: 2px 0 0; }
++.agent-reference-review > label input { flex: 0 0 auto; width: 14px; height: 14px; min-height: 0; padding: 0; margin: 2px 0 0; }
++.agent-reference-review > label > span { min-width: 0; overflow-wrap: anywhere; }
++.agent-source-review { gap: 6px; }
++.agent-source-review h3, .agent-source-review p { margin: 0; }
++.agent-source-review h3 { font-size: 14px; }
++.agent-source-review p { font-size: 12px; }
++.agent-source-review dl { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0; font-size: 12px; }
++.agent-source-review dl > div { display: flex; gap: 6px; }
++.agent-source-review dd { margin: 0; font-weight: 700; }
++.agent-technology-search { display: grid; gap: 6px; min-width: 0; }
++.agent-technology-search label { display: grid; gap: 6px; }
++.agent-technology-search input { width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-raised); color: var(--text); }
++.agent-technology-search p { margin: 0; font-size: 12px; }
++.agent-technology-search small { color: var(--muted); }
+ .agent-reference-review > p { margin: 0; font-size: 12px; }
+ .agent-reference-options > summary { cursor: pointer; padding: 4px 0; font-size: 12px; }
+ .agent-reference-options-fields { display: grid; gap: 8px; margin-top: 8px; min-width: 0; }
+--- before/frontend/src/features/communication/lib/technology-catalog-selection.ts
++++ after/frontend/src/features/communication/lib/technology-catalog-selection.ts
+@@ -1,9 +1,10 @@
++import { compileBooleanSearch } from '../../../shared/lib/boolean-search.ts';
+ import type { Catalog, Technology } from '../../../shared/api/types';
+ 
+ const record = (value: unknown): Record<string, unknown> =>
+   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+ 
+-export function registeredTechnologies(catalog: Catalog): Technology[] {
++export function registeredTechnologies(catalog: Pick<Catalog, 'domains'>): Technology[] {
+   const unique = new Map<string, Technology>();
+   for (const domain of catalog.domains) {
+     for (const technology of domain.technologies) {
+@@ -33,7 +34,11 @@
+ }
+ 
+ function searchScore(technology: Technology, query: string): number {
+-  const terms = [technology.id, technology.label, technology.family]
++  // Metadata is an exact token: LIN must not match every DATA_LINK profile.
++  const metadata = [technology.family, technology.layer, technology.medium, technology.implementation_status]
++    .filter((value): value is string => typeof value === 'string').map(compact);
++  if (metadata.includes(query)) return 5;
++  const terms = [technology.id, technology.label, ...(technology.aliases ?? [])]
+     .filter((value): value is string => typeof value === 'string')
+     .map(compact);
+   let best = Number.POSITIVE_INFINITY;
+@@ -55,8 +60,27 @@
+ }
+ 
+ export function fuzzyTechnologySearch(technologies: Technology[], input: string): Technology[] {
+-  const query = compact(input.trim());
+-  if (!query) return technologies;
++  return searchTechnologies(technologies, input).technologies;
++}
++
++export function searchTechnologies(technologies: Technology[], input: string): { technologies: Technology[]; error: string | null } {
++  const expression = compileBooleanSearch<Technology>(input, value => technology => {
++    const query = compact(value);
++    return !!query && Number.isFinite(searchScore(technology, query));
++  });
++  if (expression.error) return { technologies: [], error: expression.error };
++  if (!input.trim()) return { technologies, error: null };
++  const matches = technologies.filter(expression.matches);
++  // Preserve relevance ranking for a single ordinary fuzzy term. Expressions
++  // retain catalog order: excluding a term must never increase its relevance.
++  if (/[()"]|(?:^|\s)(?:UND|AND|ODER|OR|NICHT|NOT)(?=\s|$)/i.test(input)) {
++    return { technologies: matches, error: null };
++  }
++  const query = compact(input);
++  return { error: null, technologies: rankTechnologies(matches, query) };
++}
++
++function rankTechnologies(technologies: Technology[], query: string): Technology[] {
+   return technologies.map((technology, index) => ({ technology, index, score: searchScore(technology, query) }))
+     .filter(item => Number.isFinite(item.score))
+     .sort((left, right) => left.score - right.score || left.index - right.index)
+--- before/frontend/src/features/communication/lib/technology-catalog-selection.test.mjs
++++ after/frontend/src/features/communication/lib/technology-catalog-selection.test.mjs
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import test from 'node:test';
+-import { fuzzyTechnologySearch, parameterTechnologySelection, registeredTechnologies } from './technology-catalog-selection.ts';
++import { fuzzyTechnologySearch, searchTechnologies, parameterTechnologySelection, registeredTechnologies } from './technology-catalog-selection.ts';
+ 
+ const catalog = { domains: [
+   { id: 'automotive', technologies: [{ id: 'can_fd' }, { id: 'ethernet' }] },
+@@ -33,3 +33,60 @@
+     communication_system_counts: [{ id: 'i2c', count: 1 }, { id: 'spi', count: 1 }] } };
+   assert.deepEqual(parameterTechnologySelection({}, context), { domainId: 'custom', technologyId: '' });
+ });
++
++const searchCatalog = [
++  { id: 'ethernet', label: 'Ethernet', family: 'generic_networking', layer: 'DATA_LINK', implementation_status: 'IMPLEMENTED' },
++  { id: 'generic_ethernet', label: 'Generic Ethernet', layer: 'DATA_LINK', implementation_status: 'EXPERIMENTAL' },
++  { id: 'can_fd', label: 'CAN-FD', family: 'generic_networking', layer: 'DATA_LINK', implementation_status: 'IMPLEMENTED' },
++  { id: 'profinet', label: 'PROFINET', aliases: ['IEC 61158'], implementation_status: 'PARTIAL' },
++  { id: 'planned_profile', label: 'Future profile', layer: 'APPLICATION', implementation_status: 'PLANNED' },
++];
++const ids = input => searchTechnologies(searchCatalog, input).technologies.map(item => item.id);
++
++test('technology Boolean search supports precedence, German and English operators, phrases, aliases and fuzzy terms', () => {
++  assert.deepEqual(ids('(Ethernet ODER CANFD) UND NICHT Generic'), ['ethernet', 'can_fd']);
++  assert.deepEqual(ids('Ethernet OR CANFD AND NOT IMPLEMENTED'), ['ethernet', 'generic_ethernet']);
++  assert.deepEqual(ids('Ethernet UND NICHT (Generic ODER CANFD)'), ['ethernet']);
++  assert.deepEqual(ids('"Generic Ethernet"'), ['generic_ethernet']);
++  assert.deepEqual(ids('profnet OR "IEC 61158"'), ['profinet']);
++  assert.deepEqual(ids('APPLICATION AND PLANNED'), ['planned_profile']);
++  assert.deepEqual(ids('Ethernet NICHT Generic'), ['ethernet']);
++  assert.deepEqual(ids('CAN-FD'), ['can_fd']);
++});
++
++test('invalid expressions fail closed with actionable errors and preserve their input catalog', () => {
++  const original = JSON.stringify(searchCatalog);
++  for (const query of ['Ethernet UND', '(CAN', '"CAN', '()', 'ODER CAN', ')', 'NOT '.repeat(66) + 'CAN', 'x'.repeat(4097)]) {
++    const result = searchTechnologies(searchCatalog, query);
++    assert.ok(result.error, query);
++    assert.deepEqual(result.technologies, [], query);
++  }
++  assert.deepEqual(ids('***'), []);
++  assert.deepEqual(ids('zzzzzzzzzz'), []);
++  assert.equal(JSON.stringify(searchCatalog), original);
++  assert.deepEqual(searchTechnologies(searchCatalog, '').technologies, searchCatalog);
++});
++
++test('catalog enumeration retains every registered layer and availability without duplicate identities', () => {
++  const domains = [{ technologies: searchCatalog }, { technologies: [searchCatalog[0], { id: 'unsupported', implementation_status: 'NOT_SUPPORTED' }] }];
++  assert.deepEqual(registeredTechnologies({ domains }).map(item => item.id), [...searchCatalog.map(item => item.id), 'unsupported']);
++});
++
++test('short bus queries never fuzzy-match unrelated layer metadata', () => {
++  const catalog = [{ id: 'lin', label: 'LIN', layer: 'DATA_LINK' }, { id: 'ethernet', label: 'Ethernet', layer: 'DATA_LINK' }, { id: 'foo', layer: 'APPLICATION' }];
++  assert.deepEqual(fuzzyTechnologySearch(catalog, 'LIN').map(item => item.id), ['lin']);
++  assert.deepEqual(fuzzyTechnologySearch(catalog, 'CAN'), []);
++});
++
++test('fuzzy exclusion of Generic does not exclude real buses by their shared registry family', () => {
++  assert.deepEqual(ids('(Ethernet ODER CANFD) UND NICHT Generic'), ['ethernet', 'can_fd']);
++  assert.deepEqual(ids('generic_networking'), ['ethernet', 'can_fd']);
++  assert.deepEqual(fuzzyTechnologySearch([{ id: 'bacnet', family: 'building_automation' }], 'LIN'), []);
++});
++
++
++test('German syntax errors preserve readable Unicode after shared-parser extraction', () => {
++  const result = searchTechnologies(searchCatalog, '\"CAN');
++  assert.match(result.error, /Schlie\u00dfendes Anf\u00fchrungszeichen/);
++  assert.deepEqual(result.technologies, []);
++});
+--- before/frontend/src/features/simulation/lib/e2e-sequence.ts
++++ after/frontend/src/features/simulation/lib/e2e-sequence.ts
+@@ -1,87 +1,12 @@
++import { compileBooleanSearch } from "../../../shared/lib/boolean-search.ts";
++
+ export type SequenceSource = "SIMULATED" | "OBSERVED";
+ 
+-/** Read-only boolean search: NOT > AND > OR, with quoted phrases and parentheses. */
++/** Read-only sequence search using the shared bounded Boolean grammar. */
+ export function compileSequenceSearch(query: string): { error: string | null; matches: (event: SequenceEvent) => boolean } {
+-  type Token = { kind: "TERM" | "AND" | "OR" | "NOT" | "(" | ")"; value: string };
+-  type Predicate = (fields: string[]) => boolean;
+-  const text = query.trim();
+-  const fields = (event: SequenceEvent) => [event.source, event.destination, event.route, event.technology,
+-    event.status, event.transactionId ?? ""].map(value => value.toLocaleLowerCase());
+-  const term = (value: string): Predicate => values => values.some(field => field.includes(value.toLocaleLowerCase()));
+-  if (!text) return { error: null, matches: () => true };
+-  try {
+-    if (text.length > 4096) throw new Error("Suchausdruck ist zu lang (maximal 4096 Zeichen).");
+-    // Preserve the existing literal phrase search when no expression syntax is used.
+-    if (!/[()"]|(?:^|\s)(?:UND|AND|ODER|OR|NICHT|NOT)(?=\s|$)/i.test(text)) {
+-      const predicate = term(text);
+-      return { error: null, matches: event => predicate(fields(event)) };
+-    }
+-    const tokens: Token[] = [];
+-    const operators: Record<string, Token["kind"]> = { UND: "AND", AND: "AND", ODER: "OR", OR: "OR", NICHT: "NOT", NOT: "NOT" };
+-    let position = 0;
+-    while (position < text.length) {
+-      if (/\s/.test(text[position])) { position++; continue; }
+-      const character = text[position];
+-      if (character === "(" || character === ")") { tokens.push({ kind: character, value: character }); position++; continue; }
+-      if (character === '"') {
+-        position++;
+-        let value = "", closed = false;
+-        while (position < text.length) {
+-          const next = text[position++];
+-          if (next === '"') { closed = true; break; }
+-          if (next === "\\" && /["\\]/.test(text[position] ?? "")) value += text[position++];
+-          else value += next;
+-        }
+-        if (!closed) throw new Error("Schließendes Anführungszeichen fehlt.");
+-        if (!value) throw new Error("Leerer Suchbegriff ist nicht zulässig.");
+-        tokens.push({ kind: "TERM", value });
+-        continue;
+-      }
+-      const start = position;
+-      while (position < text.length && !/[\s()"]/.test(text[position])) position++;
+-      const value = text.slice(start, position);
+-      tokens.push({ kind: operators[value.toUpperCase()] ?? "TERM", value });
+-    }
+-    let cursor = 0;
+-    function primary(depth: number): Predicate {
+-      if (depth > 64) throw new Error("Suchausdruck ist zu tief verschachtelt.");
+-      const token = tokens[cursor++];
+-      if (!token) throw new Error("Suchbegriff nach dem Operator fehlt.");
+-      if (token.kind === "NOT") { const operand = primary(depth + 1); return values => !operand(values); }
+-      if (token.kind === "(") {
+-        const operand = disjunction(depth + 1);
+-        if (tokens[cursor++]?.kind !== ")") throw new Error("Schließende Klammer fehlt.");
+-        return operand;
+-      }
+-      if (token.kind !== "TERM") throw new Error(`Suchbegriff vor „${token.value}“ fehlt.`);
+-      return term(token.value);
+-    }
+-    function conjunction(depth: number): Predicate {
+-      let predicate = primary(depth);
+-      while (tokens[cursor] && tokens[cursor].kind !== "OR" && tokens[cursor].kind !== ")") {
+-        if (tokens[cursor].kind === "AND") cursor++;
+-        const right = primary(depth);
+-        const left = predicate;
+-        predicate = values => left(values) && right(values);
+-      }
+-      return predicate;
+-    }
+-    function disjunction(depth: number): Predicate {
+-      let predicate = conjunction(depth);
+-      while (tokens[cursor]?.kind === "OR") {
+-        cursor++;
+-        const right = conjunction(depth);
+-        const left = predicate;
+-        predicate = values => left(values) || right(values);
+-      }
+-      return predicate;
+-    }
+-    const predicate = disjunction(0);
+-    if (cursor !== tokens.length) throw new Error("Unerwartete schließende Klammer.");
+-    return { error: null, matches: event => predicate(fields(event)) };
+-  } catch (error) {
+-    return { error: error instanceof Error ? error.message : "Ungültiger Suchausdruck.", matches: () => false };
+-  }
++  return compileBooleanSearch<SequenceEvent>(query, value => event => [event.source, event.destination,
++    event.route, event.technology, event.status, event.transactionId ?? ""]
++    .some(field => field.toLocaleLowerCase().includes(value.toLocaleLowerCase())));
+ }
+ 
+ export type SequenceEvent = {
+--- before/frontend/src/shared/lib/boolean-search.ts
++++ after/frontend/src/shared/lib/boolean-search.ts
+@@ -0,0 +1,81 @@
++/** Read-only boolean search: NOT > AND > OR, with quoted phrases and parentheses. */
++export function compileBooleanSearch<T>(query: string, term: (value: string) => (item: T) => boolean): { error: string | null; matches: (item: T) => boolean } {
++  type Token = { kind: "TERM" | "AND" | "OR" | "NOT" | "(" | ")"; value: string };
++  type Predicate = (item: T) => boolean;
++  const text = query.trim();
++  if (!text) return { error: null, matches: () => true };
++  try {
++    if (text.length > 4096) throw new Error("Suchausdruck ist zu lang (maximal 4096 Zeichen).");
++    // Preserve the existing literal phrase search when no expression syntax is used.
++    if (!/[()"]|(?:^|\s)(?:UND|AND|ODER|OR|NICHT|NOT)(?=\s|$)/i.test(text)) {
++      const predicate = term(text);
++      return { error: null, matches: predicate };
++    }
++    const tokens: Token[] = [];
++    const operators: Record<string, Token["kind"]> = { UND: "AND", AND: "AND", ODER: "OR", OR: "OR", NICHT: "NOT", NOT: "NOT" };
++    let position = 0;
++    while (position < text.length) {
++      if (/\s/.test(text[position])) { position++; continue; }
++      const character = text[position];
++      if (character === "(" || character === ")") { tokens.push({ kind: character, value: character }); position++; continue; }
++      if (character === '"') {
++        position++;
++        let value = "", closed = false;
++        while (position < text.length) {
++          const next = text[position++];
++          if (next === '"') { closed = true; break; }
++          if (next === "\\" && /["\\]/.test(text[position] ?? "")) value += text[position++];
++          else value += next;
++        }
++        if (!closed) throw new Error("Schließendes Anführungszeichen fehlt.");
++        if (!value) throw new Error("Leerer Suchbegriff ist nicht zulässig.");
++        tokens.push({ kind: "TERM", value });
++        continue;
++      }
++      const start = position;
++      while (position < text.length && !/[\s()"]/.test(text[position])) position++;
++      const value = text.slice(start, position);
++      tokens.push({ kind: operators[value.toUpperCase()] ?? "TERM", value });
++    }
++    let cursor = 0;
++    function primary(depth: number): Predicate {
++      if (depth > 64) throw new Error("Suchausdruck ist zu tief verschachtelt.");
++      const token = tokens[cursor++];
++      if (!token) throw new Error("Suchbegriff nach dem Operator fehlt.");
++      if (token.kind === "NOT") { const operand = primary(depth + 1); return values => !operand(values); }
++      if (token.kind === "(") {
++        const operand = disjunction(depth + 1);
++        if (tokens[cursor++]?.kind !== ")") throw new Error("Schließende Klammer fehlt.");
++        return operand;
++      }
++      if (token.kind !== "TERM") throw new Error(`Suchbegriff vor „${token.value}“ fehlt.`);
++      return term(token.value);
++    }
++    function conjunction(depth: number): Predicate {
++      let predicate = primary(depth);
++      while (tokens[cursor] && tokens[cursor].kind !== "OR" && tokens[cursor].kind !== ")") {
++        if (tokens[cursor].kind === "AND") cursor++;
++        const right = primary(depth);
++        const left = predicate;
++        predicate = values => left(values) && right(values);
++      }
++      return predicate;
++    }
++    function disjunction(depth: number): Predicate {
++      let predicate = conjunction(depth);
++      while (tokens[cursor]?.kind === "OR") {
++        cursor++;
++        const right = conjunction(depth);
++        const left = predicate;
++        predicate = values => left(values) || right(values);
++      }
++      return predicate;
++    }
++    const predicate = disjunction(0);
++    if (cursor !== tokens.length) throw new Error("Unerwartete schließende Klammer.");
++    return { error: null, matches: predicate };
++  } catch (error) {
++    return { error: error instanceof Error ? error.message : "Ungültiger Suchausdruck.", matches: () => false };
++  }
++}
++
+--- before/frontend/e2e/document-intake.spec.ts
++++ after/frontend/e2e/document-intake.spec.ts
+@@ -20,17 +20,33 @@
+   await expect(dialog.getByText(/vollständig gelesen \(11\.578 Zeichen\)/)).toBeVisible();
+   await dialog.getByRole('button', { name: '4', exact: true }).click();
+   const review = dialog.getByRole('region', { name: 'Dokumentprüfung erforderlich' });
+-  await expect(review.getByRole('heading', { name: 'Beispieldokument zuerst prüfen' })).toBeVisible();
+-  await expect(review).toContainText('Genannter Sollumfang');
++  await expect(review.getByRole('heading', { name: 'Geräte und Funktionen aus der Quelle übernehmen' })).toBeVisible();
++  await expect(review).toContainText('vollständige angegebene Quelle ist verbindlich');
++  await expect(dialog).not.toContainText('Beispieldokument');
++  await expect(review.getByLabel('Genannter Sollumfang')).toBeVisible();
+   await expect(review).toContainText('100');
+   await expect(review).toContainText('50');
+-  await expect(dialog.getByRole('region', { name: 'Funktionen zuordnen' })).toContainText('Funktionsbefunde noch ungeprüft');
++  await expect(dialog.getByRole('region', { name: 'Funktionen zuordnen' })).toHaveCount(0);
+   await expect(dialog.getByRole('spinbutton', { name: 'Controller: verbindliche Anzahl', exact: true })).toHaveValue('50');
+   await expect(dialog.getByRole('spinbutton', { name: 'Sensoren: verbindliche Anzahl', exact: true })).toHaveValue('100');
+   await expect(dialog.getByRole('table', { name: 'Kommunikationssysteme prüfen' })).toBeVisible();
+   await expect(dialog.getByRole('region', { name: 'Intelligente Systemcluster' })).toContainText('Noch keine konkreten Teilnehmer');
+-  const reference = dialog.getByRole('region', { name: 'Beispiel und Referenzannahmen' });
++  await expect(dialog.getByRole('region', { name: 'Optionale Ergänzungen zur Quelle' })).toHaveCount(0);
++  await dialog.getByRole('button', { name: '1', exact: true }).click();
++  const reference = dialog.getByRole('region', { name: 'Optionale Ergänzungen zur Quelle' });
+   await expect(reference).toBeVisible();
++  await expect(reference.getByRole('checkbox')).not.toBeChecked();
++  const geometry = await reference.evaluate(element => {
++    const box = element.querySelector('input')!.getBoundingClientRect();
++    const text = element.querySelector('label > span')!.getBoundingClientRect();
++    const card = element.getBoundingClientRect();
++    return { checkboxWidth: box.width, checkboxHeight: box.height, textRight: text.right, cardRight: card.right,
++      horizontalOverflow: element.scrollWidth - element.clientWidth };
++  });
++  expect(geometry.checkboxWidth).toBeLessThan(24);
++  expect(geometry.checkboxHeight).toBeLessThan(24);
++  expect(geometry.textRight).toBeLessThanOrEqual(geometry.cardRight);
++  expect(geometry.horizontalOverflow).toBeLessThanOrEqual(1);
+   await reference.getByRole('checkbox').check();
+   const options = reference.locator('details.agent-reference-options');
+   const clarification = reference.getByLabel('Ergänzende Nutzeranforderung', { exact: true });
+@@ -51,19 +67,19 @@
+   await expect(dialog.getByLabel(/Funktion \[1\. Systemumfang\]: Anschluss/)).toHaveCount(0);
+   await expect(dialog.getByLabel(/Motor \[6\. 50 Funktions-ECUs\]: Anschluss/)).toHaveCount(0);
+   await expect(dialog.getByRole('tree', { name: /Controller-Struktur/ })).toHaveCount(0);
+-  await review.getByRole('button', { name: 'Zur Dokumentprüfung', exact: true }).click();
++  await dialog.getByRole('button', { name: '1', exact: true }).click();
+   await expect(dialog.getByRole('button', { name: 'Lokalen KI-Vorschlag erstellen', exact: true })).toBeVisible();
+   await expect(dialog.getByText(/vollständig gelesen \(11\.578 Zeichen\)/)).toBeVisible();
+   await dialog.getByRole('button', { name: '5', exact: true }).click();
+   await expect(dialog.getByRole('button', { name: 'Auftrag starten', exact: true })).toBeDisabled();
+-  const blocker = dialog.getByRole('listitem').filter({ hasText: 'Das Beispieldokument vollständig mit der lokalen KI auswerten' });
++  const blocker = dialog.getByRole('listitem').filter({ hasText: 'Die angegebene Quelle vollständig auswerten' });
+   await expect(blocker).toBeVisible();
+   await expect(dialog).not.toContainText('Anschlüsse festlegen:');
+   await blocker.getByRole('button', { name: 'Angabe ergänzen', exact: true }).click();
+   await expect(dialog.getByRole('button', { name: 'Lokalen KI-Vorschlag erstellen', exact: true })).toBeVisible();
+   await expect(dialog.getByText(/vollständig gelesen \(11\.578 Zeichen\)/)).toBeVisible();
+   expect(requests).toEqual([]);
+-  await dialog.getByRole('button', { name: '4', exact: true }).click();
++  await dialog.getByRole('button', { name: '1', exact: true }).click();
+   await expect(options).not.toHaveAttribute('open');
+   await options.locator(':scope > summary').click();
+   await expect(clarification).toHaveValue(additionalRequirement);
+@@ -172,7 +188,7 @@
+   const description = dialog.getByPlaceholder('Was soll dieses Projekt leisten?');
+   await description.fill(source);
+   await dialog.getByRole('button', { name: '4', exact: true }).click();
+-  await expect(dialog.getByRole('region', { name: 'Funktionen zuordnen' })).toBeVisible();
++  await expect(dialog.getByRole('region', { name: 'Funktionen zuordnen' })).toHaveCount(0);
+   await dialog.getByRole('button', { name: 'Lokalen KI-Vorschlag erstellen', exact: true }).click();
+   await expect(dialog.getByText('Controlled handoff contract')).toBeVisible();
+   await dialog.getByRole('button', { name: 'Geprüfte Dokumentangaben übernehmen', exact: true }).click();
+@@ -232,3 +248,45 @@
+   await expect(dialog.getByRole('spinbutton', { name: 'Gateways: verbindliche Anzahl', exact: true })).toHaveValue('1');
+   await expectIntakeStartReady(dialog, false);
+ });
++
++test('wizard lists the complete registry and Boolean fuzzy filtering preserves selection @document-preview', async ({ page }) => {
++  await page.goto(`/studio/engineering?assistant=project&project=nis-e2e-technology-search-${randomUUID()}`);
++  const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
++  await dialog.locator('#engineering-project-name').fill('Technology search');
++  await dialog.getByPlaceholder('Was soll dieses Projekt leisten?').fill('Controller: C1');
++  const response = await page.request.get('/api/technologies');
++  expect(response.ok()).toBe(true);
++  const catalog = await response.json();
++  const payload = catalog.data ?? catalog;
++  const all = new Map<string, any>();
++  for (const domain of payload.domains) for (const technology of domain.technologies) if (!all.has(technology.id)) all.set(technology.id, technology);
++  await dialog.getByRole('button', { name: '2', exact: true }).click();
++  const choices = dialog.locator('.agent-choice input[type=checkbox]');
++  await expect(choices).toHaveCount(all.size);
++  const shown = await choices.evaluateAll(elements => elements.map(element => (element as HTMLInputElement).value).sort());
++  expect(shown).toEqual([...all.keys()].sort());
++  for (const technology of all.values()) {
++    if (['PLANNED', 'NOT_SUPPORTED'].includes(technology.implementation_status)) {
++      await expect(dialog.locator(`.agent-choice input[value="${technology.id}"]`)).toBeDisabled();
++    }
++  }
++  const search = dialog.getByRole('searchbox', { name: 'Technologien suchen' });
++  await search.fill('profnet');
++  await expect(choices).toHaveCount(1);
++  await expect(dialog.locator('.agent-choice input[value="profinet"]')).toBeVisible();
++  await search.fill('(Ethernet ODER CANFD) UND NICHT Generic');
++  const can = dialog.locator('.agent-choice input[value="can_fd"]');
++  await can.check();
++  await search.fill('LIN');
++  await expect(dialog.locator('.agent-choice strong').first()).toHaveText('LIN');
++  await expect(can).toHaveCount(0);
++  await search.fill('CANFD UND');
++  await expect(dialog.getByRole('alert')).toContainText('Suchbegriff');
++  await expect(choices).toHaveCount(0);
++  await search.fill('');
++  await expect(choices).toHaveCount(all.size);
++  await expect(can).toBeChecked();
++  await dialog.getByRole('button', { name: '3', exact: true }).click();
++  await dialog.getByRole('button', { name: '2', exact: true }).click();
++  await expect(can).toBeChecked();
++});
+--- before/docs/migrations/structure_mapping.csv
++++ after/docs/migrations/structure_mapping.csv
+@@ -4120,3 +4120,4 @@
+ tool-checker/runs/20260925_src_bus_technology_gap_quickcheck/20260925_src_bus_technology_gap_quickcheck_product-state.json,tool-checker/runs/20260925_src_bus_technology_gap_quickcheck/20260925_src_bus_technology_gap_quickcheck_product-state.json,unchanged,Canonical module owner: tool-checker/runs/20260925_src_bus_technology_gap_quickcheck,[],No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,HISTORICAL_REFERENCE,tool-checker/runs/20260925_src_bus_technology_gap_quickcheck,[],"Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ tool-checker/runs/20260925_src_bus_technology_gap_quickcheck/20260925_src_bus_technology_gap_quickcheck_report.md,tool-checker/runs/20260925_src_bus_technology_gap_quickcheck/20260925_src_bus_technology_gap_quickcheck_report.md,unchanged,Canonical module owner: tool-checker/runs/20260925_src_bus_technology_gap_quickcheck,[],No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,HISTORICAL_REFERENCE,tool-checker/runs/20260925_src_bus_technology_gap_quickcheck,[],"Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ vercel.json,vercel.json,unchanged,Canonical module owner: .,[],No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,.,[],"Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
++frontend/src/shared/lib/boolean-search.ts,frontend/src/shared/lib/boolean-search.ts,new-shared-extraction,Bounded deterministic Boolean search grammar shared by sequence and technology catalog,"[""frontend/src/features/simulation/lib/e2e-sequence.ts"", ""frontend/src/features/communication/lib/technology-catalog-selection.ts""]",Read-only search; no stored schema or identity change,frontend sequence and technology-catalog-selection tests; complete release gate,CANONICAL_PRESENT,frontend/src/shared/lib,"[""frontend/src/features/simulation/lib/e2e-sequence.ts"", ""frontend/src/features/communication/lib/technology-catalog-selection.ts""]",Explicit TypeScript imports,Not a compatibility wrapper
+--- before/frontend/src/features/agent/lib/engineering-specification.ts
++++ after/frontend/src/features/agent/lib/engineering-specification.ts
+@@ -2121,7 +2121,7 @@
+   overrides: Partial<EngineeringHardwareCounts> = {},
+   domainOverride?: string,
+   completenessFirst = false,
+-  options: { preview?: boolean } = {},
++  options: { preview?: boolean; sourceOnly?: boolean } = {},
+ ): ExtractedEngineeringSpecification {
+   const reference = readDocumentReferenceDesign(text);
+   if (reference) return extractReferenceDesignSpecification(text, reference, overrides, domainOverride);
+@@ -2130,13 +2130,16 @@
+   const originalLines = text.split(/\r?\n/);
+   text = withoutPlanningLimits(text).replace(/[\u2010\u2011\u2212]/g, '-').replace(/\u00ad/g, '');
+   const explicitMode = text.match(/^- Generierungsmodus:\s*(REAL_PROJECT|EXAMPLE_PROJECT)\s*$/mi)?.[1]?.toUpperCase();
+-  const legacyConfirmed = !explicitMode && /per Wizard-Uebernehmen bestaetigt/.test(text);
+-  const exampleRequested = engineeringGenerationMode(text) === 'EXAMPLE_PROJECT';
++  const legacyConfirmed = !options.sourceOnly && !explicitMode && /per Wizard-Uebernehmen bestaetigt/.test(text);
++  // A source-review hint never authorizes generated example devices. Preserve
++  // ordinary literal extraction and reviewed quantities for other documents.
++  const sourceReviewRequired = engineeringGenerationMode(text) === 'EXAMPLE_PROJECT';
++  const exampleRequested = !options.sourceOnly && sourceReviewRequired;
+   // A source document is not an approved instance inventory. In the wizard,
+   // keep its stated scope separate until typed source facts have been reviewed.
+   // Confirmed generation and short, explicit structured requests retain their
+   // existing path; accepted reference designs were resolved above.
+-  if (options.preview && exampleRequested && !documentEquipment?.facts
++  if (options.preview && sourceReviewRequired && !documentEquipment?.facts
+       && originalLines.some(line => /^\s*(?:#{1,6}\s+|\d+(?:\.\d+)*[.)]\s+)\S/u.test(line))) {
+     const domain = domainOverride || domainFrom(text);
+     return {
+--- before/frontend/src/features/agent/lib/engineering-specification.test.mjs
++++ after/frontend/src/features/agent/lib/engineering-specification.test.mjs
+@@ -269,7 +269,8 @@
+ test('complete requirements document recognizes named controller chapters without turning requirements into inventory', () => {
+   const source = readFileSync(new URL('../../../../e2e/fixtures/document-intake-vehicle.txt', import.meta.url), 'utf8');
+   assert.ok(source.length > 12000);
+-  const result = extractEngineeringSpecification(source);
++  for (const options of [{}, { preview: true, sourceOnly: true }]) {
++  const result = extractEngineeringSpecification(source, {}, undefined, false, options);
+   assert.equal(result.domain, 'automotive');
+   assert.equal(engineeringDomainEvidence(source).domain, 'automotive');
+   const controllers = result.chains.filter(chain => chain.device_type === 'ECU');
+@@ -292,6 +293,7 @@
+   assert.equal(result.communicationSystemCounts.LIN, 1);
+   assert.ok(result.communicationSystems.includes('CAN'));
+   assert.ok(result.communicationSystems.includes('CAN_FD'));
++  }
+ });
+ 
+ test('device-type overviews remain unknown while separately declared actuator instances are retained', () => {
+@@ -1875,3 +1877,43 @@
+   assert.deepEqual([...new Set(preview.chains.map(chain => chain.hardware_name))].sort(), ['Encoder1', 'PLC1']);
+   assert.ok(preview.chains.every(chain => chain.interface_type === 'EtherCAT'));
+ });
++
++
++test('wizard source-only preview never enables example templates from source prose or embedded mode lines', () => {
++  for (const marker of ['Beispielprojekt', 'Musterprojekt', 'Skalierungsziel', '- Generierungsmodus: EXAMPLE_PROJECT', 'per Wizard-Uebernehmen bestaetigt']) {
++    const source = `${marker}\nIndustrie: Automotive\n- 3 ECUs\n- 4 Sensoren\n- 5 Aktoren`;
++    const preview = extractEngineeringSpecification(source, {}, 'automotive', false, { preview: true, sourceOnly: true });
++    assert.deepEqual(preview.chains, [], marker);
++    assert.equal(preview.targetCounts.ecus, 3, marker);
++    assert.equal(preview.targetCounts.sensors, 4, marker);
++    assert.equal(preview.targetCounts.actuators, 5, marker);
++  }
++});
++
++test('source-only structured text retains declared scope without enabling example templates', () => {
++  for (const heading of ['# Verbindliche Anlage', '# Beispielprojekt Montage']) {
++    const source = `${heading}\n## Systemumfang\n- 3 ECUs\n- 4 Sensoren\n- 5 Aktoren`;
++    const preview = extractEngineeringSpecification(source, {}, 'industrial_automation', false, { preview: true, sourceOnly: true });
++    assert.equal(preview.interfaceType, 'Other');
++    assert.deepEqual(preview.chains, []);
++    assert.equal(preview.targetCounts.ecus, 3);
++    assert.equal(preview.domain, 'industrial_automation');
++  }
++});
++
++
++test('source-only vehicle preview accepts reviewed camera quantities and retains unresolved source groups', () => {
++  const source = readFileSync(new URL('../../../../e2e/fixtures/document-intake-vehicle.txt', import.meta.url), 'utf8');
++  const camera = documentDeviceQuestions(source).find(question => question.label === 'Kamera');
++  assert.ok(camera);
++  const equipment = reviewDocumentEquipment(source, null, { [camera.id]: '2' }, true);
++  const preview = extractEngineeringSpecification(`${source}\n- Dokument-Geräte: ${JSON.stringify(equipment)}`, {}, undefined, false, { preview: true, sourceOnly: true });
++  assert.notEqual(preview.documentReviewRequired, true);
++  assert.equal(preview.targetCounts.ecus, 5);
++  assert.equal(preview.targetCounts.sensors, 2);
++  assert.equal(preview.targetCounts.actuators, 0);
++  assert.deepEqual(preview.chains.filter(chain => chain.device_type === 'SensorController').map(chain => chain.hardware_name), ['Kamera1', 'Kamera2']);
++  assert.ok(preview.unresolvedInventoryGroups.some(finding => finding.includes('IMU')));
++  assert.ok(preview.unresolvedInventoryGroups.some(finding => finding.includes('Radar')));
++  assert.ok(preview.chains.filter(chain => chain.device_type === 'SensorController').every(chain => chain.configuration.document_equipment_evidence.minimum === true));
++});
+--- before/docs/WIZARD_EXECUTION_CONTRACT.md
++++ after/docs/WIZARD_EXECUTION_CONTRACT.md
+@@ -136,3 +136,18 @@
+ normalen vorhandenen Wege. Kurze eindeutige strukturierte Aufträge und bereits
+ bestätigte Erzeugungsaufträge behalten ihren Ablauf. Die Quellenanzeige löst weder
+ automatisch einen Modellrequest noch eine Projektmodelländerung aus.
++
++
++### Verbindliche Originalquelle und optionale Ergänzungen (17.11.2026)
++
++Eine im Wizard angegebene Datei oder Textquelle bleibt die vollständige Grundlage
++für Geräte, Funktionen und Umfang. Wörter wie „Beispielprojekt“, Überschriften oder
++Moduszeilen innerhalb der Quelle aktivieren keine Beispielvorlagen. Ohne separat
++geprüfte und übernommene Referenzannahmen startet der Wizard im REAL_PROJECT-Modus.
++Die vollständige Quellenanalyse und Prüfung erkannter Angaben bleiben erforderlich;
++fehlende Gerätefunktionen oder Zuordnungen werden nicht automatisch erfunden.
++Optionale Referenzergänzungen stehen ausschließlich bei den Projektanmerkungen.
++Ausführende Controller/Gateways werden bei tatsächlich erkannten Funktionsbefunden
++im Geräteumfang zugeordnet; eine leere große Erklärungskarte entfällt.
++Der Technologiekatalog bleibt vollständig sichtbar und durchsuchbar. Suche ändert
++keine Auswahl oder Freigabe; nicht ausführbare Profile bleiben entsprechend gesperrt.
+--- before/docs/WIZARD_RELEASE_GATE.md
++++ after/docs/WIZARD_RELEASE_GATE.md
+@@ -55,9 +55,9 @@
+ `neu 9.txt` source as `document-preview-example.txt`, traverses equipment and final
+ status, and verifies that declared scope is not presented as concrete generated
+ devices. Both the neutral filename and `neu 9.txt` retain the complete equipment UI,
+-including function review, counts, communication systems and an empty cluster state.
++including counts, communication systems and an empty cluster state. Function host review appears once actual source facts exist; empty placeholder cards are absent.
+ The same explicit document review and adoption can be operated inside the equipment
+-step; typed handoff coverage verifies function-host assignment there. Its missing-review action returns to the explicit document review while
++step; typed handoff coverage verifies function-host assignment there. Its missing-review action returns to the explicit source analysis while
+ retaining the complete attachment; neither inference nor START is automatic.
+ This case is source-preview coverage, not native model or Original acceptance.
+ The large and amendment positive fixtures separately supply explicitly reviewed
+@@ -192,3 +192,11 @@
+ The workflow file is a repository check. Hosting-side required-check/branch
+ protection must also require `Wizard release gate / full-stack` before merging;
+ the repository cannot configure that remote policy by itself.
++
++
++Source-bound wizard regressions also verify that reference options occur only in
++project notes, retain their values while collapsed, and keep checkbox/text geometry
++within the card. Catalog coverage compares all registered technology IDs with the
++visible choices, preserves selection through Boolean/fuzzy filtering and navigation,
++reports malformed queries, and keeps PLANNED/NOT_SUPPORTED entries disabled. Original
++source wording is never evidence of permission to enable example device templates.

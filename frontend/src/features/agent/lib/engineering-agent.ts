@@ -13,6 +13,14 @@ export type DocumentIntakeProposal = {
   model: string;
   provider: 'local_ollama';
   canonical_writes: false;
+  project_comparison?: {
+    project_id: string;
+    model_revision: string;
+    observations: {
+      name: string; kind: 'INSTANCE' | 'FUNCTION'; fact_id: string;
+      status: 'MATCH' | 'CONFLICT' | 'UNMATCHED'; objects: { id: string; name: string }[];
+    }[];
+  } | null;
   interpretation: {
     summary: string;
     components: { name: string; kind: 'INSTANCE' | 'CATEGORY' | 'FUNCTION' | 'REQUIREMENT'; role: string; quantity: number | null; source_quote: string; source_context?: string[] }[];
@@ -105,7 +113,7 @@ export async function readDocumentIntakeResponse<T = DocumentIntakeProposal>(res
     signal?.addEventListener('abort', abort, { once: true });
     const decoder = new TextDecoder();
     let buffer = '';
-    let bytes = 0;
+    let frameBytes = 0;
     const receive = (line: string) => {
       if (!line.trim()) return;
       const event = JSON.parse(line);
@@ -117,12 +125,21 @@ export async function readDocumentIntakeResponse<T = DocumentIntakeProposal>(res
         const part = await reader.read();
         signal?.throwIfAborted();
         if (part.done) break;
-        bytes += part.value.byteLength;
-        if (bytes > maxBytes) throw new Error('Die lokale Dokumentantwort ist zu groß.');
-        buffer += decoder.decode(part.value, { stream: true });
-        let boundary: number;
-        while ((boundary = buffer.indexOf('\n')) >= 0) {
-          receive(buffer.slice(0, boundary)); buffer = buffer.slice(boundary + 1);
+        // Bound each NDJSON frame, including unfinished frames, in wire bytes.
+        // Already consumed progress must not exhaust the final result allowance.
+        let offset = 0;
+        while (offset < part.value.byteLength) {
+          const boundary = part.value.indexOf(10, offset);
+          const end = boundary < 0 ? part.value.byteLength : boundary;
+          frameBytes += end - offset;
+          if (frameBytes > maxBytes) throw new Error('Die lokale Dokumentantwort ist zu groß.');
+          buffer += decoder.decode(part.value.subarray(offset, end), { stream: true });
+          if (boundary >= 0) {
+            receive(buffer + decoder.decode());
+            buffer = '';
+            frameBytes = 0;
+          }
+          offset = end + 1;
         }
       }
       receive(buffer + decoder.decode());
@@ -151,7 +168,7 @@ export type ReferenceDesignRecord = {
   qualification?: 'UNVERIFIED'; hardware_evidence?: false;
   qualification_findings?: { target_ref: string; technology: string; parameter: string; value_role: string;
     qualification: 'UNVERIFIED'; hardware_evidence: false; finding: Record<string, unknown> }[];
-  request: { mode: 'EXAMPLE_PROJECT'; prompt: string; reference_sources: ReferenceSource[]; source_request_id?: string };
+  request: { mode: 'EXAMPLE_PROJECT' | 'REAL_PROJECT'; prompt: string; reference_sources: ReferenceSource[]; source_request_id?: string };
   fact_id_map: Record<string, string>;
   proposal: {
     devices: { id: string; name: string; kind: string; quantity: number; rationale: string; owner_device_id?: string | null }[];

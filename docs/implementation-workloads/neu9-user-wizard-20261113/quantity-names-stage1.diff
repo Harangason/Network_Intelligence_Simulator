@@ -1,0 +1,370 @@
+--- before/backend/nis/agent/orchestration/project_intake.py
++++ after/backend/nis/agent/orchestration/project_intake.py
+@@ -1655,6 +1655,25 @@
+     return _validate_reference_design(result, prepared, profile=tuple(profile))
+ 
+ 
++def reference_inventory_source_names(prepared: dict, fact_id: str) -> list[str]:
++    """Protect authored names, without promoting count expansion to source identity."""
++    fact = prepared['facts'][fact_id]
++    catalog = prepared['catalog']
++    names = [row['name'] for row in catalog.get('source_devices', [])
++             if (row.get('evidence') or {}).get('source_quote') == fact['source_quote']
++             and (row.get('evidence') or {}).get('source_context', []) == fact.get('source_context', [])]
++    if fact['kind'] != 'INSTANCE' or fact['quantity'] <= 1:
++        return names  # Preserve existing singleton aliases and uncertain declarations.
++    confirmed = {name.casefold() for field in ('commands', 'measurements', 'connections', 'owners')
++                 for name in catalog.get('confirmed_' + field, {})}
++    confirmed.update(value.casefold() for value in catalog.get('source_function_assignments', {}).values()
++                     if isinstance(value, str))
++    if any(name.casefold() in confirmed or re.search(
++            r'(?<!\w)' + re.escape(name) + r'(?!\w)', fact['source_quote'], re.I) for name in names):
++        return names  # Mixed/ambiguous or explicitly confirmed names stay protected.
++    return []  # Only quantities are authored; these numbered catalog slots are derived.
++
++
+ def reference_inventory_members(fact: dict) -> list[str]:
+     """Literal type-list obligations, not new facts or confirmed quantities."""
+     if fact['kind'] != 'CATEGORY' or fact['role'] not in {'SENSOR', 'ACTUATOR'}:
+@@ -1884,9 +1903,7 @@
+                         'message': 'Explizite Quellmenge ist im internen Inventarzwischenstand noch nicht vollständig abgebildet.'})
+                 else:
+                     raise ValueError('Explizite ursprüngliche Instanzmenge darf nicht ersetzt werden.')
+-            expected_names = {name_identity(row['name']) for row in current['catalog'].get('source_devices', [])
+-                if (row.get('evidence') or {}).get('source_quote') == fact['source_quote']
+-                and (row.get('evidence') or {}).get('source_context', []) == fact.get('source_context', [])}
++            expected_names = {name_identity(name) for name in reference_inventory_source_names(current, fact_id)}
+             actual_names = {name_identity(devices[key]['name']) for key in represented}
+             if expected_names and (not actual_names <= expected_names if partial_inventory else actual_names != expected_names):
+                 raise ValueError('Explizite ursprüngliche Instanzidentität muss im bestehenden quellenbezogenen Namenspfad erhalten bleiben.')
+--- before/backend/nis/agent/orchestration/local_reasoner.py
++++ after/backend/nis/agent/orchestration/local_reasoner.py
+@@ -188,7 +188,7 @@
+ 
+ 
+ def _reference_inventory_batch_names(target):
+-    """Batch only already resolved original names; never expand unknown demand."""
++    """Bound literal identities or finite declared quantity slots, never open demand."""
+     if not target or target.get('max_rows', 1) == 1:
+         return ()
+     names = target.get('names', [])
+@@ -217,11 +217,27 @@
+     expected = {row['name'] for row in prepared['catalog'].get('source_devices', [])
+                 if (row.get('evidence') or {}).get('source_quote') == fact['source_quote']
+                 and (row.get('evidence') or {}).get('source_context', []) == fact.get('source_context', [])}
++    if target.get('proposed_names'):
++        from backend.nis.agent.orchestration.project_intake import reference_inventory_source_names
++        if reference_inventory_source_names(prepared, target['fact_id']):
++            return False
++        expected = set()
+     return expected <= {row['name'] for row in selected}
+ 
+ 
+ def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=(), port_intent=False, port_groups=False, device_ids=(), producer_ids=(), inventory_target=None, derivation_fact_ids=None, existing_devices=()):
+     """Narrow the native decoder, without changing public proposal validation."""
++    if inventory_target and inventory_target.get('proposed_names'):
++        from backend.nis.agent.orchestration.project_intake import reference_inventory_source_names
++        fact = prepared['facts'][inventory_target['fact_id']]
++        slots = {row['name'] for row in prepared['catalog'].get('source_devices', [])
++                 if (row.get('evidence') or {}).get('source_quote') == fact['source_quote']
++                 and (row.get('evidence') or {}).get('source_context', []) == fact.get('source_context', [])}
++        if (fact['kind'] != 'INSTANCE' or fact['quantity'] <= 1 or inventory_target.get('member')
++                or len(slots) != fact['quantity']
++                or not set(inventory_target.get('names', [])) <= slots
++                or reference_inventory_source_names(prepared, inventory_target['fact_id'])):
++            raise ValueError('Namensvorschläge sind nur für unveränderte unbezeichnete Mengenplätze zulässig.')
+     from copy import deepcopy
+     from backend.nis.agent.orchestration.project_intake import reference_model_output_schema, ReferenceDesignProposal
+     schema = reference_model_output_schema(prepared)
+@@ -404,7 +420,7 @@
+                 properties['source_fact_ids']['maxItems'] = len(fact_ids)
+             if inventory_target:
+                 properties['source_fact_ids'].update(minItems=1, maxItems=1)
+-                if inventory_target.get('names'):
++                if inventory_target.get('names') and not inventory_target.get('proposed_names'):
+                     properties['name']['enum'] = inventory_target['names']
+             member = inventory_target.get('member') if inventory_target else None
+             properties['source_member_bindings'] = {'type': 'object', 'properties': {
+@@ -510,7 +526,8 @@
+                             identities_by_kind[kind] = identity
+                         identity = identities_by_kind[kind]
+                         properties['id']['enum'] = [identity]
+-                        properties['name']['enum'] = [name]
++                        if not inventory_target.get('proposed_names'):
++                            properties['name']['enum'] = [name]
+                     alternatives.append(variant)
+                 slots[name] = alternatives[0] if len(alternatives) == 1 else {'anyOf': alternatives}
+             schema['properties']['inventory_choices'] = {
+@@ -623,6 +640,8 @@
+             # A concise private subset, not a change to the public 2000 bound
+             # or the configured 8192 output-token limit. Findings stay intact.
+             properties['rationale']['maxLength'] = 240
++        if 'name' in properties and 'source_fact_ids' in properties:
++            properties['name']['maxLength'] = 120
+         if 'purpose' in properties:
+             # This is generated summary prose, never an original source quote.
+             # The public nullable 500-character field remains unchanged. Like
+@@ -971,7 +990,10 @@
+             if not isinstance(choice, dict):
+                 raise ValueError('Inventarbündel benötigt Geräteentscheidungen für jeden Namen.')
+             actual = known.get(choice.get('device_id')) if choice.get('choice_kind') == 'EXISTING' else choice.get('name')
+-            if actual != name:
++            proposed_name = (inventory_target.get('proposed_names')
++                             and str(choice.get('choice_kind', '')).startswith('NEW_'))
++            if (not isinstance(actual, str) or not actual.strip()
++                    or actual != name and not proposed_name):
+                 raise ValueError('Inventarbündel darf eine ursprüngliche Identität keinem anderen Namen zuordnen.')
+         choices = [choices[name] for name in batch_names]
+     if not isinstance(choices, list) or not minimum <= len(choices) <= maximum:
+@@ -1037,7 +1059,10 @@
+                 and (not target.get('member') or row['source_member_bindings'].get(target['fact_id']) == target['member'])]
+     if len(selected) < target['minimum_rows']:
+         raise ValueError('Inventarstufe deckt den angeforderten ursprünglichen Gerätebefund oder Typ nicht ab.')
+-    if target.get('names') and {row['name'] for row in selected} != set(target['names']):
++    if target.get('proposed_names') and (derived or facts[target['fact_id']]['kind'] != 'INSTANCE'
++                                       or facts[target['fact_id']]['quantity'] <= 1):
++        raise ValueError('Vorgeschlagene Namen benötigen eine ausdrücklich belegte mehrfache Quellmenge.')
++    if target.get('names') and not target.get('proposed_names') and {row['name'] for row in selected} != set(target['names']):
+         raise ValueError('Inventarstufe muss genau ihre angeforderten ursprünglichen Instanznamen erhalten.')
+     for row in proposed:
+         previous = by_id.get(row['id'])
+@@ -1100,15 +1125,13 @@
+ def _reference_declared_instances(prepared, profile_facts):
+     """Compile only literal C/G identities already resolved by the source catalog."""
+     import hashlib
+-    from backend.nis.agent.orchestration.project_intake import ReferenceDevice
++    from backend.nis.agent.orchestration.project_intake import ReferenceDevice, reference_inventory_source_names
+     devices, events = [], []
+     used_names = set()
+     for fact_id, fact in profile_facts.items():
+         if fact['kind'] != 'INSTANCE' or fact['role'] not in {'CONTROLLER', 'GATEWAY'}:
+             continue
+-        names = [row['name'] for row in prepared['catalog'].get('source_devices', [])
+-                 if (row.get('evidence') or {}).get('source_quote') == fact['source_quote']
+-                 and (row.get('evidence') or {}).get('source_context', []) == fact.get('source_context', [])]
++        names = reference_inventory_source_names(prepared, fact_id)
+         if (len(names) != fact['quantity'] or len({name.casefold() for name in names}) != len(names)
+                 or any(name.casefold() in used_names for name in names)):
+             continue  # An ambiguous declaration still needs the ordinary native review.
+@@ -1947,7 +1970,8 @@
+         from datetime import datetime, timezone
+         from backend.nis.agent.orchestration.project_intake import document_source_contexts, document_system_scope
+         from backend.nis.agent.orchestration.project_intake import ReferenceDesignProposal, validate_reference_design, validate_reference_design_profile, document_response_json
+-        from backend.nis.agent.orchestration.project_intake import _validate_reference_inventory, reference_inventory_members
++        from backend.nis.agent.orchestration.project_intake import (
++            _validate_reference_inventory, reference_inventory_members, reference_inventory_source_names)
+         from backend.nis.engineering.goal_execution.progress import sink
+         from backend.nis.engineering.communication.device_communication import FUNCTIONAL_DEVICE_REASONING_RULES
+         from backend.nis.engineering.structure.spatial_architecture import REASONING_RULES
+@@ -1980,7 +2004,7 @@
+             'Funktionsübersichten als COMPOSITE über vorhandene ATOMIC-Funktionen abdecken; keine gleiche Systembeschreibung auf jedem Gerät ausführen. '
+             'Getrennte benannte Quellsysteme/Branchenprofile niemals zusammenlegen. '
+             'Benötigte konkrete Instanzen mit unterschiedlichen Anschlüssen oder Ausführern einzeln mit quantity=1 benennen. '
+-            'Für Quelleninstanzen die vorhandenen kanonischen source_devices-Namen mit Quellenkontext verwenden; abgeleitete Teilnehmer müssen eindeutige Namen im source_profile besitzen. '
++            'Ausdrücklich belegte kanonische source_devices-Namen mit Quellenkontext erhalten. Nummerierte Mengenplätze sind keine belegten individuellen Namen; ihre fachlichen Referenznamen werden ausdrücklich vorgeschlagen. Abgeleitete Teilnehmer müssen eindeutige Namen im source_profile besitzen. '
+             'Bereits reservierte Teilnehmernamen gehören zu unabhängigen anderen Profilen und dürfen nicht wiederverwendet werden. '
+             'Kommunikation trägt ausdrücklich die role MEASUREMENT, COMMAND, FEEDBACK, STATUS oder FUNCTION_OUTPUT. Bei Busantworten nur existierende Anfrage-IDs verwenden; bekannte Kommunikationssignaturen sind beigefügt. '
+             'Port.parameters darf ausschließlich CONFIGURATION-Parameter nach den bereitgestellten parameter_roles enthalten. '
+@@ -2166,7 +2190,7 @@
+                                  if port_groups else '')
+                               + ('Ausschließlich IO für alle angeforderten vorhandenen Teilnehmer-IDs liefern; keine anderen Geräte, Anschlüsse, Messgrößen oder Befehle überschreiben. Teilnehmer und ihre IO getrennt erhalten. Alle Nachbarteilnehmer bleiben als Planungskontext sichtbar. ' if device_ids else '')
+                               + ('Jeder inventory_choices-Eintrag beginnt mit choice_kind: EXISTING für eine vorhandene ID-Bindung, NEW_<Geräteart> für wirklich neue Hardware (z.B. NEW_SENSOR passend zu kind=SENSOR). Bei EXISTING danach ausschließlich device_id, source_fact_ids, rationale und field_references auswählen; niemals id/name/kind eines alten Geräts neu schreiben. NIS erhält sämtliche unveränderlichen Gerätedaten und ergänzt nur die Quellen-/Typ-/Referenzbindung. Bei NEW_<Geräteart> danach alle vom Schema angeforderten neuen Geräteentscheidungen liefern, niemals eine vorhandene ID. choice_kind wird nur intern geprüft und nicht als Modellfeld gespeichert. Die gemeinsame Stufengrenze gilt für alle Einträge zusammen. ' if inventory_stage and derivation_fact_ids is None and not inventory_closed else '')
+-                              + (('inventory_choices ist ein Objekt mit genau den angeforderten ursprünglichen Namen als Schlüsseln. Für jeden Schlüssel genau eine vollständige NEW_<Geräteart>- oder EXISTING-Entscheidung gemäß Schema liefern. Festgelegte NEW-Identität, Name, Geräteart, Menge und Quellenbindung ergänzt NIS aus diesem angeforderten Platz; diese ausgeblendeten Felder nicht wiederholen. Offene owner_device_id, purpose, rationale und field_references selbst quellengebunden entscheiden. Alle Schlüssel sind Pflicht; keine Identität doppelt verwenden. ' if _reference_inventory_batch_names(inventory_target) else 'Nur ein echtes Gerät oder eine vorhandene Gerätebindung für den angeforderten Quellenbefund/das Typmitglied liefern, keine zweite Platzhalterzeile. ') + 'source_fact_ids enthält ausschließlich diese eine FactID; source_member_bindings neuer Geräte ausschließlich das angeforderte wörtliche Mitglied. Bei vorhandenen Geräten setzt NIS die angeforderte Typbindung selbst. Funktional zusätzlich notwendige Hardware wird danach in einem eigenen Schritt geplant. ' if inventory_target and not inventory_closed else '')
++                              + (('inventory_choices ist ein Objekt mit genau den angeforderten ursprünglichen Namen als Schlüsseln. Für jeden Schlüssel genau eine vollständige NEW_<Geräteart>- oder EXISTING-Entscheidung gemäß Schema liefern. Festgelegte NEW-Identität, Geräteart, Menge und Quellenbindung ergänzt NIS aus diesem angeforderten Platz; ausgeblendete Felder nicht wiederholen. Einen im Schema festgelegten Namen unverändert erhalten. Bei proposed_names=true sind die Schlüssel nur Mengenplätze: das offene name-Feld selbst mit einer eindeutigen fachlichen Bezeichnung aus der vollständigen Quelle und Zusatzanforderung planen; keine Mengenüberschrift oder Platznummer als Gerätenamen ausgeben. Alle geforderten Funktionsbereiche über die Gesamtmenge verteilen, vorhandene geplante Teilnehmer berücksichtigen. Diese Namen bleiben Referenzannahmen, keine Originalbelege. Offene owner_device_id, purpose, rationale und field_references selbst quellengebunden entscheiden. Alle Schlüssel sind Pflicht; keine Identität doppelt verwenden. ' if _reference_inventory_batch_names(inventory_target) else 'Nur ein echtes Gerät oder eine vorhandene Gerätebindung für den angeforderten Quellenbefund/das Typmitglied liefern, keine zweite Platzhalterzeile. ') + 'source_fact_ids enthält ausschließlich diese eine FactID; source_member_bindings neuer Geräte ausschließlich das angeforderte wörtliche Mitglied. Bei vorhandenen Geräten setzt NIS die angeforderte Typbindung selbst. Funktional zusätzlich notwendige Hardware wird danach in einem eigenen Schritt geplant. ' if inventory_target and not inventory_closed else '')
+                               + ('inventory_complete bewertet nur diesen deklarierten Quellenbereich. Bei vollständiger Abdeckung true; wenn er bereits abgedeckt ist, ist ein leeres Delta mit true zulässig. False verlangt eine echte weitere Instanz/Bindung dieses Bereichs. ' if inventory_target and not inventory_closed else '')
+                               + ('Die feste urspruengliche Instanzmenge und alle zugehoerigen Originalnamen sind bereits vollstaendig gebunden. Fuer diesen Quellenbereich ausschliesslich inventory_choices=[] und inventory_complete=true liefern; keine weitere Instanz oder bestehende Bindung wiederholen. Echte offene Fachentscheidungen bleiben in unresolved. Die folgenden Quellenbereiche und funktionsbedingten Hardwarestufen bleiben separat vollstaendig zu pruefen. ' if inventory_closed else '')
+                               + ('Prüfe jetzt die physische Hardware für die ausdrücklich angeforderten FUNCTION-/REQUIREMENT-FactIDs. Vollständige Quelle und sämtliche Nachbarfunktionen bleiben Konsistenzkontext; weitere Quellenbefunde werden in eigenen Hardwarestufen bearbeitet. Sensoren und Aktoren sind echte Teilnehmer, keine bloßen Werte im Controller. Vorhandene Geräte wiederverwenden oder fehlende Messquellen, Verarbeitung, Verbraucher und Aktoren ergänzen; unabhängige Messgrößen und Stellwirkungen berücksichtigen. Ports/Messgrößen/Befehle/Funktionen/Kommunikation folgen erst nach ALLEN Hardwarestufen und erzeugen KEINE Geräte mehr. Notwendige Peripherie dieses Quellenbereichs niemals in spätere IO-Schritte verschieben. source_fact_ids enthält nur passende angeforderte FUNCTION-/REQUIREMENT-FactIDs, jede höchstens einmal; keine neuen Bindungen an Quelleninventar. Alte Bindungen wiederverwendeter IDs bleiben serverseitig erhalten. Keine Originalmenge erhöhen oder Hardwarebelege/Defaults erfinden. Pro Antwort entweder höchstens ein wirklich neues Gerät ODER eine einzige EXISTING_BATCH-Auswahl. Deren bindings ist ein Knoten mit genau einer vorhandenen ID als Schlüssel. Sein Wert enthält source_fact_ids, rationale, field_references und following. following ist null oder der nächste solche Ein-ID-Knoten. Höchstens acht Knoten, jede ID nur einmal und in der Reihenfolge von existing_inventory_for_this_stage auswählen. Nach dem achten Knoten ist following zwingend null. Mehrere Quellenbelege derselben ID in derselben source_fact_ids-Liste bündeln; keine separaten EXISTING-Zeilen liefern. Niemals neue Hardware mit Bindungen mischen. Die Begründung jeweils in einem kurzen fachlichen Satz ohne Wiederholung des Auftrags formulieren. Mehrere passende Quellenbelege desselben Teilnehmers gemeinsam angeben. Nur tatsächlich benötigte Teilnehmer binden, nicht sämtliche Geräte mit sämtlichen Funktionen verbinden. Weiteren Hardwarebedarf mit inventory_complete=false für die normale nächste Antwort offenhalten; die Gesamtzahl notwendiger Geräte ist dadurch nicht begrenzt. inventory_complete bewertet ausschließlich den Bedarf der angeforderten FactIDs und wird erst true, wenn vorhandene plus ergänzte Hardware diesen vollständig abdeckt; ohne Ergänzungsbedarf inventory_choices=[] und true. False verlangt neue Geräte/Quellenbindungen. Unklare Fachentscheidungen konkret unresolved nennen. ' if derivation_fact_ids is not None else '')
+@@ -2542,18 +2566,25 @@
+                     expected_names = [row['name'] for row in prepared['catalog'].get('source_devices', [])
+                         if (row.get('evidence') or {}).get('source_quote') == fact['source_quote']
+                         and (row.get('evidence') or {}).get('source_context', []) == fact.get('source_context', [])]
++                    proposed_names = (fact['kind'] == 'INSTANCE' and fact['quantity'] > 1
++                        and len(expected_names) == fact['quantity']
++                        and len(set(expected_names)) == len(expected_names)
++                        and not reference_inventory_source_names(prepared, fact_id))
+                     for member in members or [None]:
+                         native_complete = None
+                         while True:
+                             represented = [row for row in current['devices'] if fact_id in row['source_fact_ids']
+                                 and (member is None or row['source_member_bindings'].get(fact_id) == member)]
+-                            missing_names = [name for name in expected_names if name not in {row['name'] for row in represented}]
++                            missing_names = (expected_names[len(represented):] if proposed_names else
++                                [name for name in expected_names if name not in {row['name'] for row in represented}])
+                             required = fact['quantity'] if fact['kind'] == 'INSTANCE' else 1
+                             if len(represented) >= required and not missing_names and native_complete is True:
+                                 break
+                             batch_size = min(_REFERENCE_SOURCE_INVENTORY_BATCH, len(missing_names)) or 1
+                             target = {'fact_id': fact_id, 'member': member, 'names': missing_names[:batch_size],
+                                       'minimum_rows': min(batch_size, max(0, required - len(represented))), 'max_rows': batch_size}
++                            if proposed_names:
++                                target['proposed_names'] = True
+                             devices = await infer('Physisches Quelleninventar', {'devices'}, feedback=feedback, inventory_target=target)
+                             merged = _reference_merge_inventory_devices(current['devices'], devices['devices'], target, prepared['facts'])
+                             native_complete = devices['inventory_complete']
+@@ -2564,7 +2595,8 @@
+                             current['unresolved'].extend(devices['unresolved'])
+                             after = [row for row in merged if fact_id in row['source_fact_ids']
+                                 and (member is None or row['source_member_bindings'].get(fact_id) == member)]
+-                            coverage_done = len(after) >= required and all(name in {row['name'] for row in after} for name in expected_names)
++                            coverage_done = len(after) >= required and (proposed_names or
++                                all(name in {row['name'] for row in after} for name in expected_names))
+                             if not progress and not coverage_done:
+                                 raise ValueError('Inventarergänzung muss zusätzliche angeforderte Instanzabdeckung herstellen.')
+                             if fact['kind'] == 'INSTANCE' and sum(row['quantity'] for row in after) > required:
+--- before/backend/tests/test_reference_inventory_batch.py
++++ after/backend/tests/test_reference_inventory_batch.py
+@@ -148,3 +148,116 @@
+     policy = intake.document_component_policy(text)
+     assert (policy['kind'] if policy else None) == kind
+     if policy: assert policy['role'] == 'OTHER'
++
++
++def quantity_name_case():
++    prepared = intake.prepare_reference_design(fixture_request(controller_count=3))
++    fact_id = next(key for key, fact in prepared['facts'].items() if fact['role'] == 'CONTROLLER')
++    slots = [row['name'] for row in prepared['catalog']['source_devices']]
++    target = dict(fact_id=fact_id, member=None, names=slots, minimum_rows=3,
++                  max_rows=3, proposed_names=True)
++    schema = r._reference_schema_for_stage(prepared, {'devices'}, inventory_target=target)
++    choices = {}
++    for slot, name in zip(slots, ['Motorsteuerung', 'Batteriemanagement', 'Klimasteuerung']):
++        variant = schema['properties']['inventory_choices']['properties'][slot]
++        variant = next(row for row in variant.get('anyOf', [variant])
++                       if row['properties']['choice_kind']['enum'] == ['NEW_CONTROLLER'])
++        assert 'enum' not in variant['properties']['name']
++        choices[slot] = {'choice_kind': 'NEW_CONTROLLER', **intake.ReferenceDevice(
++            id=variant['properties']['id']['enum'][0], name=name, kind='CONTROLLER', quantity=1,
++            source_fact_ids=[fact_id], purpose=name,
++            rationale='Benannte virtuelle Referenzannahme zur ausdrücklich deklarierten Quellmenge.'
++        ).model_dump(mode='json')}
++    return prepared, target, schema, {'devices': [], 'unresolved': [], 'inventory_complete': True,
++                                    'inventory_choices': choices}
++
++
++def test_quantity_slots_keep_bound_identities_but_offer_explicit_reviewed_names():
++    prepared, target, schema, value = quantity_name_case()
++    Draft202012Validator(schema).validate(value)
++    compact, codec = r._reference_compact_inventory_schema(schema)
++    wire = deepcopy(value)
++    for slot, choice in wire['inventory_choices'].items():
++        record = codec[slot][choice['choice_kind']]
++        assert 'name' not in record['constants'] and 'name' in record['required']
++        wire['inventory_choices'][slot] = {key: field for key, field in choice.items() if key in record['allowed']}
++    Draft202012Validator(compact).validate(wire)
++    devices = r._reference_expand_inventory_choices([], wire['inventory_choices'],
++        inventory_target=target, inventory_codec=codec)
++    merged = r._reference_merge_inventory_devices([], devices, target, prepared['facts'])
++    assert [row['name'] for row in merged] == ['Motorsteuerung', 'Batteriemanagement', 'Klimasteuerung']
++    assert len({row['id'] for row in merged}) == 3
++    assert all(row['source_fact_ids'] == [target['fact_id']] and row['quantity'] == 1 for row in merged)
++    findings = intake._validate_reference_inventory({'devices': merged}, prepared, [], partial=True)
++    assert not any(row['target_ref'] == target['fact_id'] for row in findings)
++    closure = {**target, 'names': [], 'minimum_rows': 0, 'max_rows': 1}
++    assert r._reference_inventory_closed(prepared, closure, merged)
++    assert r._reference_merge_inventory_devices(merged, [], closure, prepared['facts']) == merged
++    assert not r._reference_inventory_progress(merged, merged)
++    assert prepared['facts'][target['fact_id']]['quantity'] == 3
++
++
++@pytest.mark.parametrize('fault', ['missing_name', 'wrong_id', 'wrong_role', 'wrong_source', 'long_name'])
++def test_quantity_naming_does_not_release_other_native_constraints(fault):
++    _, _, schema, value = quantity_name_case()
++    choice = next(iter(value['inventory_choices'].values()))
++    if fault == 'missing_name': choice.pop('name')
++    elif fault == 'wrong_id': choice['id'] = 'foreign'
++    elif fault == 'wrong_role': choice['kind'] = 'GATEWAY'
++    elif fault == 'wrong_source': choice['source_fact_ids'] = ['foreign']
++    elif fault == 'long_name': choice['name'] = 'x' * 121
++    with pytest.raises(ValidationError): Draft202012Validator(schema).validate(value)
++
++
++@pytest.mark.parametrize('fault', ['duplicate_name', 'missing', 'extra', 'wrong_source', 'wrong_role'])
++def test_quantity_naming_still_requires_exact_unique_scoped_inventory(fault):
++    prepared, target, _, value = quantity_name_case()
++    devices = [deepcopy(row) for row in value['inventory_choices'].values()]
++    for row in devices: row.pop('choice_kind')
++    if fault == 'duplicate_name': devices[1]['name'] = devices[0]['name']
++    elif fault == 'missing': devices.pop()
++    elif fault == 'extra': devices.append({**devices[0], 'id': 'extra', 'name': 'Extra'})
++    elif fault == 'wrong_source': devices[0]['source_fact_ids'] = ['foreign']
++    elif fault == 'wrong_role': devices[0]['kind'] = 'GATEWAY'
++    if fault == 'missing':
++        findings = intake._validate_reference_inventory({'devices': devices}, prepared, [], partial=True)
++        assert any(row['target_ref'] == target['fact_id'] for row in findings)
++    else:
++        with pytest.raises(ValueError): intake._validate_reference_inventory({'devices': devices}, prepared, [], partial=True)
++
++
++def test_literal_multi_instance_names_remain_immutable_and_cannot_enable_proposed_names():
++    import hashlib
++    import json
++    request = fixture_request(controller_count=3)
++    source, raw = request['prompt'].split('\n- Dokument-Geräte: ', 1)
++    envelope = json.loads(raw)
++    old_quote = '3 Controller (ECU)'
++    quote = old_quote + ': Controller1, Controller2, Controller3'
++    source = source.replace(old_quote, quote)
++    for field in ('facts', 'devices'):
++        for row in envelope[field]:
++            if row['source_quote'] == old_quote: row['source_quote'] = quote
++    envelope.update(source_text=source, source_chars=len(source),
++                    source_sha256=hashlib.sha256(source.encode()).hexdigest())
++    request['prompt'] = source + '\n- Dokument-Geräte: ' + json.dumps(envelope, ensure_ascii=False)
++    prepared = intake.prepare_reference_design(request)
++    devices, _ = r._reference_declared_instances(prepared, prepared['facts'])
++    assert {row['name'] for row in devices} == {'Controller1', 'Controller2', 'Controller3'}
++    fact_id = devices[0]['source_fact_ids'][0]
++    intake._validate_reference_inventory({'devices': devices}, prepared, [], partial=True)
++    target = dict(fact_id=fact_id, member=None, names=[row['name'] for row in devices],
++                  minimum_rows=3, max_rows=3, proposed_names=True)
++    with pytest.raises(ValueError, match='Mengenplätze'):
++        r._reference_schema_for_stage(prepared, {'devices'}, inventory_target=target)
++    devices[0]['name'] = 'UnconfirmedReplacement'
++    with pytest.raises(ValueError, match='Instanzidentität'):
++        intake._validate_reference_inventory({'devices': devices}, prepared, [], partial=True)
++
++
++def test_confirmed_quantity_slot_name_is_not_released_for_renaming():
++    prepared, target, _, _ = quantity_name_case()
++    prepared['catalog']['confirmed_connections'][target['names'][0]] = 'can_fd'
++    assert intake.reference_inventory_source_names(prepared, target['fact_id']) == target['names']
++    with pytest.raises(ValueError, match='Mengenplätze'):
++        r._reference_schema_for_stage(prepared, {'devices'}, inventory_target=target)
+--- before/backend/tests/test_reference_reasoner.py
++++ after/backend/tests/test_reference_reasoner.py
+@@ -872,21 +872,31 @@
+     assert row['source_fact_ids'] != changed['source_fact_ids']
+ 
+ 
+-def test_declared_controller_count_and_identities_are_compiled_without_native_choices():
+-    prepared = intake.prepare_reference_design(fixture_request(controller_count=3))
++def test_literal_controller_identity_is_compiled_without_native_choices():
++    prepared = intake.prepare_reference_design(fixture_request())
+     rows, events = _reference_declared_instances(prepared, prepared['facts'])
+-    assert len(rows) == 3 and len({row['id'] for row in rows}) == 3
++    assert len(rows) == 1 and len({row['id'] for row in rows}) == 1
+     source_id = next(key for key, fact in prepared['facts'].items() if fact['kind'] == 'INSTANCE')
+     expected_names = {row['name'] for row in prepared['catalog']['source_devices']}
+     assert {row['name'] for row in rows} == expected_names
+     assert all(row['source_fact_ids'] == [source_id] and row['kind'] == 'CONTROLLER'
+                and row['quantity'] == 1 and row['owner_device_id'] is None for row in rows)
+-    assert events[0]['quantity'] == 3 and events[0]['native_model_call'] is False
++    assert events[0]['quantity'] == 1 and events[0]['native_model_call'] is False
+     assert events[0]['hardware_evidence'] is False
+     assert _reference_declared_instances(prepared, prepared['facts']) == (rows, events)
+     findings = intake._validate_reference_inventory({'devices': rows}, prepared, [], partial=True)
+     assert not any(row['target_ref'] == source_id for row in findings)
+     assert findings  # Declared sensors/actors still need native planning; no review/approval.
++
++
++def test_bare_controller_quantity_does_not_compile_numbered_slots_as_literal_names():
++    prepared = intake.prepare_reference_design(fixture_request(controller_count=50))
++    fact_id = next(key for key, fact in prepared['facts'].items() if fact['role'] == 'CONTROLLER')
++    slots = prepared['catalog']['source_devices']
++    assert len(slots) == 50
++    assert all(row['name'] not in prepared['facts'][fact_id]['source_quote'] for row in slots)
++    assert intake.reference_inventory_source_names(prepared, fact_id) == []
++    assert _reference_declared_instances(prepared, prepared['facts']) == ([], [])
+ 
+ 
+ def test_ambiguous_source_identity_is_not_invented_by_literal_compiler():

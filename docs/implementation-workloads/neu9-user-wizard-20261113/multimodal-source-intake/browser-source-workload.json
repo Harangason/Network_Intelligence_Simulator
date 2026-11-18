@@ -1,0 +1,102 @@
+{
+  "required_outcomes": [
+    "source_intake",
+    "source_based_equipment_and_clusters",
+    "document_amendment",
+    "durable_analysis",
+    "neu9_full_simulation",
+    "production_delivery"
+  ],
+  "revision_before": {
+    "frontend/src/features/agent/lib/engineering-agent.ts": "65b0cc176a3e57979d1d9bd39ea21b2300d1f8bd7f0b8e1480d61f72705434b6",
+    "frontend/src/features/agent/ui/agent-chat-core.tsx": "da66352bf654b3dace429da22832a7b56ba8bc1f642e0331b4697922dbda7bc9",
+    "backend/nis/agent/orchestration/project_intake.py": "2d535aa105a44b886fe7ad5d6de33398367fae3e56b575aa0495308f8718f1a3",
+    "backend/tests/test_qwen_document_intake.py": "fc760032e415603e8a181df0232885fb4515fe3612fbb90739b1fbc46895c2de",
+    "frontend/src/features/agent/lib/project-intake.ts": "f5665161b70eced6a304be0e12c78f9a3d8e4a797015f099d2a4eb9deec3e2e1"
+  },
+  "project_scope": "neu 9; ADAS; allgemeiner Quellenimport",
+  "modify_code": true,
+  "completion_status": "IMPLEMENTING",
+  "goal_id": "neu9-source-wizard",
+  "allow_repair": true,
+  "kind": "implementation",
+  "delivery": {
+    "decision": "YES",
+    "authorization": "Explizites OK zur Umsetzung und produktiven Auslieferung nach PASS"
+  },
+  "validation_requirements": [
+    "targeted_tests",
+    "real_source_workflow",
+    "release_gate"
+  ],
+  "repository": "I:\\PycharmProjects\\My_first_Network_Simulator",
+  "files_changed": [
+    "backend/nis/agent/orchestration/local_reasoner.py",
+    "backend/nis/agent/tools/documents.py",
+    "docker-compose.networkis.yml",
+    "backend/tests/test_agent_documents.py",
+    "backend/nis/agent/tools/api.py",
+    "frontend/src/features/agent/ui/agent-chat-core.tsx",
+    "backend/nis/agent/orchestration/project_intake.py",
+    "backend/nis/communication/technologies/can_fd/identity.json",
+    "frontend/src/features/communication/lib/technology-projection.json",
+    "backend/tests/test_qwen_document_intake.py",
+    "Dockerfile",
+    "backend/nis/agent/tools/project_draft.py",
+    "backend/tests/test_reference_design_integration.py",
+    "docs/WIZARD_EXECUTION_CONTRACT.md"
+  ],
+  "revision_after": {
+    "frontend/src/features/agent/ui/agent-chat-core.tsx": "da66352bf654b3dace429da22832a7b56ba8bc1f642e0331b4697922dbda7bc9",
+    "docker-compose.networkis.yml": "27564b9cdda8b362710035967ce2db42d8720ab27d044bacc0ac8e7472243480",
+    "backend/tests/test_agent_documents.py": "2febf725c13fe2928dba98679fdf538e9440d27091f6de6657824da1ffb0949c",
+    "backend/tests/test_qwen_document_intake.py": "fc760032e415603e8a181df0232885fb4515fe3612fbb90739b1fbc46895c2de",
+    "backend/nis/communication/technologies/can_fd/identity.json": "0a681e3e25f878da34543f3365dfd5121a103b229da521caa0de8e5a9e0c493d",
+    "backend/nis/agent/tools/documents.py": "5c29eddbf961b09f6c56c2edff5b72c558ed98e9893d9533b12ac3e20dd2eebc",
+    "backend/nis/agent/tools/api.py": "1ef56738428be786b936ab7b626a056c3950466e98b3ef49bf82c43861bbe2ec",
+    "backend/nis/agent/orchestration/local_reasoner.py": "d9293159abd2fefe7e1f1f7b0a1c6219f1e47f3125030075020253257fb63f60",
+    "backend/nis/agent/orchestration/project_intake.py": "2d535aa105a44b886fe7ad5d6de33398367fae3e56b575aa0495308f8718f1a3",
+    "frontend/src/features/communication/lib/technology-projection.json": "65329488343686e7172f020ea84efcbc1969456fcdde65c4285f6cc4a19052f9",
+    "Dockerfile": "f91f68262654fc43981f285e778391e0487a50b0852d609dbe8965cc6c3d00ad",
+    "backend/nis/agent/tools/project_draft.py": "ebdd235203f8091a964db40ebc9ca425d9879a612ab1dc73706a1e4ba8e810db",
+    "backend/tests/test_reference_design_integration.py": "7cf078d698ff4f6952366ddc0da286c806d3d53746dab43e94dbc8257c4f3a0c",
+    "docs/WIZARD_EXECUTION_CONTRACT.md": "ee4cb6d41387485d8819f118c6d336975293e4dcdd637b8c41c84e35a9a71fd3"
+  },
+  "tests": [
+    "Frontend: 740/740 passed",
+    "TypeScript: passed",
+    "Isolierte gezielte Regression nach letzter Änderung: 21 passed",
+    "Isoliertes vorheriges Quellen-/Referenzpaket: 164 passed",
+    "ADAS-Original lokal: REVIEW_REQUIRED, 2 Segmente, 15 Befunde, 10 Anforderungs-IDs, CAN-FD und Ethernet",
+    "Echte Skizze lokal: REVIEW_REQUIRED, Drucksensor + Steuerung C1 als zwei einzelne Geräte, Pfeil als Quellenbefund",
+    "Echter OCR-Lauf mit gerendertem Scan-PDF bestanden",
+    "Echte ADAS-Quellenanalyse nach erneuter Reasoner-Instanz unverändert: 2 Modellaufrufe im Erstlauf, 0 im Wiederholungslauf",
+    "19 isolierte Referenzintegrationen inklusive verwaistem Workerstatus, aktivem Worker und Quellenbindung bestanden vor OCR-Ergänzung",
+    "39 isolierte Tests für Dokumentimport, Referenzentwurf und CAN-FD-Alias bestanden (203,66 s)"
+  ],
+  "remaining_findings": [
+    "Vollständige automatische Geräte-/Clusterplanung mit Sensor-/Aktorzuordnung für neu 9",
+    "Quellenergänzung bestehender Projekte inklusive fachlichem Delta und Konfliktprüfung",
+    "Wiederaufnahme des vollständigen Wizards inklusive Browser-Wiederherstellung der bestätigten Quellen",
+    "Vollständiger neu 9 Wizard samt allen Geräten, Funktionen, Simulation und Freigabe",
+    "100 Docker-Images belegen alle Release-Plätze"
+  ],
+  "model_evidence": {
+    "visual-native-intake-after.json": {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\multimodal-source-intake\\visual-native-intake-after.json",
+      "sha256": "6e092913ded12d215cbecd923428c15e412e62cd04163b46322e64833691afba"
+    },
+    "adas-native-intake-after.json": {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\multimodal-source-intake\\adas-native-intake-after.json",
+      "sha256": "02ebf02e4fc6b09e7a6c1d7f3c7334b675ea72fbdb15523ef7f5ea5ded055f0f"
+    },
+    "visual-scan-ocr.json": {
+      "sha256": "16865cb91a7f2b612b8cede1bf03e2cec04709eed35358cc863331d5a192fefe",
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\multimodal-source-intake\\visual-scan-ocr.json"
+    },
+    "adas-replay-smoke.json": {
+      "sha256": "e2b407d9aa6de39f51f470927931151833c3c605c384f0231d3d0a1412471072",
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\multimodal-source-intake\\adas-replay-smoke.json"
+    }
+  }
+}

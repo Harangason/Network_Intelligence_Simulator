@@ -4,6 +4,7 @@ setlocal
 set "ROOT=%~dp0"
 set "COMPOSE_FILE=%ROOT%docker-compose.engineering-db.yml"
 set "DOCKER_DESKTOP=C:\Program Files\Docker\Docker\Docker Desktop.exe"
+if not exist "%DOCKER_DESKTOP%" set "DOCKER_DESKTOP=%LOCALAPPDATA%\Programs\DockerDesktop\Docker Desktop.exe"
 set "DOCKER_DIAG=%TEMP%\networkis-docker-info.log"
 
 where docker >nul 2>nul

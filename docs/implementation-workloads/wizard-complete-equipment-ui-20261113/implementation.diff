@@ -1,0 +1,243 @@
+--- before/frontend/src/features/agent/ui/agent-chat-core.tsx
++++ after/frontend/src/features/agent/ui/agent-chat-core.tsx
+@@ -1228,6 +1228,36 @@
+       setReviewedDocument({ source: documentSourceIdentity, project: projectId, equipment });
+       setDocumentIntakeError('');
+     } catch (error) { setDocumentIntakeError(error instanceof Error ? error.message : 'Dokumentangaben konnten nicht übernommen werden.'); }
++  }
++  function documentReviewControls() {
++    return <>
++          <button className="button secondary" type="button" disabled={effectiveBusy || documentIntakeBusy || !taskReady || !!taskAttachmentError}
++            onClick={() => void reviewDocumentWithQwen()}>{documentIntakeBusy ? 'Lokale KI prüft das Dokument …' : documentIntakeError ? 'Dokument erneut prüfen' : 'Lokalen KI-Vorschlag erstellen'}</button>
++          {referenceReview()}
++          {documentIntakeBusy && <p role="status">{documentIntakeProgress} <button className="button secondary tiny" type="button"
++            onClick={() => { documentRequestRef.current?.abort(); setDocumentIntakeError('Dokumentauswertung abgebrochen.'); }}>Abbrechen</button></p>}
++          {documentIntakeError && <p className="notice error" role="alert">{documentIntakeError}</p>}
++          {currentDocumentProposal && <section className="agent-cluster-review" aria-label="KI-Dokumentvorschlag">
++            <h3>Lokaler Dokumentvorschlag zur Prüfung</h3>
++            <p>{currentDocumentProposal.interpretation.summary}</p>
++            <p>{currentDocumentProposal.model} · vollständige Quelle ({currentDocumentProposal.source_chars.toLocaleString('de-DE')} Zeichen). Es wurde kein Modell geändert.</p>
++            <details><summary>Erkannte Aussagen und Quellen</summary><ul>
++              {currentDocumentProposal.interpretation.components.map((item, index) => <li key={index} data-document-kind={item.kind} data-document-role={item.role}>
++                <strong>{item.name}</strong> · {({ INSTANCE: 'konkretes Gerät', CATEGORY: 'Gerätekategorie ohne Stückzahl', FUNCTION: 'Funktion', REQUIREMENT: 'Anforderung' })[item.kind]}
++                {item.quantity !== null && ' · Anzahl ' + item.quantity}{item.source_context?.length ? <p>Kontext: {item.source_context.join(' / ')}</p> : null}<blockquote>{item.source_quote}</blockquote>
++              </li>)}
++              {currentDocumentProposal.interpretation.technologies.map((item, index) => <li key={'technology-' + index}>
++                {item.name} · {({ TRANSPORT: 'Kommunikationstechnik', DEVICE_ALIAS: 'Gerätekürzel', UNRESOLVED: 'Technik noch offen' })[item.kind]}<blockquote>{item.source_quote}</blockquote>
++              </li>)}
++            </ul></details>
++            <h4>Entwurfsidee</h4><p style={{ whiteSpace: 'pre-wrap' }}>{currentDocumentProposal.interpretation.proposed_task}</p>
++            {currentDocumentProposal.interpretation.assumptions.length > 0 && <><h4>Annahmen zur Prüfung</h4><ul>{currentDocumentProposal.interpretation.assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul></>}
++            {currentDocumentProposal.interpretation.open_questions.length > 0 && <><h4>Offene Angaben</h4><ul>{currentDocumentProposal.interpretation.open_questions.map((item, index) => <li key={index}>{item}</li>)}</ul></>}
++            <p>Geräte, Funktionen und Anforderungen werden als getrennte Quellenbefunde in den Wizard übernommen. Fehlende Gerätearten und Stückzahlen klärst du im Geräteumfang. Modelländerungen benötigen weiterhin die normale Prüfung und Freigabe.</p>
++            <button className="button secondary" type="button" disabled={effectiveBusy} onClick={adoptDocumentEquipment}>Geprüfte Dokumentangaben übernehmen</button>
++            {activeDocumentEquipment && <p role="status">Dokumentangaben im Wizard übernommen. Offene Rückfragen und Anschlüsse bleiben zu prüfen.</p>}
++          </section>}
++    </>;
+   }
+   function reviewedDocumentEvidence() {
+     if (!activeDocumentEquipment?.facts) return null;
+@@ -3360,32 +3390,7 @@
+           </label>
+           {taskAttachmentError && <p className="notice error" role="alert">{taskAttachmentError}</p>}
+           {plannedEquipment.documentReviewRequired && <p className="notice" role="status">Dieses Beispieldokument nennt Sollzahlen und Beispiele. Vor konkreten Geräte-, Funktions- und Anschlussvorschlägen muss die vollständige Quelle ausgewertet und geprüft werden.</p>}
+-          <button className="button secondary" type="button" disabled={effectiveBusy || documentIntakeBusy || !taskReady || !!taskAttachmentError}
+-            onClick={() => void reviewDocumentWithQwen()}>{documentIntakeBusy ? 'Lokale KI prüft das Dokument …' : documentIntakeError ? 'Dokument erneut prüfen' : 'Lokalen KI-Vorschlag erstellen'}</button>
+-          {referenceReview()}
+-          {documentIntakeBusy && <p role="status">{documentIntakeProgress} <button className="button secondary tiny" type="button"
+-            onClick={() => { documentRequestRef.current?.abort(); setDocumentIntakeError('Dokumentauswertung abgebrochen.'); }}>Abbrechen</button></p>}
+-          {documentIntakeError && <p className="notice error" role="alert">{documentIntakeError}</p>}
+-          {currentDocumentProposal && <section className="agent-cluster-review" aria-label="KI-Dokumentvorschlag">
+-            <h3>Lokaler Dokumentvorschlag zur Prüfung</h3>
+-            <p>{currentDocumentProposal.interpretation.summary}</p>
+-            <p>{currentDocumentProposal.model} · vollständige Quelle ({currentDocumentProposal.source_chars.toLocaleString('de-DE')} Zeichen). Es wurde kein Modell geändert.</p>
+-            <details><summary>Erkannte Aussagen und Quellen</summary><ul>
+-              {currentDocumentProposal.interpretation.components.map((item, index) => <li key={index} data-document-kind={item.kind} data-document-role={item.role}>
+-                <strong>{item.name}</strong> · {({ INSTANCE: 'konkretes Gerät', CATEGORY: 'Gerätekategorie ohne Stückzahl', FUNCTION: 'Funktion', REQUIREMENT: 'Anforderung' })[item.kind]}
+-                {item.quantity !== null && ' · Anzahl ' + item.quantity}{item.source_context?.length ? <p>Kontext: {item.source_context.join(' / ')}</p> : null}<blockquote>{item.source_quote}</blockquote>
+-              </li>)}
+-              {currentDocumentProposal.interpretation.technologies.map((item, index) => <li key={'technology-' + index}>
+-                {item.name} · {({ TRANSPORT: 'Kommunikationstechnik', DEVICE_ALIAS: 'Gerätekürzel', UNRESOLVED: 'Technik noch offen' })[item.kind]}<blockquote>{item.source_quote}</blockquote>
+-              </li>)}
+-            </ul></details>
+-            <h4>Entwurfsidee</h4><p style={{ whiteSpace: 'pre-wrap' }}>{currentDocumentProposal.interpretation.proposed_task}</p>
+-            {currentDocumentProposal.interpretation.assumptions.length > 0 && <><h4>Annahmen zur Prüfung</h4><ul>{currentDocumentProposal.interpretation.assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul></>}
+-            {currentDocumentProposal.interpretation.open_questions.length > 0 && <><h4>Offene Angaben</h4><ul>{currentDocumentProposal.interpretation.open_questions.map((item, index) => <li key={index}>{item}</li>)}</ul></>}
+-            <p>Geräte, Funktionen und Anforderungen werden als getrennte Quellenbefunde in den Wizard übernommen. Fehlende Gerätearten und Stückzahlen klärst du im Geräteumfang. Modelländerungen benötigen weiterhin die normale Prüfung und Freigabe.</p>
+-            <button className="button secondary" type="button" disabled={effectiveBusy} onClick={adoptDocumentEquipment}>Geprüfte Dokumentangaben übernehmen</button>
+-            {activeDocumentEquipment && <p role="status">Dokumentangaben im Wizard übernommen. Offene Rückfragen und Anschlüsse bleiben zu prüfen.</p>}
+-          </section>}
++          {documentReviewControls()}
+           {reviewedDocumentEvidence()}
+           {taskFiles.some((file) => file.source === "task") && (
+             <ul className="agent-file-list">
+@@ -3556,14 +3561,15 @@
+       {activeStepId === "equipment" && (
+         <fieldset className="agent-choice-group">
+           <legend>Geräteumfang prüfen</legend>
+-          {plannedEquipment.documentReviewRequired ? <section className="agent-cluster-review" aria-label="Dokumentprüfung erforderlich">
++          {plannedEquipment.documentReviewRequired && <section className="agent-cluster-review" aria-label="Dokumentprüfung erforderlich">
+             <h3>Beispieldokument zuerst prüfen</h3>
+             <p>Die Quelle enthält Sollzahlen und beispielhafte Funktionen. Konkrete Geräte und ihre Anschlüsse sind noch nicht aus geprüften Dokumentbefunden abgeleitet.</p>
+             <h4>Genannter Sollumfang</h4>
+             <dl>{EQUIPMENT_CATEGORIES.map(({ key, label }) => <div key={key}><dt>{label}</dt><dd>{recognizedEquipment.targetCounts[key]}</dd></div>)}</dl>
+-            <p>Erstelle im ersten Schritt den lokalen KI-Vorschlag und prüfe die vollständigen Quellenbefunde. Fehlende Beispieldaten können anschließend als Referenzannahmen geplant und gesondert freigegeben werden.</p>
++            <p>Prüfe die Quelle hier im Geräteumfang oder im ersten Schritt. Die vollständige Oberfläche bleibt verfügbar; konkrete Geräte und Funktionen werden erst aus geprüften Quellenbefunden übernommen. Fehlende Beispieldaten können als Referenzannahmen geplant und gesondert freigegeben werden.</p>
+             <button className="button secondary" type="button" disabled={effectiveBusy} onClick={() => setStep(visibleSteps.findIndex(item => item.id === 'project'))}>Zur Dokumentprüfung</button>
+-          </section> : <>
++          </section>}
++          {documentReviewControls()}
+           {domainMismatch && !domainMismatchAccepted && (
+             <section className="agent-domain-conflict" role="alert">
+               <div>
+@@ -3594,9 +3600,12 @@
+             <p className="agent-domain-override"><strong>Bewusste Abweichung:</strong> {selectedDomain?.label ?? selectedIndustry} wird trotz erkannter {detectedDomainOption?.label ?? detectedDomain.domain}-Evidence verwendet.</p>
+           )}
+           {reviewedDocumentEvidence()}
+-          {documentFunctionFacts.length > 0 && <section className="agent-cluster-review" aria-label="Funktionen zuordnen">
++          <section className="agent-cluster-review" aria-label="Funktionen zuordnen">
+             <h3>Ausführende Controller der Funktionen</h3>
+             <p>Quellengebundene Aufgaben behalten ihren belegten Controller. Wähle bei offenen Zuordnungen den ausführenden Controller.</p>
++            {documentFunctionFacts.length === 0 && <p>{plannedEquipment.documentReviewRequired
++              ? 'Funktionsbefunde noch ungeprüft. Erstelle den lokalen Dokumentvorschlag und übernimm die geprüften Angaben; anschließend kannst du die ausführenden Controller zuordnen.'
++              : 'Keine gesonderten Funktionsbefunde aus einer Dokumentprüfung übernommen. Erkannte Funktionsentwürfe stehen bei ihren Controllern in der Systemstruktur.'}</p>}
+             {documentFunctionFacts.map(fact => <label key={documentFactIdentity(fact)} className="agent-device-choice"><span>{fact.name}</span>
+               {fact.source_context?.length ? <small>{fact.source_context.join(' / ')}</small> : null}
+               <select aria-label={`Controller für Funktion ${fact.name}`} disabled={effectiveBusy}
+@@ -3605,8 +3614,8 @@
+                 <option value="">Zuordnung offen</option>{documentFunctionHosts.map(host => <option key={host} value={host}>{host}</option>)}
+               </select>
+             </label>)}
+-            <button className="button secondary" type="button" disabled={effectiveBusy} onClick={adoptDocumentEquipment}>Funktionszuordnungen übernehmen</button>
+-          </section>}
++            {documentFunctionFacts.length > 0 && <button className="button secondary" type="button" disabled={effectiveBusy} onClick={adoptDocumentEquipment}>Funktionszuordnungen übernehmen</button>}
++          </section>
+           {documentQuestions.length > 0 && <section className="agent-cluster-review" aria-label="Gezielte Dokument-Rückfragen">
+             <h3>Geräteangaben gezielt klären</h3>
+             <p>Wie viele Teilnehmer sollen aus jeder genannten Geräteart in das Kommunikationsmodell aufgenommen werden? Eine leere Angabe bleibt offen. Bei 0 wird kein Teilnehmer daraus erzeugt; der Quellenbefund bleibt erhalten. Geräteart, Anschlüsse und Funktionen werden im normalen Review geprüft.</p>
+@@ -3623,8 +3632,8 @@
+                 onChange={event => setDocumentAnswers({ source: documentSourceIdentity, project: projectId, values: { ...activeDocumentAnswers, [question.id]: event.target.checked ? 'covered' : '' } })} />
+                 Vorhandene Teilnehmer und getrennt beantwortete Gerätegruppen decken diese Übersicht ab: {question.covered_by.map(reference => documentQuestions.find(item => item.id === reference)?.label ?? reference).join(', ')}</label> : null}
+               <small>Quelle: {question.source_quote}</small></div>)}
+-            <button className="button secondary" type="button" disabled={effectiveBusy} onClick={adoptDocumentEquipment}>Geprüfte Dokumentangaben übernehmen</button>
+-            {documentIntakeError && <p role="alert">{documentIntakeError}</p>}
++            {!currentDocumentProposal && <button className="button secondary" type="button" disabled={effectiveBusy} onClick={adoptDocumentEquipment}>Geprüfte Dokumentangaben übernehmen</button>}
++            {!currentDocumentProposal && documentIntakeError && <p role="alert">{documentIntakeError}</p>}
+           </section>}
+           {plannedEquipment.unresolvedInventoryGroups.length > 0 && <section className="agent-cluster-review" aria-label="Offene Gerätegruppen" role="alert">
+             <h3>Geräteumfang aus dem Dokument noch offen</h3>
+@@ -3732,6 +3741,10 @@
+             <div><dt>Netzverbindungen geplant</dt><dd>{plannedNetworkConnections}</dd></div>
+             <div><dt>Parameter</dt><dd>{parameterMode === "defaults" ? "Technologie-Defaults" : "Nutzerdefiniert"}</dd></div>
+           </dl>
++          {equipmentClusters.length === 0 && <section className="agent-equipment-clusters" aria-label="Intelligente Systemcluster">
++            <strong>Systemcluster schrittweise prüfen</strong>
++            <p>Noch keine konkreten Teilnehmer zur Zuordnung vorhanden. Prüfe und übernimm die Dokumentbefunde oder ergänze konkrete Geräte in der Anforderung. Controller, Funktionen, Anschlüsse und Buszuordnungen erscheinen anschließend hier.</p>
++          </section>}
+           {equipmentClusters.length > 0 && (
+             <section className="agent-equipment-clusters" aria-label="Intelligente Systemcluster">
+               <div className="agent-equipment-clusters-head">
+@@ -3916,7 +3929,6 @@
+               })()}
+             </section>
+           )}
+-          </>}
+         </fieldset>
+       )}
+       {phase === 'questionnaire' && activeStepId === 'status' && !submittedContext && (
+--- before/frontend/e2e/document-intake.spec.ts
++++ after/frontend/e2e/document-intake.spec.ts
+@@ -2,8 +2,10 @@
+ import { test, expect } from 'playwright/test';
+ import { createHash, randomUUID } from 'node:crypto';
+ import { fileURLToPath } from 'node:url';
++import { readFileSync } from 'node:fs';
+ 
+-test('raw sample file keeps scope separate from concrete device and connection review @document-preview', async ({ page }) => {
++for (const sourceName of ['document-preview-example.txt', 'neu 9.txt']) {
++test(`raw sample ${sourceName} retains the complete review UI without inventing devices @document-preview`, async ({ page }) => {
+   const requests: string[] = [];
+   page.on('request', request => {
+     if (request.method() === 'POST' && /\/api\/engineering\/agent\/(?:chat|document-intake)(?:\?|$)/.test(request.url())) requests.push(request.url());
+@@ -11,8 +13,10 @@
+   await page.goto(`/studio/engineering?assistant=project&project=nis-e2e-source-preview-${randomUUID()}`);
+   const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
+   await dialog.locator('#engineering-project-name').fill('Ungeprüfte Beispieldatei');
+-  await dialog.locator('fieldset.agent-project-name-step input[type=file]').setInputFiles(
+-    fileURLToPath(new URL('./fixtures/document-preview-example.txt', import.meta.url)));
++  await dialog.locator('fieldset.agent-project-name-step input[type=file]').setInputFiles({
++    name: sourceName, mimeType: 'text/plain',
++    buffer: readFileSync(new URL('./fixtures/document-preview-example.txt', import.meta.url)),
++  });
+   await expect(dialog.getByText(/vollständig gelesen \(11\.578 Zeichen\)/)).toBeVisible();
+   await dialog.getByRole('button', { name: '4', exact: true }).click();
+   const review = dialog.getByRole('region', { name: 'Dokumentprüfung erforderlich' });
+@@ -20,6 +24,13 @@
+   await expect(review).toContainText('Genannter Sollumfang');
+   await expect(review).toContainText('100');
+   await expect(review).toContainText('50');
++  await expect(dialog.getByRole('region', { name: 'Funktionen zuordnen' })).toContainText('Funktionsbefunde noch ungeprüft');
++  await expect(dialog.getByRole('spinbutton', { name: 'Controller: verbindliche Anzahl', exact: true })).toHaveValue('50');
++  await expect(dialog.getByRole('spinbutton', { name: 'Sensoren: verbindliche Anzahl', exact: true })).toHaveValue('100');
++  await expect(dialog.getByRole('table', { name: 'Kommunikationssysteme prüfen' })).toBeVisible();
++  await expect(dialog.getByRole('region', { name: 'Intelligente Systemcluster' })).toContainText('Noch keine konkreten Teilnehmer');
++  await expect(dialog.getByRole('region', { name: 'Beispiel und Referenzannahmen' })).toBeVisible();
++  await expect(dialog.getByRole('button', { name: 'Lokalen KI-Vorschlag erstellen', exact: true })).toBeVisible();
+   await expect(dialog.getByRole('region', { name: 'Offene Geräteangaben' })).toHaveCount(0);
+   await expect(dialog.getByLabel(/Funktion \[1\. Systemumfang\]: Anschluss/)).toHaveCount(0);
+   await expect(dialog.getByLabel(/Motor \[6\. 50 Funktions-ECUs\]: Anschluss/)).toHaveCount(0);
+@@ -36,7 +47,10 @@
+   await expect(dialog.getByRole('button', { name: 'Lokalen KI-Vorschlag erstellen', exact: true })).toBeVisible();
+   await expect(dialog.getByText(/vollständig gelesen \(11\.578 Zeichen\)/)).toBeVisible();
+   expect(requests).toEqual([]);
++  await dialog.getByRole('button', { name: '4', exact: true }).click();
++  await page.screenshot({ path: test.info().outputPath('complete-equipment-review.png') });
+ });
++}
+ 
+ test('document network failure retains the complete attachment and permits only explicit retry @document-transport', async ({ page }) => {
+   // Transport contract only. Abort before backend inference; no native extraction PASS.
+@@ -137,9 +151,12 @@
+   await dialog.locator('#engineering-project-name').fill('Typed document contract');
+   const description = dialog.getByPlaceholder('Was soll dieses Projekt leisten?');
+   await description.fill(source);
++  await dialog.getByRole('button', { name: '4', exact: true }).click();
++  await expect(dialog.getByRole('region', { name: 'Funktionen zuordnen' })).toBeVisible();
+   await dialog.getByRole('button', { name: 'Lokalen KI-Vorschlag erstellen', exact: true }).click();
+   await expect(dialog.getByText('Controlled handoff contract')).toBeVisible();
+   await dialog.getByRole('button', { name: 'Geprüfte Dokumentangaben übernehmen', exact: true }).click();
++  await dialog.getByRole('button', { name: '1', exact: true }).click();
+   await expect(description).toHaveValue(source);
+   await dialog.getByRole('button', { name: '4', exact: true }).click();
+   const evidence = dialog.getByRole('region', { name: 'Übernommene Dokumentbefunde' });
+--- before/docs/WIZARD_EXECUTION_CONTRACT.md
++++ after/docs/WIZARD_EXECUTION_CONTRACT.md
+@@ -123,6 +123,14 @@
+ zur vorhandenen ausdrücklichen lokalen Dokumentauswertung und Quellenprüfung.
+ Stückzahlantworten ohne typisierte Befunde ersetzen diese Prüfung nicht.
+ 
++Die vollständige Oberfläche des Geräteumfangs bleibt auch für ungeprüfte
++Beispielquellen wie „neu 9“ sichtbar: Funktionszuordnung, Stückzahlen,
++Kommunikationssysteme und Systemcluster werden nicht durch einen Hinweis ersetzt.
++Fehlende geprüfte Befunde erscheinen als offene Zustände, nicht als erfundene
++Teilnehmer. Die vorhandene Dokumentauswertung, Quellenübernahme und
++Referenzplanung sind auch direkt in diesem Schritt bedienbar. START bleibt bis
++zur vollständigen Prüfung gesperrt; die reine Navigation löst keine Inferenz aus.
++
+ Vollständiger Quelltext und ausdrücklich genannte Sollzahlen/Technologien bleiben
+ erhalten. Geprüfte Dokumentbefunde und angenommene Referenzentwürfe verwenden ihre
+ normalen vorhandenen Wege. Kurze eindeutige strukturierte Aufträge und bereits
+--- before/docs/WIZARD_RELEASE_GATE.md
++++ after/docs/WIZARD_RELEASE_GATE.md
+@@ -54,7 +54,10 @@
+ The raw sample-file preview additionally uploads the byte-preserved historical
+ `neu 9.txt` source as `document-preview-example.txt`, traverses equipment and final
+ status, and verifies that declared scope is not presented as concrete generated
+-devices. Its missing-review action returns to the explicit document review while
++devices. Both the neutral filename and `neu 9.txt` retain the complete equipment UI,
++including function review, counts, communication systems and an empty cluster state.
++The same explicit document review and adoption can be operated inside the equipment
++step; typed handoff coverage verifies function-host assignment there. Its missing-review action returns to the explicit document review while
+ retaining the complete attachment; neither inference nor START is automatic.
+ This case is source-preview coverage, not native model or Original acceptance.
+ The large and amendment positive fixtures separately supply explicitly reviewed

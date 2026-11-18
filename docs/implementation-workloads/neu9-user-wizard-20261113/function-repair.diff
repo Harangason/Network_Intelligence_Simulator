@@ -1,0 +1,787 @@
+--- before/backend/nis/agent/orchestration/project_intake.py
++++ after/backend/nis/agent/orchestration/project_intake.py
+@@ -1675,6 +1675,69 @@
+     return _validate_reference_design(result, prepared, profile=tuple(profile), inventory_only=True, partial_inventory=partial)
+ 
+ 
++def reference_function_host_choices(prepared: dict, devices: list[dict], fact_id: str) -> dict:
++    """Project the existing canonical executor policy, not inferred ownership."""
++    facts = prepared['facts']
++    if fact_id not in facts or facts[fact_id]['kind'] != 'FUNCTION':
++        raise ValueError('Funktionsrealisierung benötigt einen ursprünglichen Funktionsbefund.')
++    expected_scope = tuple(document_system_scope(facts[fact_id].get('source_context', [])))
++    catalog = prepared.get('catalog', {})
++    aliases = catalog.get('name_aliases', {})
++    assignments = {**catalog.get('source_function_assignments', {}),
++                   **prepared.get('source_evidence', {}).get('function_assignments', {})}
++    confirmed = assignments.get(prepared.get('fact_id_map', {}).get(fact_id, fact_id))
++    eligible = []
++    for device in devices:
++        if device['kind'] not in {'CONTROLLER', 'GATEWAY'}:
++            continue
++        sources = device.get('source_fact_ids') or []
++        if not sources or any(key not in facts for key in sources):
++            raise ValueError('Funktionsausführer benötigt ursprüngliche Gerätequellen.')
++        if any(tuple(document_system_scope(facts[key].get('source_context', []))) != expected_scope for key in sources):
++            continue
++        name = device['name']
++        if confirmed and aliases.get(name, name.casefold()) != aliases.get(confirmed, confirmed.casefold()):
++            continue
++        eligible.append(device['id'])
++    return {'executor_ids': eligible, 'confirmed': bool(confirmed),
++            'child_fact_ids': [key for key, fact in facts.items() if key != fact_id and fact['kind'] == 'FUNCTION'
++                and tuple(document_system_scope(fact.get('source_context', []))) == expected_scope]}
++
++
++def validate_reference_function_hosts(functions: list[dict], devices: list[dict], prepared: dict) -> None:
++    """Shared stage/final prerequisites; future composite decisions stay pending."""
++    by_device = {row['id']: row for row in devices}
++    if len(by_device) != len(devices):
++        raise ValueError('Teilnehmer benötigen eindeutige IDs.')
++    facts = prepared['facts']
++    for function in functions:
++        fact_id = function['source_fact_id']
++        choices = reference_function_host_choices(prepared, devices, fact_id)
++        executors, children = function['executor_device_ids'], function['realized_by_fact_ids']
++        if len(executors) != len(set(executors)) or len(children) != len(set(children)):
++            raise ValueError('Doppelte Funktionsrealisierung.')
++        if choices['confirmed'] and function['realization'] != 'ATOMIC':
++            raise ValueError('Bereits bestätigte atomare Funktionszuordnung darf nicht ersetzt werden.')
++        if function['realization'] == 'ATOMIC':
++            if not executors or children:
++                raise ValueError('Atomare Funktion benötigt Ausführer und keine zusammengesetzten Teilverweise.')
++            expected_scope = tuple(document_system_scope(facts[fact_id].get('source_context', [])))
++            for executor in executors:
++                if executor not in by_device or by_device[executor]['kind'] not in {'CONTROLLER', 'GATEWAY'}:
++                    raise ValueError('Funktionsausführer ist kein elektronischer Controller.')
++                if any(tuple(document_system_scope(facts[key].get('source_context', []))) != expected_scope
++                       for key in by_device[executor]['source_fact_ids']):
++                    raise ValueError('Funktionsausführer überschreitet die ursprüngliche Profilgrenze.')
++            if choices['confirmed'] and set(executors) != set(choices['executor_ids']):
++                raise ValueError('Bereits bestätigter Funktionsausführer darf nicht ersetzt werden.')
++        elif function['realization'] != 'COMPOSITE' or executors or not children or any(
++                key not in facts or facts[key]['kind'] != 'FUNCTION' for key in children):
++            raise ValueError('Zusammengesetzte Funktion benötigt gültige Teilfunktionen und keinen eigenen Ausführer.')
++        elif any(tuple(document_system_scope(facts[key].get('source_context', [])))
++                 != tuple(document_system_scope(facts[fact_id].get('source_context', []))) for key in children):
++            raise ValueError('Referenzentwurf überschreitet ursprüngliche System-/Profilgrenzen.')
++
++
+ def _validate_reference_design(result: dict, prepared: dict, *, profile=None, inventory_only=False, partial_inventory=False) -> dict | list[dict]:
+     """Stamp a detached review candidate; no approval, model writes or readiness."""
+     from copy import deepcopy
+@@ -1855,30 +1918,11 @@
+     if inventory_only:
+         return findings
+ 
++    validate_reference_function_hosts(list(functions.values()), list(devices.values()), current)
+     for fact_id, function in functions.items():
+-        if fact_id not in facts or facts[fact_id]['kind'] != 'FUNCTION':
+-            raise ValueError('Funktionsrealisierung benötigt einen ursprünglichen Funktionsbefund.')
+-        executors, children = function['executor_device_ids'], function['realized_by_fact_ids']
+-        confirmed_assignments = {**current['catalog'].get('source_function_assignments', {}),
+-                                 **current['source_evidence']['function_assignments']}
+-        confirmed = confirmed_assignments.get(current['fact_id_map'][fact_id])
+-        if confirmed and function['realization'] != 'ATOMIC':
+-            raise ValueError('Bereits bestätigte atomare Funktionszuordnung darf nicht ersetzt werden.')
+-        if len(executors) != len(set(executors)) or len(children) != len(set(children)):
+-            raise ValueError('Doppelte Funktionsrealisierung.')
+-        if function['realization'] == 'ATOMIC':
+-            if not executors or children:
+-                raise ValueError('Atomare Funktion benötigt Ausführer und keine zusammengesetzten Teilverweise.')
+-            for executor in executors:
+-                if executor not in devices or devices[executor]['kind'] not in {'CONTROLLER', 'GATEWAY'}:
+-                    raise ValueError('Funktionsausführer ist kein elektronischer Controller.')
+-                if scopes[executor] != scope(fact_id):
+-                    raise ValueError('Funktionsausführer überschreitet die ursprüngliche Profilgrenze.')
+-            if confirmed and {name_identity(devices[key]['name']) for key in executors} != {name_identity(confirmed)}:
+-                raise ValueError('Bereits bestätigter Funktionsausführer darf nicht ersetzt werden.')
+-        elif executors or not children or any(child not in functions for child in children):
++        children = function['realized_by_fact_ids']
++        if function['realization'] == 'COMPOSITE' and any(child not in functions for child in children):
+             raise ValueError('Zusammengesetzte Funktion benötigt gültige Teilfunktionen und keinen eigenen Ausführer.')
+-        same_scope(children, scope(fact_id))
+         stamp(function, ['function_hosts'], fact_id, [fact_id])
+     _reference_acyclic({key: item['realized_by_fact_ids'] for key, item in functions.items()}, 'Funktionsabdeckung')
+     for fact_id, fact in facts.items():
+--- before/backend/nis/agent/orchestration/local_reasoner.py
++++ after/backend/nis/agent/orchestration/local_reasoner.py
+@@ -338,20 +338,34 @@
+         keyed_selection('ports', 'port_parameters', 'id', port_ids,
+                         ('parameters', 'rationale', 'field_references'))
+     if function_ids:
++        from backend.nis.agent.orchestration.project_intake import reference_function_host_choices
+         keyed_selection('functions', 'functions_by_fact', 'source_fact_id', function_ids)
+         choices = schema['properties']['functions_by_fact']['properties']
+         for identity, definition in choices.items():
++            host_choices = (reference_function_host_choices(prepared, list(existing_devices), identity)
++                            if existing_devices else None)
+             # Complete object alternatives are supported by the native grammar;
+             # independent field enums would still permit contradictory choices.
+             atomic = deepcopy(definition)
+             atomic['required'] = list(dict.fromkeys([*atomic['required'], 'executor_device_ids']))
+-            atomic['properties']['realization']['enum'] = ['ATOMIC']
+-            atomic['properties']['executor_device_ids']['minItems'] = 1
++            atomic['properties']['realization']['enum'] = ['ATOMIC_DISTRIBUTED']
++            atomic['properties']['executor_device_ids']['minItems'] = 2
++            if host_choices is not None:
++                atomic['properties']['executor_device_ids']['items'] = {
++                    'type': 'string', 'enum': host_choices['executor_ids']}
+             atomic['properties']['realized_by_fact_ids'].update(minItems=0, maxItems=0)
+-            children = [key for key, fact in prepared['facts'].items()
+-                        if fact['kind'] == 'FUNCTION' and key != identity]
+-            alternatives = [atomic]
+-            if children:
++            single = deepcopy(atomic)
++            single['properties']['realization']['enum'] = ['ATOMIC_SINGLE']
++            executor = single['properties'].pop('executor_device_ids')['items']
++            single['properties']['executor_device_id'] = executor
++            single['required'] = [key for key in single['required'] if key != 'executor_device_ids']
++            single['required'].append('executor_device_id')
++            children = (host_choices['child_fact_ids'] if host_choices is not None else [
++                key for key, fact in prepared['facts'].items() if fact['kind'] == 'FUNCTION' and key != identity])
++            alternatives = [single]
++            if host_choices is None or not host_choices['confirmed'] and len(host_choices['executor_ids']) > 1:
++                alternatives.append(atomic)
++            if children and not (host_choices or {}).get('confirmed'):
+                 composite = deepcopy(definition)
+                 composite['required'] = list(dict.fromkeys([*composite['required'], 'realized_by_fact_ids']))
+                 composite['properties']['realization']['enum'] = ['COMPOSITE']
+@@ -760,10 +774,29 @@
+     return result
+ 
+ 
++def _reference_function_stage_context(prepared, devices, function_ids):
++    """Literal current facts/eligible identities alongside the complete context."""
++    from copy import deepcopy
++    from backend.nis.agent.orchestration.project_intake import reference_function_host_choices
++    selected = {}
++    eligible = set()
++    for fact_id in function_ids:
++        choices = reference_function_host_choices(prepared, devices, fact_id)
++        selected[fact_id] = {'source_fact': deepcopy(prepared['facts'][fact_id]),
++            'eligible_executor_device_ids': choices['executor_ids'],
++            'confirmed_executor_device_ids': choices['executor_ids'] if choices['confirmed'] else None,
++            'assignment_status': 'CONFIRMED' if choices['confirmed'] else 'DECISION_REQUIRED',
++            'allowed_composite_fact_ids': choices['child_fact_ids']}
++        eligible.update(choices['executor_ids'])
++    return {'functions': selected,
++            'eligible_executors': [deepcopy(row) for row in devices if row['id'] in eligible]}
++
++
+ def _reference_port_function_context(devices, functions, facts, device_ids):
+     """Project native functional ownership for port planning without inventing IO."""
+     from copy import deepcopy
+-    from backend.nis.agent.orchestration.project_intake import _reference_acyclic
++    from backend.nis.agent.orchestration.project_intake import _reference_acyclic, validate_reference_function_hosts
++    validate_reference_function_hosts(functions, devices, {'facts': facts})
+     by_device = {row['id']: row for row in devices}
+     by_function = {row['source_fact_id']: row for row in functions}
+     if len(by_function) != len(functions) or any(key not in by_device for key in device_ids):
+@@ -1411,6 +1444,8 @@
+                     'function_fact_ids_for_this_stage', 'producer_device_ids_for_this_stage',
+                 ) if key in current
+             }
++            if current.get('selected_function_context') is not None:
++                packed['nis_current_selection']['selected_function_context'] = deepcopy(current['selected_function_context'])
+             if current.get('selected_port_function_context') is not None:
+                 # Read the authoritative current snapshot, never the old anchor
+                 # or the wire argument (which may only contain a patch). Keep
+@@ -1563,10 +1598,25 @@
+     mutable = set(ReferenceFunction.model_fields) - {'source_fact_id'}
+     result = []
+     for identity in selected:
+-        value = values[identity]
+-        if not isinstance(value, dict) or set(value) - mutable:
++        value = deepcopy(values[identity])
++        if not isinstance(value, dict) or set(value) - (mutable | {'executor_device_id'}):
+             raise ValueError('Die Funktionsstufe darf ihre ursprüngliche Quellenidentität nicht überschreiben.')
+-        result.append({'source_fact_id': identity, **deepcopy(value)})
++        mode = value.get('realization')
++        if mode == 'ATOMIC_SINGLE':
++            executor = value.pop('executor_device_id', None)
++            if not isinstance(executor, str) or not executor.strip() or 'executor_device_ids' in value:
++                raise ValueError('Einzelausführung benötigt genau eine ausdrücklich gewählte Teilnehmer-ID, keine Kandidatenliste.')
++            value.update(realization='ATOMIC', executor_device_ids=[executor])
++        elif mode == 'ATOMIC_DISTRIBUTED':
++            executors = value.get('executor_device_ids')
++            if ('executor_device_id' in value or not isinstance(executors, list) or len(executors) < 2
++                    or any(not isinstance(key, str) or not key.strip() for key in executors)
++                    or len(executors) != len(set(executors))):
++                raise ValueError('Verteilte Ausführung benötigt ausdrücklich gewählte verschiedene Ausführer.')
++            value['realization'] = 'ATOMIC'
++        elif mode != 'COMPOSITE' or 'executor_device_id' in value:
++            raise ValueError('Die native Funktionsstufe benötigt eine ausdrückliche Einzel-, verteilte oder zusammengesetzte Ausführungsentscheidung.')
++        result.append({'source_fact_id': identity, **value})
+     return result
+ 
+ 
+@@ -2040,6 +2090,8 @@
+                           'selected_port_source_context': _reference_port_source_context(
+                               current['devices'], prepared['facts'], device_ids, visible_facts) if port_groups else None,
+                           'function_fact_ids_for_this_stage': list(function_ids),
++                          **({'selected_function_context': _reference_function_stage_context(
++                              prepared, current['devices'], function_ids)} if function_ids else {}),
+                           'inventory_target_for_this_stage': inventory_target,
+                           'derivation_fact_ids_for_this_stage': list(derivation_fact_ids) if derivation_fact_ids is not None else None,
+                           'output_fields_for_this_stage': list(allowed),
+@@ -2110,7 +2162,7 @@
+                               + ('Die feste urspruengliche Instanzmenge und alle zugehoerigen Originalnamen sind bereits vollstaendig gebunden. Fuer diesen Quellenbereich ausschliesslich inventory_choices=[] und inventory_complete=true liefern; keine weitere Instanz oder bestehende Bindung wiederholen. Echte offene Fachentscheidungen bleiben in unresolved. Die folgenden Quellenbereiche und funktionsbedingten Hardwarestufen bleiben separat vollstaendig zu pruefen. ' if inventory_closed else '')
+                               + ('Prüfe jetzt die physische Hardware für die ausdrücklich angeforderten FUNCTION-/REQUIREMENT-FactIDs. Vollständige Quelle und sämtliche Nachbarfunktionen bleiben Konsistenzkontext; weitere Quellenbefunde werden in eigenen Hardwarestufen bearbeitet. Sensoren und Aktoren sind echte Teilnehmer, keine bloßen Werte im Controller. Vorhandene Geräte wiederverwenden oder fehlende Messquellen, Verarbeitung, Verbraucher und Aktoren ergänzen; unabhängige Messgrößen und Stellwirkungen berücksichtigen. Ports/Messgrößen/Befehle/Funktionen/Kommunikation folgen erst nach ALLEN Hardwarestufen und erzeugen KEINE Geräte mehr. Notwendige Peripherie dieses Quellenbereichs niemals in spätere IO-Schritte verschieben. source_fact_ids enthält nur passende angeforderte FUNCTION-/REQUIREMENT-FactIDs, jede höchstens einmal; keine neuen Bindungen an Quelleninventar. Alte Bindungen wiederverwendeter IDs bleiben serverseitig erhalten. Keine Originalmenge erhöhen oder Hardwarebelege/Defaults erfinden. Pro Antwort entweder höchstens ein wirklich neues Gerät ODER eine einzige EXISTING_BATCH-Auswahl. Deren bindings ist ein Knoten mit genau einer vorhandenen ID als Schlüssel. Sein Wert enthält source_fact_ids, rationale, field_references und following. following ist null oder der nächste solche Ein-ID-Knoten. Höchstens acht Knoten, jede ID nur einmal und in der Reihenfolge von existing_inventory_for_this_stage auswählen. Nach dem achten Knoten ist following zwingend null. Mehrere Quellenbelege derselben ID in derselben source_fact_ids-Liste bündeln; keine separaten EXISTING-Zeilen liefern. Niemals neue Hardware mit Bindungen mischen. Die Begründung jeweils in einem kurzen fachlichen Satz ohne Wiederholung des Auftrags formulieren. Mehrere passende Quellenbelege desselben Teilnehmers gemeinsam angeben. Nur tatsächlich benötigte Teilnehmer binden, nicht sämtliche Geräte mit sämtlichen Funktionen verbinden. Weiteren Hardwarebedarf mit inventory_complete=false für die normale nächste Antwort offenhalten; die Gesamtzahl notwendiger Geräte ist dadurch nicht begrenzt. inventory_complete bewertet ausschließlich den Bedarf der angeforderten FactIDs und wird erst true, wenn vorhandene plus ergänzte Hardware diesen vollständig abdeckt; ohne Ergänzungsbedarf inventory_choices=[] und true. False verlangt neue Geräte/Quellenbindungen. Unklare Fachentscheidungen konkret unresolved nennen. ' if derivation_fact_ids is not None else '')
+                               + ('port_parameters ist ein Objekt mit genau jedem angeforderten Port-ID-Schlüssel einmal. Pro Schlüssel ausschließlich parameters, eine kurze rationale und field_references ausgeben; ports bleibt []. NIS übernimmt id, device_id, technology, role und network_scope exakt aus der bereits geplanten Portabsicht. Keine andere Technologie für einen Schlüssel auslegen. Alle bekannten Nachbaranschlüsse desselben Netzes konsistent berücksichtigen. Nur CONFIGURATION-Werte; niemals EVIDENCE/REFERENCE als Annahmen bestätigen. ' if port_ids else '')
+-                              + ('functions_by_fact ist ein Objekt mit genau jedem angeforderten Funktions-FactID-Schlüssel einmal. Seine Werte enthalten die vollständige Funktionsentscheidung außer source_fact_id; diese Identität bindet NIS unverändert. functions bleibt []. Abhängigkeiten nur mit diesen Senderfunktionen liefern. Andere ursprüngliche Funktions-FactIDs dürfen bewusste Empfänger oder COMPOSITE-Bestandteile sein. ' if function_ids else ''))}
++                              + ('functions_by_fact ist ein Objekt mit genau jedem angeforderten Funktions-FactID-Schlüssel einmal. selected_function_context enthält die ausgewählten ursprünglichen Funktionen mit wörtlichen Quellen und die zulässigen aktuellen Ausführer mit Namen und Geräteart. eligible_executor_device_ids sind nur Kandidaten und keine bereits gewählten Ausführer. Bei DECISION_REQUIRED den fachlich passenden Ausführer ausdrücklich auswählen; nicht die ganze Kandidatenliste übernehmen. ATOMIC_SINGLE bedeutet einen fachlich ausgewählten Ausführer: executor_device_id ist genau eine einzelne ID, keine Liste. ATOMIC_DISTRIBUTED nur wählen, wenn die Funktion tatsächlich gemeinsam auf mehreren Ausführern läuft; executor_device_ids enthält dann ausschließlich diese ausdrücklich begründete verteilte Ausführung, niemals pauschal alle Kandidaten. COMPOSITE bindet stattdessen die tatsächlich realisierenden Teilfunktionen. Die konkrete ursprüngliche Funktionsquelle bestimmt den Ausführer, nicht die Anzahl der zulässigen Kandidaten. Nur passende CONTROLLER oder GATEWAY ausführen lassen; Sensoren und Aktoren sind keine logischen Funktionsausführer. confirmed_executor_device_ids bei CONFIRMED unverändert erhalten. Die konkrete Funktion begründen, keine frühere Inventarbegründung wiederholen. Seine Werte enthalten die vollständige Funktionsentscheidung außer source_fact_id; diese Identität bindet NIS unverändert. functions bleibt []. Abhängigkeiten nur mit diesen Senderfunktionen liefern. Andere ursprüngliche Funktions-FactIDs dürfen bewusste Empfänger oder COMPOSITE-Bestandteile sein. ' if function_ids else ''))}
+                 messages, full_messages, context_rebased = await token_budget.select(_reference_context_messages,
+                     reference_messages, reference_prompt, prompt, system, self.context_tokens,
+                     anchor=reference_anchor, anchors=reference_anchors[:-1])
+@@ -2204,7 +2256,7 @@
+                                function_ids=function_ids, port_intent=port_intent, port_groups=port_groups, device_ids=device_ids,
+                                producer_ids=producer_ids,
+                                inventory_target=inventory_target, derivation_fact_ids=derivation_fact_ids,
+-                               existing_devices=current['devices'] if inventory_stage else ()),
++                               existing_devices=current['devices'] if inventory_stage or function_ids else ()),
+                             'think': False, 'stream': True, 'keep_alive': self.keep_alive,
+                            'options': {'temperature': 0, 'num_predict': 8192, 'num_ctx': self.context_tokens}}
+                 payload['format'], inventory_codec = _reference_compact_inventory_schema(payload['format'])
+@@ -2379,7 +2431,8 @@
+                             if (len(actual) != len(set(actual)) or set(actual) != set(function_ids)
+                                     or any(row['producer_fact_id'] not in function_ids for row in result['functional_dependencies'])):
+                                 raise ValueError('Die Funktionsstufe muss genau ihre ursprünglichen Funktions-FactIDs abdecken; keine fremden Senderabhängigkeiten.')
+-                            from backend.nis.agent.orchestration.project_intake import _reference_acyclic
++                            from backend.nis.agent.orchestration.project_intake import _reference_acyclic, validate_reference_function_hosts
++                            validate_reference_function_hosts(result['functions'], current['devices'], prepared)
+                             # Reuse the public graph check before accepting this
+                             # stage. Future groups may be referenced; already
+                             # visible cycles must be corrected before communication.
+--- before/frontend/src/features/agent/ui/agent-chat-core.tsx
++++ after/frontend/src/features/agent/ui/agent-chat-core.tsx
+@@ -1306,10 +1306,10 @@
+     () => extractEngineeringSpecification(taskSource, equipmentCounts, previewDomain, false, { preview: true }),
+     [equipmentCounts.actuators, equipmentCounts.ecus, equipmentCounts.gateways, equipmentCounts.sensors, previewDomain, taskSource],
+   );
+-  const documentControllerChains = plannedEquipment.chains.filter(chain => isEngineeringControllerDevice(chain.device_type));
+-  const documentFunctionHosts = [...new Set(documentControllerChains.map(chain => chain.hardware_name))];
++  const documentFunctionHostChains = plannedEquipment.chains.filter(chain => isEngineeringControllerDevice(chain.device_type) || chain.device_type === 'Gateway');
++  const documentFunctionHosts = [...new Set(documentFunctionHostChains.map(chain => chain.hardware_name))];
+   const documentFunctionFacts = activeDocumentEquipment?.facts?.filter(fact => fact.kind === 'FUNCTION') ?? [];
+-  const documentScopedFunctionAssignments = documentSourceFunctionAssignments(currentDocumentProposal?.interpretation.components ?? activeDocumentEquipment?.facts ?? [], documentControllerChains.map(chain => {
++  const documentScopedFunctionAssignments = documentSourceFunctionAssignments(currentDocumentProposal?.interpretation.components ?? activeDocumentEquipment?.facts ?? [], documentFunctionHostChains.map(chain => {
+     const configuration = (chain.configuration ?? {}) as { source_scoped_functions?: { source_quote: string }[]; document_equipment_evidence?: { source_context?: string[] } };
+     return { name: chain.hardware_name, source_context: configuration.document_equipment_evidence?.source_context, duties: configuration.source_scoped_functions ?? [] };
+   }));
+@@ -3601,8 +3601,8 @@
+           )}
+           {reviewedDocumentEvidence()}
+           <section className="agent-cluster-review" aria-label="Funktionen zuordnen">
+-            <h3>Ausführende Controller der Funktionen</h3>
+-            <p>Quellengebundene Aufgaben behalten ihren belegten Controller. Wähle bei offenen Zuordnungen den ausführenden Controller.</p>
++            <h3>Ausführende Controller und Gateways</h3>
++            <p>Quellengebundene Aufgaben behalten ihren belegten Ausführer. Wähle bei offenen Zuordnungen den ausführenden Controller oder das Gateway.</p>
+             {documentFunctionFacts.length === 0 && <p>{plannedEquipment.documentReviewRequired
+               ? 'Funktionsbefunde noch ungeprüft. Erstelle den lokalen Dokumentvorschlag und übernimm die geprüften Angaben; anschließend kannst du die ausführenden Controller zuordnen.'
+               : 'Keine gesonderten Funktionsbefunde aus einer Dokumentprüfung übernommen. Erkannte Funktionsentwürfe stehen bei ihren Controllern in der Systemstruktur.'}</p>}
+--- before/backend/tests/test_reference_function_stage.py
++++ after/backend/tests/test_reference_function_stage.py
+@@ -0,0 +1,181 @@
++"""Reject unusable native function hosts before any downstream IO decisions."""
++from copy import deepcopy
++import hashlib
++import json
++
++import pytest
++from jsonschema import Draft202012Validator
++
++from backend.nis.agent.orchestration import local_reasoner as r
++from backend.nis.agent.orchestration import project_intake as i
++from backend.tests.test_reference_design import fixture_request, fixture_design
++from backend.tests.test_reference_reasoner import effective_reference_context
++
++
++def authored():
++    request = fixture_request()
++    _, envelope = request['prompt'].split('\n- Dokument-Geräte: ')
++    evidence = json.loads(envelope)
++    name = 'Gateway Gate1'
++    quote = '1 Gateway Gate1'
++    source = evidence['source_text'] + '\n' + quote
++    gateway_fact = {'name': name, 'kind': 'INSTANCE', 'role': 'GATEWAY', 'quantity': 1,
++                    'source_quote': quote, 'source_context': []}
++    evidence.update(source_text=source, source_chars=len(source),
++                    source_sha256=hashlib.sha256(source.encode()).hexdigest())
++    evidence['facts'].append(gateway_fact)
++    evidence['devices'].append({key: value for key, value in {**gateway_fact, 'minimum': False}.items() if key != 'kind'})
++    request['prompt'] = source + '\n- Dokument-Geräte: ' + json.dumps(evidence)
++    prepared = i.prepare_reference_design(request)
++    candidate = i.ReferenceDesignProposal.model_validate(fixture_design(prepared)).model_dump(mode='json')
++    controller = candidate['devices'][0]
++    gateway_id = next(key for key, fact in prepared['facts'].items() if fact['name'] == name)
++    gateway_name = next(row['name'] for row in prepared['catalog']['source_devices']
++                        if row.get('evidence', {}).get('source_quote') == quote)
++    candidate['devices'].append({**deepcopy(controller), 'id': 'G', 'name': gateway_name, 'kind': 'GATEWAY',
++                                 'source_fact_ids': [gateway_id]})
++    ids = tuple(row['source_fact_id'] for row in candidate['functions'])
++    return prepared, candidate, ids
++
++
++@pytest.mark.parametrize('owner', ['A', 'S', 'unknown'])
++def test_invalid_physical_executor_is_rejected_at_function_boundary(owner):
++    prepared, candidate, _ = authored()
++    function = deepcopy(candidate['functions'][0])
++    function['executor_device_ids'] = [owner]
++    with pytest.raises(ValueError, match='Controller'):
++        i.validate_reference_function_hosts([function], candidate['devices'], prepared)
++
++
++def test_invalid_prior_function_cannot_feed_the_existing_port_context():
++    prepared, candidate, _ = authored()
++    candidate['functions'][0]['executor_device_ids'] = ['A']
++    with pytest.raises(ValueError, match='Controller'):
++        r._reference_port_function_context(candidate['devices'], candidate['functions'], prepared['facts'], ['C'])
++
++
++@pytest.mark.parametrize('owner', ['C', 'G'])
++def test_controller_and_gateway_are_valid_executors_without_mutating_source(owner):
++    prepared, candidate, _ = authored()
++    function = deepcopy(candidate['functions'][0])
++    function['executor_device_ids'] = [owner]
++    before = deepcopy((prepared, candidate, function))
++    i.validate_reference_function_hosts([function], candidate['devices'], prepared)
++    assert (prepared, candidate, function) == before
++
++
++def test_native_function_schema_rejects_actor_and_unknown_ids_but_accepts_gateway():
++    prepared, candidate, ids = authored()
++    schema = r._reference_schema_for_stage(prepared, {'functions', 'functional_dependencies'},
++        function_ids=ids[:1], existing_devices=candidate['devices'])
++    function = {key: value for key, value in candidate['functions'][0].items() if key != 'source_fact_id'}
++    def output(owner):
++        return {**i.ReferenceDesignProposal().model_dump(mode='json'),
++                'functions_by_fact': {ids[0]: {key: value for key, value in
++                    {**function, 'realization': 'ATOMIC_SINGLE', 'executor_device_id': owner}.items()
++                    if key != 'executor_device_ids'}}}
++    validator = Draft202012Validator(schema)
++    assert validator.is_valid(output('G'))
++    assert validator.is_valid(output('C'))
++    assert not validator.is_valid(output('A'))
++    assert not validator.is_valid(output('S'))
++    assert not validator.is_valid(output('unknown'))
++
++
++def test_confirmed_host_is_bound_in_stage_and_schema_not_only_at_final_review():
++    prepared, candidate, ids = authored()
++    prepared['source_evidence']['function_assignments'][prepared['fact_id_map'][ids[0]]] = candidate['devices'][-1]['name']
++    function = deepcopy(candidate['functions'][0])
++    with pytest.raises(ValueError, match='bestätigter Funktionsausführer'):
++        i.validate_reference_function_hosts([function], candidate['devices'], prepared)
++    function['executor_device_ids'] = ['G']
++    i.validate_reference_function_hosts([function], candidate['devices'], prepared)
++    choices = i.reference_function_host_choices(prepared, candidate['devices'], ids[0])
++    assert choices['executor_ids'] == ['G'] and choices['confirmed'] is True
++
++
++def test_cross_profile_executor_is_rejected_by_same_source_scope_policy():
++    prepared, candidate, ids = authored()
++    foreign_fact = 'foreign-source'
++    prepared['facts'][foreign_fact] = {**deepcopy(prepared['facts'][ids[0]]),
++                                      'kind': 'INSTANCE', 'source_context': ['System 2: Foreign']}
++    candidate['devices'][0]['source_fact_ids'] = [foreign_fact]
++    function = candidate['functions'][0]
++    with pytest.raises(ValueError, match='Profilgrenze'):
++        i.validate_reference_function_hosts([function], candidate['devices'], prepared)
++
++
++def test_candidate_projection_does_not_present_choices_as_confirmed_assignments():
++    prepared, candidate, ids = authored()
++    view = r._reference_function_stage_context(prepared, candidate['devices'], ids[:1])['functions'][ids[0]]
++    assert view['assignment_status'] == 'DECISION_REQUIRED'
++    assert view['confirmed_executor_device_ids'] is None
++    assert set(view['eligible_executor_device_ids']) == {'C', 'G'}
++    assert 'executor_ids' not in view
++    prepared['source_evidence']['function_assignments'][prepared['fact_id_map'][ids[0]]] = candidate['devices'][-1]['name']
++    view = r._reference_function_stage_context(prepared, candidate['devices'], ids[:1])['functions'][ids[0]]
++    assert view['assignment_status'] == 'CONFIRMED'
++    assert view['confirmed_executor_device_ids'] == ['G']
++
++
++@pytest.mark.parametrize('transition', ['fresh', 'append', 'rebase'])
++def test_selected_function_sources_and_eligible_hosts_are_literal_and_complete(transition):
++    prepared, candidate, ids = authored()
++    context = {'planning_stage': 'Atomare und zusammengesetzte Funktionen',
++        'original_source': prepared['source_evidence']['source_text'], 'original_facts': prepared['facts'],
++        'current_candidate': candidate, 'function_fact_ids_for_this_stage': list(ids[:1]),
++        'selected_function_context': r._reference_function_stage_context(
++            prepared, candidate['devices'], ids[:1]),
++        'output_fields_for_this_stage': ['functions', 'functional_dependencies']}
++    before = deepcopy(context)
++    earlier = {**deepcopy(context), 'planning_stage': 'Earlier inventory'}
++    initial, _, _ = r._reference_context_messages([], None, earlier, 'Authored', 131072)
++    history = [*initial, {'role': 'assistant', 'content': '{"old_inventory":true}'}] if transition != 'fresh' else []
++    if transition == 'rebase':
++        history.append({'role': 'user', 'content': 'overflow' * 20000})
++    messages, _, _ = r._reference_context_messages(history, earlier if history else None,
++        context, 'Authored', 131072)
++    selection = json.loads(messages[-1]['content'])['nis_current_selection']['selected_function_context']
++    assert selection == context['selected_function_context']
++    assert selection['functions'][ids[0]]['source_fact'] == prepared['facts'][ids[0]]
++    assert {row['id'] for row in selection['eligible_executors']} == {'C', 'G'}
++    assert all(row['kind'] in {'CONTROLLER', 'GATEWAY'} for row in selection['eligible_executors'])
++    assert effective_reference_context(messages) == context
++    assert context == before
++
++
++def test_native_single_selection_cannot_copy_an_entire_candidate_array():
++    prepared, candidate, ids = authored()
++    schema = r._reference_schema_for_stage(prepared, {'functions'}, function_ids=ids[:1],
++        existing_devices=candidate['devices'])
++    value = {'realization': 'ATOMIC_SINGLE', 'executor_device_id': 'G',
++             'rationale': 'The gateway executes this function.', 'realized_by_fact_ids': []}
++    body = {**i.ReferenceDesignProposal().model_dump(mode='json'), 'functions_by_fact': {ids[0]: value}}
++    validator = Draft202012Validator(schema)
++    assert validator.is_valid(body)
++    assert r._reference_expand_selected_functions(body['functions_by_fact'], ids[:1])[0]['executor_device_ids'] == ['G']
++    for wrong in ({**value, 'executor_device_id': ['C', 'G']},
++                  {**value, 'executor_device_ids': ['C', 'G']},
++                  {**value, 'realization': 'ATOMIC', 'executor_device_ids': ['C', 'G']}):
++        assert not validator.is_valid({**body, 'functions_by_fact': {ids[0]: wrong}})
++        with pytest.raises(ValueError):
++            r._reference_expand_selected_functions({ids[0]: wrong}, ids[:1])
++
++
++def test_explicit_distributed_selection_preserves_multiple_canonical_executors():
++    prepared, candidate, ids = authored()
++    schema = r._reference_schema_for_stage(prepared, {'functions'}, function_ids=ids[:1],
++        existing_devices=candidate['devices'])
++    value = {'realization': 'ATOMIC_DISTRIBUTED', 'executor_device_ids': ['C', 'G'],
++             'rationale': 'Controller processing and gateway forwarding jointly realize this function.',
++             'realized_by_fact_ids': []}
++    body = {**i.ReferenceDesignProposal().model_dump(mode='json'), 'functions_by_fact': {ids[0]: value}}
++    assert Draft202012Validator(schema).is_valid(body)
++    before = deepcopy(value)
++    rows = r._reference_expand_selected_functions(body['functions_by_fact'], ids[:1])
++    assert rows == [{'source_fact_id': ids[0], **value, 'realization': 'ATOMIC'}]
++    i.validate_reference_function_hosts(rows, candidate['devices'], prepared)
++    assert value == before
++    for invalid in ([], ['C'], ['C', 'C']):
++        with pytest.raises(ValueError):
++            r._reference_expand_selected_functions({ids[0]: {**value, 'executor_device_ids': invalid}}, ids[:1])
+--- before/frontend/e2e/document-intake.spec.ts
++++ after/frontend/e2e/document-intake.spec.ts
+@@ -175,3 +175,40 @@
+   await expect(dialog.getByRole('spinbutton', { name: 'Anzahl Encoder', exact: true })).toHaveValue('');
+   await expectIntakeStartReady(dialog, false);
+ });
++
++test('Gateway is a selectable function host without becoming another ECU @document-contract', async ({ page }) => {
++  // Typed handoff/UI contract only; native ownership is checked separately.
++  const source = '# Host contract\n## Architecture\n1 Controller C1\n1 Gateway GW1\n## Functions\nRouting';
++  await page.route('**/api/engineering/agent/document-intake', async route => {
++    const request = route.request().postDataJSON();
++    const components = [
++      { name: 'Controller C1', kind: 'INSTANCE', role: 'CONTROLLER', quantity: 1, source_quote: '1 Controller C1', source_context: ['Host contract', 'Architecture'] },
++      { name: 'Gateway GW1', kind: 'INSTANCE', role: 'GATEWAY', quantity: 1, source_quote: '1 Gateway GW1', source_context: ['Host contract', 'Architecture'] },
++      { name: 'Routing', kind: 'FUNCTION', role: 'OTHER', quantity: null, source_quote: 'Routing', source_context: ['Host contract', 'Functions'] },
++    ];
++    await route.fulfill({ json: { success: true, data: { status: 'REVIEW_REQUIRED', source_name: request.source_name,
++      source_sha256: createHash('sha256').update(request.source).digest('hex'), source_request_id: request.source_request_id,
++      source_chars: Array.from(request.source).length, source_complete: true, canonical_writes: false,
++      model: 'contract-fixture', provider: 'local_ollama', interpretation: { summary: 'Gateway host contract',
++        components, technologies: [], proposed_task: 'Review the original host facts.', assumptions: [], open_questions: [] } } } });
++  });
++  await page.goto(`/studio/engineering?assistant=project&project=nis-e2e-gateway-host-${randomUUID()}`);
++  const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
++  await dialog.locator('#engineering-project-name').fill('Gateway host contract');
++  await dialog.getByPlaceholder('Was soll dieses Projekt leisten?').fill(source);
++  await dialog.getByRole('button', { name: '4', exact: true }).click();
++  await dialog.getByRole('button', { name: 'Lokalen KI-Vorschlag erstellen', exact: true }).click();
++  await expect(dialog.getByText('Gateway host contract', { exact: true })).toBeVisible();
++  await dialog.getByRole('button', { name: 'Geprüfte Dokumentangaben übernehmen', exact: true }).click();
++  const host = dialog.getByRole('combobox', { name: 'Controller für Funktion Routing', exact: true });
++  const gateway = host.getByRole('option', { name: /GW1/ });
++  await expect(gateway).toHaveCount(1);
++  const value = await gateway.getAttribute('value');
++  expect(value).toBeTruthy();
++  await host.selectOption(value!);
++  await dialog.getByRole('button', { name: 'Funktionszuordnungen übernehmen', exact: true }).click();
++  await expect(host).toHaveValue(value!);
++  await expect(dialog.getByRole('spinbutton', { name: 'Controller: verbindliche Anzahl', exact: true })).toHaveValue('1');
++  await expect(dialog.getByRole('spinbutton', { name: 'Gateways: verbindliche Anzahl', exact: true })).toHaveValue('1');
++  await expectIntakeStartReady(dialog, false);
++});
+--- before/backend/tests/test_reference_finding_function_decoder.py
++++ after/backend/tests/test_reference_finding_function_decoder.py
+@@ -7,6 +7,7 @@
+ from backend.nis.agent.orchestration import local_reasoner as reasoner
+ from backend.nis.agent.orchestration import project_intake as intake
+ from backend.tests.test_reference_design import fixture_request, fixture_design
++from backend.tests.test_reference_reasoner import native_function_choice
+ 
+ 
+ def function_case():
+@@ -15,9 +16,7 @@
+     identities = [row['source_fact_id'] for row in design['functions']]
+     schema = reasoner._reference_schema_for_stage(prepared, {'functions'}, function_ids=identities)
+     body = intake.ReferenceDesignProposal().model_dump(mode='json')
+-    body['functions_by_fact'] = {row['source_fact_id']: {
+-        key: deepcopy(value) for key, value in row.items() if key != 'source_fact_id'
+-    } for row in design['functions']}
++    body['functions_by_fact'] = {row['source_fact_id']: native_function_choice(row) for row in design['functions']}
+     return prepared, design, schema, body, identities
+ 
+ 
+@@ -33,7 +32,7 @@
+     design['functions'][0].update(change)
+     with pytest.raises(ValueError):
+         intake.validate_reference_design(design, prepared)
+-    body['functions_by_fact'][identities[0]].update(change)
++    body['functions_by_fact'][identities[0]] = native_function_choice(design['functions'][0])
+     with pytest.raises(ValidationError):
+         Draft202012Validator(schema).validate(body)
+ 
+@@ -44,8 +43,8 @@
+     before = deepcopy(intake.reference_design_schema(prepared))
+     if composite:
+         change = dict(realization='COMPOSITE', executor_device_ids=[], realized_by_fact_ids=identities[1:])
+-        body['functions_by_fact'][identities[0]].update(change)
+         design['functions'][0].update(change)
++        body['functions_by_fact'][identities[0]] = native_function_choice(design['functions'][0])
+     Draft202012Validator(schema).validate(body)
+     result = intake.validate_reference_design(design, prepared)
+     assert result['canonical_writes'] is False
+@@ -110,6 +109,7 @@
+             value = json.loads(body['message']['content'])
+             keys = list(value['functions_by_fact'])
+             for index in (0, 1):
++                value['functions_by_fact'][keys[index]].pop('executor_device_id', None)
+                 value['functions_by_fact'][keys[index]].update(realization='COMPOSITE', executor_device_ids=[], realized_by_fact_ids=[keys[1-index]])
+             bad_raw = json.dumps(value)
+             return httpx.Response(200, json={**body, 'message': {'content': bad_raw}})
+--- before/backend/tests/test_reference_inventory_field_scope.py
++++ after/backend/tests/test_reference_inventory_field_scope.py
+@@ -66,6 +66,7 @@
+ 
+ 
+ def test_logical_function_keeps_executor_reference_with_keyed_selection():
++    from backend.tests.test_reference_reasoner import native_function_choice
+     prepared = intake.prepare_reference_design(fixture_request(
+         references=[reference(('function_hosts',))]))
+     design = intake.ReferenceDesignProposal.model_validate(complete_design(prepared)).model_dump(mode='json')
+@@ -73,8 +74,7 @@
+     function['field_references'] = {'function_hosts': ['R1']}
+     fact = function['source_fact_id']
+     value = {**intake.ReferenceDesignProposal().model_dump(mode='json'),
+-             'functions_by_fact': {fact: {key: deepcopy(item) for key, item in function.items()
+-                                         if key != 'source_fact_id'}}}
++             'functions_by_fact': {fact: native_function_choice(function)}}
+     schema = reasoner._reference_schema_for_stage(prepared, {'functions'}, function_ids=[fact])
+     Draft202012Validator(schema).validate(value)
+     reviewed = intake.validate_reference_design(design, prepared)
+--- before/backend/tests/test_reference_selected_identity.py
++++ after/backend/tests/test_reference_selected_identity.py
+@@ -185,11 +185,11 @@
+ 
+ 
+ def test_selected_function_keys_preserve_each_original_fact_without_guessing_data():
++    from backend.tests.test_reference_reasoner import native_function_choice
+     prepared = intake.prepare_reference_design(fixture_request())
+     rows = fixture_design(prepared)['functions']
+     identities = tuple(row['source_fact_id'] for row in rows)
+-    values = {row['source_fact_id']: {key: deepcopy(value) for key, value in row.items()
+-                                   if key != 'source_fact_id'} for row in rows}
++    values = {row['source_fact_id']: native_function_choice(row) for row in rows}
+     before = deepcopy(values)
+     schema = reasoner._reference_schema_for_stage(prepared, {'functions', 'functional_dependencies'},
+         function_ids=identities)
+@@ -204,11 +204,11 @@
+ 
+ @pytest.mark.parametrize('corruption', ['missing', 'foreign', 'source_fact_id'])
+ def test_selected_function_keys_do_not_rewrite_or_drop_original_facts(corruption):
++    from backend.tests.test_reference_reasoner import native_function_choice
+     prepared = intake.prepare_reference_design(fixture_request())
+     rows = fixture_design(prepared)['functions']
+     identities = tuple(row['source_fact_id'] for row in rows)
+-    values = {row['source_fact_id']: {key: deepcopy(value) for key, value in row.items()
+-                                   if key != 'source_fact_id'} for row in rows}
++    values = {row['source_fact_id']: native_function_choice(row) for row in rows}
+     if corruption == 'missing':
+         values.pop(identities[-1])
+     elif corruption == 'foreign':
+--- before/backend/tests/test_reference_reasoner.py
++++ after/backend/tests/test_reference_reasoner.py
+@@ -342,8 +342,7 @@
+         if 'functions_by_fact' in payload['format']['properties']:
+             rows = candidate.get('functions', [])
+             if len({row['source_fact_id'] for row in rows}) == len(rows):
+-                candidate['functions_by_fact'] = {row['source_fact_id']: {
+-                    key: deepcopy(value) for key, value in row.items() if key != 'source_fact_id'} for row in rows}
++                candidate['functions_by_fact'] = {row['source_fact_id']: native_function_choice(row) for row in rows}
+                 candidate['functions'] = []
+         native_content = (' \n' if wire_padding else '') + json.dumps(candidate) + ('\n ' if wire_padding else '')
+         return httpx.Response(200, json={'message': {'content': native_content}, 'done': True, 'done_reason': 'length' if truncate else 'stop',
+@@ -352,6 +351,19 @@
+     asyncio.run(instance.client.aclose())
+     instance.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+     return instance, prepared, observed
++
++
++def native_function_choice(row):
++    """Encode fixture decisions in the explicit private native selection contract."""
++    value = {key: deepcopy(item) for key, item in row.items() if key != 'source_fact_id'}
++    if value['realization'] == 'ATOMIC':
++        executors = value['executor_device_ids']
++        if len(executors) == 1:
++            value.update(realization='ATOMIC_SINGLE', executor_device_id=executors[0])
++            value.pop('executor_device_ids')
++        else:
++            value['realization'] = 'ATOMIC_DISTRIBUTED'
++    return value
+ 
+ 
+ def test_local_request_ids_are_remapped_with_actual_communication_ids(monkeypatch):
+--- before/.local-implementation-agent.json
++++ after/.local-implementation-agent.json
+@@ -4,12 +4,13 @@
+     "preferred_local_provider": "ollama",
+     "local_endpoint": "http://127.0.0.1:11434",
+     "enabled_models": [
+-      "llama3.1:8b"
++      "llama3.1:8b",
++      "qwen3.5:9b"
+     ],
+     "preferred_models": {
+       "general": "llama3.1:8b",
+       "coding": "llama3.1:8b",
+-      "reasoning": "llama3.1:8b",
++      "reasoning": "qwen3.5:9b",
+       "fallback": null
+     }
+   }
+--- before/config/networkis.resources.json
++++ after/config/networkis.resources.json
+@@ -89,7 +89,7 @@
+         "active": 1,
+         "base_url_windows": "http://127.0.0.1:11434/v1",
+         "base_url_docker": "http://host.docker.internal:11434/v1",
+-        "model": "llama3.1:8b",
++        "model": "qwen3.5:9b",
+         "fast_model": "llama3.1:8b",
+         "api_key": "ollama"
+       },
+--- before/backend/tests/test_local_model_selection.py
++++ after/backend/tests/test_local_model_selection.py
+@@ -18,7 +18,8 @@
+ 
+ 
+ @pytest.mark.parametrize('model,family,author', [
+-    ('llama3.1:8b', 'llama', 'LLAMA'), ('qwen3.8:27b', 'qwen35', 'QWEN')])
++    ('llama3.1:8b', 'llama', 'LLAMA'), ('qwen3.8:27b', 'qwen35', 'QWEN'),
++    ('qwen3.5:9b', 'qwen35', 'QWEN')])
+ def test_selected_local_family_is_verified_without_changing_model(model, family, author):
+     assert _local_model_author(model, metadata(family)) == author
+ 
+@@ -39,13 +40,30 @@
+         _local_model_author(model, {**metadata(), **updates})
+ 
+ 
+-def test_nis_config_and_unconfigured_defaults_select_only_llama(monkeypatch):
++def test_authorized_nis_config_binds_qwen_main_and_llama_fast(monkeypatch):
+     root = Path(__file__).resolve().parents[2]
+     config = json.loads((root / 'config/networkis.resources.json').read_bytes())
+     selected = config['ai']['providers']['ollama']
+-    assert selected['model'] == selected['fast_model'] == 'llama3.1:8b'
++    assert selected['model'] == 'qwen3.5:9b'
++    assert selected['fast_model'] == 'llama3.1:8b'
+     assert config['ai']['active_provider'] == 'local'
+     assert config['ai']['cloud_escalation'] == 'never'
++    policy = json.loads((root / '.local-implementation-agent.json').read_bytes())['local_implementation_agent']
++    assert set(policy['enabled_models']) == {'llama3.1:8b', 'qwen3.5:9b'}
++    assert policy['preferred_models']['reasoning'] == selected['model']
++    for key, value in (('LOCAL_AI_MODEL', selected['model']), ('LOCAL_AI_FAST_MODEL', selected['fast_model'])):
++        monkeypatch.setenv(key, value)
++    reasoner = LocalEngineeringReasoner()
++    try:
++        assert (reasoner.model, reasoner.fast_model) == ('qwen3.5:9b', 'llama3.1:8b')
++        from backend.nis.app.runtime_config import runtime_settings
++        settings = runtime_settings()
++        assert (settings.local_ai_model, settings.local_ai_fast_model) == ('qwen3.5:9b', 'llama3.1:8b')
++    finally:
++        asyncio.run(reasoner.client.aclose())
++
++
++def test_unconfigured_defaults_select_only_llama(monkeypatch):
+     for key in ('LOCAL_AI_MODEL', 'LOCAL_AI_FAST_MODEL'):
+         monkeypatch.delenv(key, raising=False)
+     reasoner = LocalEngineeringReasoner()
+--- before/backend/tests/test_server_startup.py
++++ after/backend/tests/test_server_startup.py
+@@ -244,7 +244,7 @@
+     environment = LAUNCHER._runtime_environment()
+ 
+     assert environment["AI_PROVIDER"] == "local"
+-    assert environment["LOCAL_AI_MODEL"] == "llama3.1:8b"
++    assert environment["LOCAL_AI_MODEL"] == "qwen3.5:9b"
+     assert environment["LOCAL_AI_FAST_MODEL"] == "llama3.1:8b"
+     assert environment["CLOUD_ESCALATION"] == "never"
+     assert environment["OLLAMA_CONTEXT_LENGTH"] == "8192"
+--- before/docs/migrations/structure_mapping.csv
++++ after/docs/migrations/structure_mapping.csv
+@@ -90,15 +90,15 @@
+ backend/agent_core/handlers/simulation/__init__.py,backend/nis/agent/handlers/__init__.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.handlers,[],No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.handlers,"[""backend/agent_core/handlers/__init__.py"", ""backend/nis/engineering/workloads/registry.py"", ""backend/tests/test_structure_consolidation.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Owner backend.nis.agent.handlers must migrate repository consumers []; inventory persisted module/CLI references and supported external callers for backend/agent_core/handlers/simulation/__init__.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized.
+ backend/agent_core/handlers/trace/__init__.py,backend/nis/agent/handlers/__init__.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.handlers,[],No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.handlers,"[""backend/agent_core/handlers/__init__.py"", ""backend/nis/engineering/workloads/registry.py"", ""backend/tests/test_structure_consolidation.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Owner backend.nis.agent.handlers must migrate repository consumers []; inventory persisted module/CLI references and supported external callers for backend/agent_core/handlers/trace/__init__.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized.
+ backend/agent_core/handlers/validation/__init__.py,backend/nis/agent/handlers/__init__.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.handlers,[],No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.handlers,"[""backend/agent_core/handlers/__init__.py"", ""backend/nis/engineering/workloads/registry.py"", ""backend/tests/test_structure_consolidation.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Owner backend.nis.agent.handlers must migrate repository consumers []; inventory persisted module/CLI references and supported external callers for backend/agent_core/handlers/validation/__init__.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized.
+-backend/agent_core/orchestration/__init__.py,backend/nis/agent/orchestration/__init__.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.orchestration,"[""backend/tests/test_agent_core.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.orchestration,"[""backend/agent_core/orchestration/__init__.py"", ""backend/nis/engineering/workloads/service.py"", ""backend/tests/test_host_tokenizer.py"", ""backend/tests/test_reference_binding_schema_capacity.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_context_delta_capacity.py"", ""backend/tests/test_reference_current_stage_context.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_accumulation.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_context_capacity.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_port_response_paging.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_prefix_reuse.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_reference_stage_focus.py"", ""backend/tests/test_reference_token_budget.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable","Owner backend.nis.agent.orchestration must migrate repository consumers [""backend/tests/test_agent_core.py""]; inventory persisted module/CLI references and supported external callers for backend/agent_core/orchestration/__init__.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized."
++backend/agent_core/orchestration/__init__.py,backend/nis/agent/orchestration/__init__.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.orchestration,"[""backend/tests/test_agent_core.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.orchestration,"[""backend/agent_core/orchestration/__init__.py"", ""backend/nis/engineering/workloads/service.py"", ""backend/tests/test_host_tokenizer.py"", ""backend/tests/test_reference_binding_schema_capacity.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_context_delta_capacity.py"", ""backend/tests/test_reference_current_stage_context.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_accumulation.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_function_stage.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_context_capacity.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_port_response_paging.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_prefix_reuse.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_reference_stage_focus.py"", ""backend/tests/test_reference_token_budget.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable","Owner backend.nis.agent.orchestration must migrate repository consumers [""backend/tests/test_agent_core.py""]; inventory persisted module/CLI references and supported external callers for backend/agent_core/orchestration/__init__.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized."
+ backend/agent_core/orchestration/camera_dialog.py,backend/nis/agent/orchestration/camera_dialog.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.orchestration.camera_dialog,[],No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.orchestration.camera_dialog,"[""backend/agent_core/orchestration/camera_dialog.py"", ""backend/nis/agent/core/engineering_agent.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Owner backend.nis.agent.orchestration.camera_dialog must migrate repository consumers []; inventory persisted module/CLI references and supported external callers for backend/agent_core/orchestration/camera_dialog.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized.
+ backend/agent_core/orchestration/capability_intent.py,backend/nis/agent/orchestration/capability_intent.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.orchestration.capability_intent,[],No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.orchestration.capability_intent,"[""backend/agent_core/orchestration/capability_intent.py"", ""backend/nis/agent/context/input_adapter.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/nis/agent/tools/periodic_acquisition.py"", ""backend/nis/engineering/goal_execution/service.py"", ""backend/tests/test_agent_chat_ux.py"", ""backend/tests/test_agent_communication_path.py"", ""backend/tests/test_agent_diagnostic_clarification.py"", ""backend/tests/test_assistant_capabilities.py"", ""backend/tests/test_industry50_corrections.py"", ""backend/tests/test_universal_agent_io.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Owner backend.nis.agent.orchestration.capability_intent must migrate repository consumers []; inventory persisted module/CLI references and supported external callers for backend/agent_core/orchestration/capability_intent.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized.
+ backend/agent_core/orchestration/dispatcher.py,backend/nis/agent/orchestration/dispatcher.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.orchestration.dispatcher,[],No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.orchestration.dispatcher,"[""backend/agent_core/orchestration/dispatcher.py"", ""backend/nis/agent/orchestration/__init__.py"", ""backend/nis/agent/orchestration/workload_orchestrator.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Owner backend.nis.agent.orchestration.dispatcher must migrate repository consumers []; inventory persisted module/CLI references and supported external callers for backend/agent_core/orchestration/dispatcher.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized.
+ backend/agent_core/orchestration/execution_loop.py,backend/nis/agent/orchestration/execution_loop.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.orchestration.execution_loop,[],No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.orchestration.execution_loop,"[""backend/agent_core/orchestration/execution_loop.py"", ""backend/nis/agent/orchestration/__init__.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Owner backend.nis.agent.orchestration.execution_loop must migrate repository consumers []; inventory persisted module/CLI references and supported external callers for backend/agent_core/orchestration/execution_loop.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized.
+-backend/agent_core/orchestration/local_reasoner.py,backend/nis/agent/orchestration/local_reasoner.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.orchestration.local_reasoner,"[""docs/TECHNISCHE_UMSETZUNG_MODELL_LLM_CPU_GPU.md""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.orchestration.local_reasoner,"[""backend/agent_core/orchestration/local_reasoner.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/nis/agent/orchestration/project_intake.py"", ""backend/nis/agent/orchestration/reference_token_budget.py"", ""backend/nis/agent/tools/api.py"", ""backend/nis/agent/tools/project_draft.py"", ""backend/tests/test_agent_chat_ux.py"", ""backend/tests/test_agent_clarification_contract.py"", ""backend/tests/test_agent_documents.py"", ""backend/tests/test_document_stream_cancellation.py"", ""backend/tests/test_local_model_selection.py"", ""backend/tests/test_project_draft_live_model.py"", ""backend/tests/test_qwen_document_intake.py"", ""backend/tests/test_reference_binding_schema_capacity.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_context_delta_capacity.py"", ""backend/tests/test_reference_current_stage_context.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_accumulation.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_context_capacity.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_port_response_paging.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_prefix_reuse.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_reference_stage_focus.py"", ""backend/tests/test_reference_token_budget.py"", ""backend/tests/test_spatial_architecture.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable","Owner backend.nis.agent.orchestration.local_reasoner must migrate repository consumers [""docs/TECHNISCHE_UMSETZUNG_MODELL_LLM_CPU_GPU.md""]; inventory persisted module/CLI references and supported external callers for backend/agent_core/orchestration/local_reasoner.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized."
++backend/agent_core/orchestration/local_reasoner.py,backend/nis/agent/orchestration/local_reasoner.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.orchestration.local_reasoner,"[""docs/TECHNISCHE_UMSETZUNG_MODELL_LLM_CPU_GPU.md""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.orchestration.local_reasoner,"[""backend/agent_core/orchestration/local_reasoner.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/nis/agent/orchestration/project_intake.py"", ""backend/nis/agent/orchestration/reference_token_budget.py"", ""backend/nis/agent/tools/api.py"", ""backend/nis/agent/tools/project_draft.py"", ""backend/tests/test_agent_chat_ux.py"", ""backend/tests/test_agent_clarification_contract.py"", ""backend/tests/test_agent_documents.py"", ""backend/tests/test_document_stream_cancellation.py"", ""backend/tests/test_local_model_selection.py"", ""backend/tests/test_project_draft_live_model.py"", ""backend/tests/test_qwen_document_intake.py"", ""backend/tests/test_reference_binding_schema_capacity.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_context_delta_capacity.py"", ""backend/tests/test_reference_current_stage_context.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_accumulation.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_function_stage.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_context_capacity.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_port_response_paging.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_prefix_reuse.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_reference_stage_focus.py"", ""backend/tests/test_reference_token_budget.py"", ""backend/tests/test_spatial_architecture.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable","Owner backend.nis.agent.orchestration.local_reasoner must migrate repository consumers [""docs/TECHNISCHE_UMSETZUNG_MODELL_LLM_CPU_GPU.md""]; inventory persisted module/CLI references and supported external callers for backend/agent_core/orchestration/local_reasoner.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized."
+ backend/agent_core/orchestration/planner.py,backend/nis/agent/orchestration/planner.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.orchestration.planner,[],No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.orchestration.planner,"[""backend/agent_core/orchestration/planner.py"", ""backend/nis/agent/orchestration/__init__.py"", ""backend/nis/agent/orchestration/workload_orchestrator.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Owner backend.nis.agent.orchestration.planner must migrate repository consumers []; inventory persisted module/CLI references and supported external callers for backend/agent_core/orchestration/planner.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized.
+ backend/agent_core/orchestration/progress_tracker.py,backend/nis/agent/orchestration/progress_tracker.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.orchestration.progress_tracker,[],No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.orchestration.progress_tracker,"[""backend/agent_core/orchestration/progress_tracker.py"", ""backend/nis/agent/orchestration/__init__.py"", ""backend/nis/agent/orchestration/workload_orchestrator.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Owner backend.nis.agent.orchestration.progress_tracker must migrate repository consumers []; inventory persisted module/CLI references and supported external callers for backend/agent_core/orchestration/progress_tracker.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized.
+-backend/agent_core/orchestration/project_intake.py,backend/nis/agent/orchestration/project_intake.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.orchestration.project_intake,[],No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.orchestration.project_intake,"[""backend/agent_core/orchestration/project_intake.py"", ""backend/nis/agent/context/input_adapter.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/nis/agent/orchestration/local_reasoner.py"", ""backend/nis/agent/orchestration/tool_selection.py"", ""backend/nis/agent/tools/api.py"", ""backend/nis/agent/tools/capabilities.py"", ""backend/nis/agent/tools/project_draft.py"", ""backend/nis/agent/tools/services.py"", ""backend/nis/agent/tools/wizard_generation.py"", ""backend/tests/test_industry60_intake_regressions.py"", ""backend/tests/test_industry_intake.py"", ""backend/tests/test_project_intake.py"", ""backend/tests/test_qwen_document_intake.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_wizard_generation.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Owner backend.nis.agent.orchestration.project_intake must migrate repository consumers []; inventory persisted module/CLI references and supported external callers for backend/agent_core/orchestration/project_intake.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized.
++backend/agent_core/orchestration/project_intake.py,backend/nis/agent/orchestration/project_intake.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.orchestration.project_intake,[],No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.orchestration.project_intake,"[""backend/agent_core/orchestration/project_intake.py"", ""backend/nis/agent/context/input_adapter.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/nis/agent/orchestration/local_reasoner.py"", ""backend/nis/agent/orchestration/tool_selection.py"", ""backend/nis/agent/tools/api.py"", ""backend/nis/agent/tools/capabilities.py"", ""backend/nis/agent/tools/project_draft.py"", ""backend/nis/agent/tools/services.py"", ""backend/nis/agent/tools/wizard_generation.py"", ""backend/tests/test_industry60_intake_regressions.py"", ""backend/tests/test_industry_intake.py"", ""backend/tests/test_project_intake.py"", ""backend/tests/test_qwen_document_intake.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_function_stage.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_wizard_generation.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Owner backend.nis.agent.orchestration.project_intake must migrate repository consumers []; inventory persisted module/CLI references and supported external callers for backend/agent_core/orchestration/project_intake.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized.
+ backend/agent_core/orchestration/retry_manager.py,backend/nis/agent/orchestration/retry_manager.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.orchestration.retry_manager,[],No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.orchestration.retry_manager,"[""backend/agent_core/orchestration/retry_manager.py"", ""backend/nis/agent/orchestration/__init__.py"", ""backend/nis/agent/orchestration/execution_loop.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Owner backend.nis.agent.orchestration.retry_manager must migrate repository consumers []; inventory persisted module/CLI references and supported external callers for backend/agent_core/orchestration/retry_manager.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized.
+ backend/agent_core/orchestration/tool_arguments.py,backend/nis/agent/orchestration/tool_arguments.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.orchestration.tool_arguments,[],No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.orchestration.tool_arguments,"[""backend/agent_core/orchestration/tool_arguments.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/tests/test_agent_clarification_contract.py"", ""backend/tests/test_tool_arguments.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Owner backend.nis.agent.orchestration.tool_arguments must migrate repository consumers []; inventory persisted module/CLI references and supported external callers for backend/agent_core/orchestration/tool_arguments.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized.
+ backend/agent_core/orchestration/tool_selection.py,backend/nis/agent/orchestration/tool_selection.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.orchestration.tool_selection,"[""docs/agent_core/18_UNIVERSAL_INPUT_OUTPUT_UPDATE.md""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,RETAINED_COMPATIBLE,backend.nis.agent.orchestration.tool_selection,"[""backend/agent_core/orchestration/tool_selection.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/tests/test_agent_clarification_contract.py"", ""backend/tests/test_assistant_capabilities.py"", ""backend/tests/test_engineering_reasoning.py"", ""backend/tests/test_qwen_document_intake.py"", ""backend/tests/test_qwen_logic_blocks.py"", ""backend/tests/test_spatial_architecture.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable","Owner backend.nis.agent.orchestration.tool_selection must migrate repository consumers [""docs/agent_core/18_UNIVERSAL_INPUT_OUTPUT_UPDATE.md""]; inventory persisted module/CLI references and supported external callers for backend/agent_core/orchestration/tool_selection.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized."
+@@ -557,16 +557,16 @@
+ backend/nis/agent/handlers/simulation/__init__.py,backend/nis/agent/handlers/__init__.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.handlers,"[""backend/agent_core/handlers/simulation/__init__.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,IMPORT_ALIAS_ONLY,backend.nis.agent.handlers,"[""backend/agent_core/handlers/__init__.py"", ""backend/nis/engineering/workloads/registry.py"", ""backend/tests/test_structure_consolidation.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable","Owner backend.nis.agent.handlers must migrate repository consumers [""backend/agent_core/handlers/simulation/__init__.py""]; inventory persisted module/CLI references and supported external callers for backend/nis/agent/handlers/simulation/__init__.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized."
+ backend/nis/agent/handlers/trace/__init__.py,backend/nis/agent/handlers/__init__.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.handlers,"[""backend/agent_core/handlers/trace/__init__.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,IMPORT_ALIAS_ONLY,backend.nis.agent.handlers,"[""backend/agent_core/handlers/__init__.py"", ""backend/nis/engineering/workloads/registry.py"", ""backend/tests/test_structure_consolidation.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable","Owner backend.nis.agent.handlers must migrate repository consumers [""backend/agent_core/handlers/trace/__init__.py""]; inventory persisted module/CLI references and supported external callers for backend/nis/agent/handlers/trace/__init__.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized."
+ backend/nis/agent/handlers/validation/__init__.py,backend/nis/agent/handlers/__init__.py,move-with-forwarding-entry,Canonical module owner: backend.nis.agent.handlers,"[""backend/agent_core/handlers/validation/__init__.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,IMPORT_ALIAS_ONLY,backend.nis.agent.handlers,"[""backend/agent_core/handlers/__init__.py"", ""backend/nis/engineering/workloads/registry.py"", ""backend/tests/test_structure_consolidation.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable","Owner backend.nis.agent.handlers must migrate repository consumers [""backend/agent_core/handlers/validation/__init__.py""]; inventory persisted module/CLI references and supported external callers for backend/nis/agent/handlers/validation/__init__.py; prove alias/import and behavior regressions plus full release PASS before removal. No retirement deadline authorized."
+-backend/nis/agent/orchestration/__init__.py,backend/nis/agent/orchestration/__init__.py,canonical-owner,Canonical module owner: backend.nis.agent.orchestration,"[""backend/agent_core/orchestration/__init__.py"", ""backend/nis/engineering/workloads/service.py"", ""backend/tests/test_host_tokenizer.py"", ""backend/tests/test_reference_binding_schema_capacity.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_context_delta_capacity.py"", ""backend/tests/test_reference_current_stage_context.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_accumulation.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_context_capacity.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_port_response_paging.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_prefix_reuse.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_reference_stage_focus.py"", ""backend/tests/test_reference_token_budget.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.nis.agent.orchestration,"[""backend/agent_core/orchestration/__init__.py"", ""backend/nis/engineering/workloads/service.py"", ""backend/tests/test_host_tokenizer.py"", ""backend/tests/test_reference_binding_schema_capacity.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_context_delta_capacity.py"", ""backend/tests/test_reference_current_stage_context.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_accumulation.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_context_capacity.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_port_response_paging.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_prefix_reuse.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_reference_stage_focus.py"", ""backend/tests/test_reference_token_budget.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
++backend/nis/agent/orchestration/__init__.py,backend/nis/agent/orchestration/__init__.py,canonical-owner,Canonical module owner: backend.nis.agent.orchestration,"[""backend/agent_core/orchestration/__init__.py"", ""backend/nis/engineering/workloads/service.py"", ""backend/tests/test_host_tokenizer.py"", ""backend/tests/test_reference_binding_schema_capacity.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_context_delta_capacity.py"", ""backend/tests/test_reference_current_stage_context.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_accumulation.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_function_stage.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_context_capacity.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_port_response_paging.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_prefix_reuse.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_reference_stage_focus.py"", ""backend/tests/test_reference_token_budget.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.nis.agent.orchestration,"[""backend/agent_core/orchestration/__init__.py"", ""backend/nis/engineering/workloads/service.py"", ""backend/tests/test_host_tokenizer.py"", ""backend/tests/test_reference_binding_schema_capacity.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_context_delta_capacity.py"", ""backend/tests/test_reference_current_stage_context.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_accumulation.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_function_stage.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_context_capacity.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_port_response_paging.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_prefix_reuse.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_reference_stage_focus.py"", ""backend/tests/test_reference_token_budget.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/nis/agent/orchestration/camera_dialog.py,backend/nis/agent/orchestration/camera_dialog.py,canonical-owner,Canonical module owner: backend.nis.agent.orchestration.camera_dialog,"[""backend/agent_core/orchestration/camera_dialog.py"", ""backend/nis/agent/core/engineering_agent.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.nis.agent.orchestration.camera_dialog,"[""backend/agent_core/orchestration/camera_dialog.py"", ""backend/nis/agent/core/engineering_agent.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/nis/agent/orchestration/capability_intent.py,backend/nis/agent/orchestration/capability_intent.py,canonical-owner,Canonical module owner: backend.nis.agent.orchestration.capability_intent,"[""backend/agent_core/orchestration/capability_intent.py"", ""backend/nis/agent/context/input_adapter.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/nis/agent/tools/periodic_acquisition.py"", ""backend/nis/engineering/goal_execution/service.py"", ""backend/tests/test_agent_chat_ux.py"", ""backend/tests/test_agent_communication_path.py"", ""backend/tests/test_agent_diagnostic_clarification.py"", ""backend/tests/test_assistant_capabilities.py"", ""backend/tests/test_industry50_corrections.py"", ""backend/tests/test_universal_agent_io.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.nis.agent.orchestration.capability_intent,"[""backend/agent_core/orchestration/capability_intent.py"", ""backend/nis/agent/context/input_adapter.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/nis/agent/tools/periodic_acquisition.py"", ""backend/nis/engineering/goal_execution/service.py"", ""backend/tests/test_agent_chat_ux.py"", ""backend/tests/test_agent_communication_path.py"", ""backend/tests/test_agent_diagnostic_clarification.py"", ""backend/tests/test_assistant_capabilities.py"", ""backend/tests/test_industry50_corrections.py"", ""backend/tests/test_universal_agent_io.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/nis/agent/orchestration/dispatcher.py,backend/nis/agent/orchestration/dispatcher.py,canonical-owner,Canonical module owner: backend.nis.agent.orchestration.dispatcher,"[""backend/agent_core/orchestration/dispatcher.py"", ""backend/nis/agent/orchestration/__init__.py"", ""backend/nis/agent/orchestration/workload_orchestrator.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.nis.agent.orchestration.dispatcher,"[""backend/agent_core/orchestration/dispatcher.py"", ""backend/nis/agent/orchestration/__init__.py"", ""backend/nis/agent/orchestration/workload_orchestrator.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/nis/agent/orchestration/execution_loop.py,backend/nis/agent/orchestration/execution_loop.py,canonical-owner,Canonical module owner: backend.nis.agent.orchestration.execution_loop,"[""backend/agent_core/orchestration/execution_loop.py"", ""backend/nis/agent/orchestration/__init__.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.nis.agent.orchestration.execution_loop,"[""backend/agent_core/orchestration/execution_loop.py"", ""backend/nis/agent/orchestration/__init__.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/nis/agent/orchestration/host_tokenizer.py,backend/nis/agent/orchestration/host_tokenizer.py,canonical-owner,Canonical module owner: backend.nis.agent.orchestration.host_tokenizer,"[""backend/tests/test_host_tokenizer.py""]",No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.nis.agent.orchestration.host_tokenizer,"[""backend/tests/test_host_tokenizer.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+-backend/nis/agent/orchestration/local_reasoner.py,backend/nis/agent/orchestration/local_reasoner.py,canonical-owner,Canonical module owner: backend.nis.agent.orchestration.local_reasoner,"[""backend/agent_core/orchestration/local_reasoner.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/nis/agent/orchestration/project_intake.py"", ""backend/nis/agent/orchestration/reference_token_budget.py"", ""backend/nis/agent/tools/api.py"", ""backend/nis/agent/tools/project_draft.py"", ""backend/tests/test_agent_chat_ux.py"", ""backend/tests/test_agent_clarification_contract.py"", ""backend/tests/test_agent_documents.py"", ""backend/tests/test_document_stream_cancellation.py"", ""backend/tests/test_local_model_selection.py"", ""backend/tests/test_project_draft_live_model.py"", ""backend/tests/test_qwen_document_intake.py"", ""backend/tests/test_reference_binding_schema_capacity.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_context_delta_capacity.py"", ""backend/tests/test_reference_current_stage_context.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_accumulation.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_context_capacity.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_port_response_paging.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_prefix_reuse.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_reference_stage_focus.py"", ""backend/tests/test_reference_token_budget.py"", ""backend/tests/test_spatial_architecture.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.nis.agent.orchestration.local_reasoner,"[""backend/agent_core/orchestration/local_reasoner.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/nis/agent/orchestration/project_intake.py"", ""backend/nis/agent/orchestration/reference_token_budget.py"", ""backend/nis/agent/tools/api.py"", ""backend/nis/agent/tools/project_draft.py"", ""backend/tests/test_agent_chat_ux.py"", ""backend/tests/test_agent_clarification_contract.py"", ""backend/tests/test_agent_documents.py"", ""backend/tests/test_document_stream_cancellation.py"", ""backend/tests/test_local_model_selection.py"", ""backend/tests/test_project_draft_live_model.py"", ""backend/tests/test_qwen_document_intake.py"", ""backend/tests/test_reference_binding_schema_capacity.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_context_delta_capacity.py"", ""backend/tests/test_reference_current_stage_context.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_accumulation.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_context_capacity.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_port_response_paging.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_prefix_reuse.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_reference_stage_focus.py"", ""backend/tests/test_reference_token_budget.py"", ""backend/tests/test_spatial_architecture.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
++backend/nis/agent/orchestration/local_reasoner.py,backend/nis/agent/orchestration/local_reasoner.py,canonical-owner,Canonical module owner: backend.nis.agent.orchestration.local_reasoner,"[""backend/agent_core/orchestration/local_reasoner.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/nis/agent/orchestration/project_intake.py"", ""backend/nis/agent/orchestration/reference_token_budget.py"", ""backend/nis/agent/tools/api.py"", ""backend/nis/agent/tools/project_draft.py"", ""backend/tests/test_agent_chat_ux.py"", ""backend/tests/test_agent_clarification_contract.py"", ""backend/tests/test_agent_documents.py"", ""backend/tests/test_document_stream_cancellation.py"", ""backend/tests/test_local_model_selection.py"", ""backend/tests/test_project_draft_live_model.py"", ""backend/tests/test_qwen_document_intake.py"", ""backend/tests/test_reference_binding_schema_capacity.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_context_delta_capacity.py"", ""backend/tests/test_reference_current_stage_context.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_accumulation.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_function_stage.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_context_capacity.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_port_response_paging.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_prefix_reuse.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_reference_stage_focus.py"", ""backend/tests/test_reference_token_budget.py"", ""backend/tests/test_spatial_architecture.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.nis.agent.orchestration.local_reasoner,"[""backend/agent_core/orchestration/local_reasoner.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/nis/agent/orchestration/project_intake.py"", ""backend/nis/agent/orchestration/reference_token_budget.py"", ""backend/nis/agent/tools/api.py"", ""backend/nis/agent/tools/project_draft.py"", ""backend/tests/test_agent_chat_ux.py"", ""backend/tests/test_agent_clarification_contract.py"", ""backend/tests/test_agent_documents.py"", ""backend/tests/test_document_stream_cancellation.py"", ""backend/tests/test_local_model_selection.py"", ""backend/tests/test_project_draft_live_model.py"", ""backend/tests/test_qwen_document_intake.py"", ""backend/tests/test_reference_binding_schema_capacity.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_context_delta_capacity.py"", ""backend/tests/test_reference_current_stage_context.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_accumulation.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_function_stage.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_context_capacity.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_port_response_paging.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_prefix_reuse.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_reference_stage_focus.py"", ""backend/tests/test_reference_token_budget.py"", ""backend/tests/test_spatial_architecture.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/nis/agent/orchestration/planner.py,backend/nis/agent/orchestration/planner.py,canonical-owner,Canonical module owner: backend.nis.agent.orchestration.planner,"[""backend/agent_core/orchestration/planner.py"", ""backend/nis/agent/orchestration/__init__.py"", ""backend/nis/agent/orchestration/workload_orchestrator.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.nis.agent.orchestration.planner,"[""backend/agent_core/orchestration/planner.py"", ""backend/nis/agent/orchestration/__init__.py"", ""backend/nis/agent/orchestration/workload_orchestrator.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/nis/agent/orchestration/progress_tracker.py,backend/nis/agent/orchestration/progress_tracker.py,canonical-owner,Canonical module owner: backend.nis.agent.orchestration.progress_tracker,"[""backend/agent_core/orchestration/progress_tracker.py"", ""backend/nis/agent/orchestration/__init__.py"", ""backend/nis/agent/orchestration/workload_orchestrator.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.nis.agent.orchestration.progress_tracker,"[""backend/agent_core/orchestration/progress_tracker.py"", ""backend/nis/agent/orchestration/__init__.py"", ""backend/nis/agent/orchestration/workload_orchestrator.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+-backend/nis/agent/orchestration/project_intake.py,backend/nis/agent/orchestration/project_intake.py,canonical-owner,Canonical module owner: backend.nis.agent.orchestration.project_intake,"[""backend/agent_core/orchestration/project_intake.py"", ""backend/nis/agent/context/input_adapter.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/nis/agent/orchestration/local_reasoner.py"", ""backend/nis/agent/orchestration/tool_selection.py"", ""backend/nis/agent/tools/api.py"", ""backend/nis/agent/tools/capabilities.py"", ""backend/nis/agent/tools/project_draft.py"", ""backend/nis/agent/tools/services.py"", ""backend/nis/agent/tools/wizard_generation.py"", ""backend/tests/test_industry60_intake_regressions.py"", ""backend/tests/test_industry_intake.py"", ""backend/tests/test_project_intake.py"", ""backend/tests/test_qwen_document_intake.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_wizard_generation.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.nis.agent.orchestration.project_intake,"[""backend/agent_core/orchestration/project_intake.py"", ""backend/nis/agent/context/input_adapter.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/nis/agent/orchestration/local_reasoner.py"", ""backend/nis/agent/orchestration/tool_selection.py"", ""backend/nis/agent/tools/api.py"", ""backend/nis/agent/tools/capabilities.py"", ""backend/nis/agent/tools/project_draft.py"", ""backend/nis/agent/tools/services.py"", ""backend/nis/agent/tools/wizard_generation.py"", ""backend/tests/test_industry60_intake_regressions.py"", ""backend/tests/test_industry_intake.py"", ""backend/tests/test_project_intake.py"", ""backend/tests/test_qwen_document_intake.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_wizard_generation.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
++backend/nis/agent/orchestration/project_intake.py,backend/nis/agent/orchestration/project_intake.py,canonical-owner,Canonical module owner: backend.nis.agent.orchestration.project_intake,"[""backend/agent_core/orchestration/project_intake.py"", ""backend/nis/agent/context/input_adapter.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/nis/agent/orchestration/local_reasoner.py"", ""backend/nis/agent/orchestration/tool_selection.py"", ""backend/nis/agent/tools/api.py"", ""backend/nis/agent/tools/capabilities.py"", ""backend/nis/agent/tools/project_draft.py"", ""backend/nis/agent/tools/services.py"", ""backend/nis/agent/tools/wizard_generation.py"", ""backend/tests/test_industry60_intake_regressions.py"", ""backend/tests/test_industry_intake.py"", ""backend/tests/test_project_intake.py"", ""backend/tests/test_qwen_document_intake.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_function_stage.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_wizard_generation.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.nis.agent.orchestration.project_intake,"[""backend/agent_core/orchestration/project_intake.py"", ""backend/nis/agent/context/input_adapter.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/nis/agent/orchestration/local_reasoner.py"", ""backend/nis/agent/orchestration/tool_selection.py"", ""backend/nis/agent/tools/api.py"", ""backend/nis/agent/tools/capabilities.py"", ""backend/nis/agent/tools/project_draft.py"", ""backend/nis/agent/tools/services.py"", ""backend/nis/agent/tools/wizard_generation.py"", ""backend/tests/test_industry60_intake_regressions.py"", ""backend/tests/test_industry_intake.py"", ""backend/tests/test_project_intake.py"", ""backend/tests/test_qwen_document_intake.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_decision_order.py"", ""backend/tests/test_reference_design.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_function_stage.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_codec.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_wizard_generation.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/nis/agent/orchestration/reference_token_budget.py,backend/nis/agent/orchestration/reference_token_budget.py,canonical-owner,Canonical module owner: backend.nis.agent.orchestration.reference_token_budget,"[""backend/nis/agent/orchestration/host_tokenizer.py"", ""backend/nis/agent/orchestration/local_reasoner.py"", ""backend/tests/test_host_tokenizer.py"", ""backend/tests/test_reference_token_budget.py""]",No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.nis.agent.orchestration.reference_token_budget,"[""backend/nis/agent/orchestration/host_tokenizer.py"", ""backend/nis/agent/orchestration/local_reasoner.py"", ""backend/tests/test_host_tokenizer.py"", ""backend/tests/test_reference_token_budget.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/nis/agent/orchestration/retry_manager.py,backend/nis/agent/orchestration/retry_manager.py,canonical-owner,Canonical module owner: backend.nis.agent.orchestration.retry_manager,"[""backend/agent_core/orchestration/retry_manager.py"", ""backend/nis/agent/orchestration/__init__.py"", ""backend/nis/agent/orchestration/execution_loop.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.nis.agent.orchestration.retry_manager,"[""backend/agent_core/orchestration/retry_manager.py"", ""backend/nis/agent/orchestration/__init__.py"", ""backend/nis/agent/orchestration/execution_loop.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/nis/agent/orchestration/tool_arguments.py,backend/nis/agent/orchestration/tool_arguments.py,canonical-owner,Canonical module owner: backend.nis.agent.orchestration.tool_arguments,"[""backend/agent_core/orchestration/tool_arguments.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/tests/test_agent_clarification_contract.py"", ""backend/tests/test_tool_arguments.py""]",No stored identity or schema change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.nis.agent.orchestration.tool_arguments,"[""backend/agent_core/orchestration/tool_arguments.py"", ""backend/nis/agent/core/engineering_agent.py"", ""backend/tests/test_agent_clarification_contract.py"", ""backend/tests/test_tool_arguments.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+@@ -2403,10 +2403,11 @@
+ backend/tests/test_reference_context_delta_capacity.py,backend/tests/test_reference_context_delta_capacity.py,unchanged,Canonical module owner: backend.tests.test_reference_context_delta_capacity,"[""backend/tests/test_reference_inventory_context_capacity.py""]",No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_context_delta_capacity,"[""backend/tests/test_reference_inventory_context_capacity.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/tests/test_reference_current_stage_context.py,backend/tests/test_reference_current_stage_context.py,unchanged,Canonical module owner: backend.tests.test_reference_current_stage_context,"[""backend/tests/test_reference_port_source_context.py""]",No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_current_stage_context,"[""backend/tests/test_reference_port_source_context.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/tests/test_reference_decision_order.py,backend/tests/test_reference_decision_order.py,unchanged,Canonical module owner: backend.tests.test_reference_decision_order,[],No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_decision_order,[],"Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+-backend/tests/test_reference_design.py,backend/tests/test_reference_design.py,unchanged,Canonical module owner: backend.tests.test_reference_design,"[""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py""]",No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_design,"[""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
++backend/tests/test_reference_design.py,backend/tests/test_reference_design.py,unchanged,Canonical module owner: backend.tests.test_reference_design,"[""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_function_stage.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py""]",No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_design,"[""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_design_integration.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_function_stage.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_closure.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_owner_evidence_schema.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_intent_allocation.py"", ""backend/tests/test_reference_port_intent_identity.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_reasoner.py"", ""backend/tests/test_reference_selected_identity.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/tests/test_reference_design_integration.py,backend/tests/test_reference_design_integration.py,unchanged,Canonical module owner: backend.tests.test_reference_design_integration,"[""backend/tests/test_reference_model_persistence.py""]",No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_design_integration,"[""backend/tests/test_reference_model_persistence.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/tests/test_reference_finding_accumulation.py,backend/tests/test_reference_finding_accumulation.py,unchanged,Canonical module owner: backend.tests.test_reference_finding_accumulation,[],No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_finding_accumulation,[],"Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/tests/test_reference_finding_function_decoder.py,backend/tests/test_reference_finding_function_decoder.py,unchanged,Canonical module owner: backend.tests.test_reference_finding_function_decoder,[],No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_finding_function_decoder,[],"Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
++backend/tests/test_reference_function_stage.py,backend/tests/test_reference_function_stage.py,unchanged,Canonical module owner: backend.tests.test_reference_function_stage,[],No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_function_stage,[],"Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/tests/test_reference_identifiers.py,backend/tests/test_reference_identifiers.py,unchanged,Canonical module owner: backend.tests.test_reference_identifiers,[],No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_identifiers,[],"Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/tests/test_reference_inventory_batch.py,backend/tests/test_reference_inventory_batch.py,unchanged,Canonical module owner: backend.tests.test_reference_inventory_batch,"[""backend/tests/test_reference_inventory_codec.py""]",No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_inventory_batch,"[""backend/tests/test_reference_inventory_codec.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/tests/test_reference_inventory_closure.py,backend/tests/test_reference_inventory_closure.py,unchanged,Canonical module owner: backend.tests.test_reference_inventory_closure,[],No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_inventory_closure,[],"Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+@@ -2426,7 +2427,7 @@
+ backend/tests/test_reference_port_response_paging.py,backend/tests/test_reference_port_response_paging.py,unchanged,Canonical module owner: backend.tests.test_reference_port_response_paging,[],No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_port_response_paging,[],"Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/tests/test_reference_port_source_context.py,backend/tests/test_reference_port_source_context.py,unchanged,Canonical module owner: backend.tests.test_reference_port_source_context,[],No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_port_source_context,[],"Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/tests/test_reference_prefix_reuse.py,backend/tests/test_reference_prefix_reuse.py,unchanged,Canonical module owner: backend.tests.test_reference_prefix_reuse,[],No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_prefix_reuse,[],"Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+-backend/tests/test_reference_reasoner.py,backend/tests/test_reference_reasoner.py,unchanged,Canonical module owner: backend.tests.test_reference_reasoner,"[""backend/tests/test_local_model_selection.py"", ""backend/tests/test_reference_binding_schema_capacity.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_current_stage_context.py"", ""backend/tests/test_reference_finding_accumulation.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_context_capacity.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_response_paging.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_prefix_reuse.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_reference_stage_focus.py""]",No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_reasoner,"[""backend/tests/test_local_model_selection.py"", ""backend/tests/test_reference_binding_schema_capacity.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_current_stage_context.py"", ""backend/tests/test_reference_finding_accumulation.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_context_capacity.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_response_paging.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_prefix_reuse.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_reference_stage_focus.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
++backend/tests/test_reference_reasoner.py,backend/tests/test_reference_reasoner.py,unchanged,Canonical module owner: backend.tests.test_reference_reasoner,"[""backend/tests/test_local_model_selection.py"", ""backend/tests/test_reference_binding_schema_capacity.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_current_stage_context.py"", ""backend/tests/test_reference_finding_accumulation.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_function_stage.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_context_capacity.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_response_paging.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_prefix_reuse.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_reference_stage_focus.py""]",No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_reasoner,"[""backend/tests/test_local_model_selection.py"", ""backend/tests/test_reference_binding_schema_capacity.py"", ""backend/tests/test_reference_cache_output.py"", ""backend/tests/test_reference_current_stage_context.py"", ""backend/tests/test_reference_finding_accumulation.py"", ""backend/tests/test_reference_finding_function_decoder.py"", ""backend/tests/test_reference_function_stage.py"", ""backend/tests/test_reference_inventory_batch.py"", ""backend/tests/test_reference_inventory_context_capacity.py"", ""backend/tests/test_reference_inventory_field_scope.py"", ""backend/tests/test_reference_inventory_focus.py"", ""backend/tests/test_reference_model_persistence.py"", ""backend/tests/test_reference_planning_throughput.py"", ""backend/tests/test_reference_port_completeness.py"", ""backend/tests/test_reference_port_function_context.py"", ""backend/tests/test_reference_port_group_completion.py"", ""backend/tests/test_reference_port_response_paging.py"", ""backend/tests/test_reference_port_source_context.py"", ""backend/tests/test_reference_prefix_reuse.py"", ""backend/tests/test_reference_selected_identity.py"", ""backend/tests/test_reference_source_binding.py"", ""backend/tests/test_reference_stage_focus.py""]","Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/tests/test_reference_selected_identity.py,backend/tests/test_reference_selected_identity.py,unchanged,Canonical module owner: backend.tests.test_reference_selected_identity,[],No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_selected_identity,[],"Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/tests/test_reference_source_binding.py,backend/tests/test_reference_source_binding.py,unchanged,Canonical module owner: backend.tests.test_reference_source_binding,[],No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_source_binding,[],"Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper
+ backend/tests/test_reference_stage_focus.py,backend/tests/test_reference_stage_focus.py,unchanged,Canonical module owner: backend.tests.test_reference_stage_focus,[],No schema or stored identity change,backend/tests/test_structure_architecture.py; backend/tests/test_structure_completion.py; full release receipt linked in completion report,CANONICAL_PRESENT,backend.tests.test_reference_stage_focus,[],"Python AST (including retired alias module paths, relative and literal dynamic imports), TypeScript imports, literal paths and documentation links; external/persisted consumers not observable",Not a removable compatibility wrapper

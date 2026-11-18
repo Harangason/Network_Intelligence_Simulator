@@ -1,3 +1,4 @@
+#requires -Version 7.3
 param(
     [string]$Source = 'I:\PycharmProjects\My_first_Network_Simulator\backend\runtime',
     [string]$Volume = 'networkis-runtime-data',

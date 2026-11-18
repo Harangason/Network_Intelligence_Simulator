@@ -1,0 +1,166 @@
+{
+  "goal_id": "neu9-authorized-model-configuration-test-20261113",
+  "kind": "repair",
+  "repository": "I:\\PycharmProjects\\My_first_Network_Simulator",
+  "modify_code": true,
+  "allow_repair": true,
+  "status": "VALIDATING",
+  "requested_change": "Align the frozen former Llama-only profile assertion with the explicitly authorized and natively proven Qwen9 main / Llama8 fast configuration, while retaining Llama-only unconfigured defaults and all negative selection/provenance assertions.",
+  "revision_before": {
+    "backend/tests/test_local_model_selection.py": "b3e6a638fb39edc2478925aa22a555a408f2dfbe20315f10805920f7df3f2442",
+    "backend/tests/test_server_startup.py": "55602d9d7c261e143f0982fb3c2bead27d2d65c038231504adc44776ab79ad50"
+  },
+  "before": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\qwen-config-test-before\\backend\\tests\\test_local_model_selection.py",
+      "sha256": "0f2cddaa8517452f0518c9cc6c5018e519363f560527c12b61d8d437bb247549"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\qwen-config-test-before\\backend\\tests\\test_server_startup.py",
+      "sha256": "55602d9d7c261e143f0982fb3c2bead27d2d65c038231504adc44776ab79ad50"
+    }
+  ],
+  "required_outcomes": [
+    "authorized_main_fast_config_checked",
+    "unconfigured_defaults_unchanged",
+    "negative_selection_guards_preserved",
+    "full_gate_pass_and_exact_delivery"
+  ],
+  "validation_requirements": [
+    "targeted_model_selection_suite",
+    "complete_release_gate",
+    "active_runtime_roles"
+  ],
+  "outcomes": {
+    "authorized_main_fast_config_checked": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\qwen-config-selection-guarded-retest.xml",
+          "sha256": "cad43ca3021688f271783a2159365e61bfec4ef0b77ff694735396268f1bf36f"
+        }
+      ]
+    },
+    "unconfigured_defaults_unchanged": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\qwen-config-selection-guarded-retest.xml",
+          "sha256": "cad43ca3021688f271783a2159365e61bfec4ef0b77ff694735396268f1bf36f"
+        }
+      ]
+    },
+    "negative_selection_guards_preserved": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\qwen-config-selection-guarded-retest.xml",
+          "sha256": "cad43ca3021688f271783a2159365e61bfec4ef0b77ff694735396268f1bf36f"
+        }
+      ]
+    }
+  },
+  "validations": {
+    "targeted_model_selection_suite": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\secondary-repair-targeted.xml",
+          "sha256": "d2a2caad8a64e3571de8caabfa198af18c9647006c86feb61ecaebc661fb8ef7"
+        }
+      ]
+    }
+  },
+  "repair": {
+    "owner": "TEST_DATA",
+    "finding_ids": [
+      "legacy-llama-only-config-assertion-after-authorized-qwen-main"
+    ],
+    "root_cause": "Test line46 hard-codes selected model == fast_model == Llama8. User explicitly approved Qwen9 main after original-context native PASS; source config now intentionally differs while fast and unconfigured defaults remain Llama8. The canonical startup environment test also hard-codes main=Llama8 even though its selected config now correctly returns Qwen9.",
+    "first_failing_layer": "Existing model configuration test expectation",
+    "reproduction": "Unmodified isolated failing case with the same frozen Qwen9/Llama8 environment; original AssertionError and XML preserved.",
+    "evidence": [
+      {
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\qwen-config-original-failure.xml",
+        "sha256": "77062636434f83b03bf77911338bc86f788990147ca84add16b2c6d598c921a5"
+      },
+      {
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\model-change-proposal.json",
+        "sha256": "4d7f28e6dc453bdd64aec3af5d3ab8910de05d13f245e9fadf69245602a3a421"
+      },
+      {
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\native-function-qwen35-trial\\native-function-host-verification.json",
+        "sha256": "7bc7c475df9690e02980969162f40ccca2de6bf175bcb59c5768cf192c2f4d23"
+      },
+      {
+        "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-ee6d2718c91a\\8e3d68bd8969\\receipt.json",
+        "sha256": "7d9565f0dd7f62eda6fdd5170fe117d405f7f4e90573adf08b418b3467250f34"
+      },
+      {
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\secondary-original-failures.xml",
+        "sha256": "52b8680ca28f59747185599ec3faa01425d2496fb89a7181af0caeb31b0bae5d"
+      },
+      {
+        "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-c9358d4ba00c\\873c4bbbbafc\\receipt.json",
+        "sha256": "2222069c72923f9db765cca0750f1ba291399e3b52a5d7df96564f97cc24e6d8"
+      }
+    ],
+    "required_fix": "Split the configured role check from unconfigured defaults; assert Qwen9 main and Llama8 fast plus actual constructor/runtime binding, retain local/no-cloud and all remote/unknown/provenance negatives. Add the actual installed Qwen9 identity to existing family provenance parameters.",
+    "acceptance_criteria": [
+      "Configured main Qwen9 and fast Llama8 are explicit",
+      "With both model environment keys absent constructors/runtime still select Llama8",
+      "All existing negative cases remain unchanged",
+      "No application or test mutation during the active full gate"
+    ],
+    "weaken_assertions_to_pass": false,
+    "affected_files": [
+      "backend/tests/test_local_model_selection.py",
+      "backend/tests/test_server_startup.py"
+    ],
+    "targeted_tests": [
+      "backend/tests/test_local_model_selection.py",
+      "scripts/tests/test_release_model_environment.py",
+      "backend/tests/test_runtime_config.py",
+      "backend/tests/test_server_startup.py"
+    ]
+  },
+  "delivery": {
+    "decision": "YES",
+    "authorization": "User model approval and standing verified delivery rule",
+    "target": "Canonical NIS stack"
+  },
+  "remaining_findings": [
+    "Complete release gate and exact deployment remain pending."
+  ],
+  "guard_correction": {
+    "first_before_apply": "BLOCKED: REPAIR_MISSING:targeted_tests",
+    "mistake": "Edit was applied before inspecting that result; restored exact original before valid reapplication.",
+    "saved_after_sha256": "b3e6a638fb39edc2478925aa22a555a408f2dfbe20315f10805920f7df3f2442",
+    "original_restored_sha256": "0f2cddaa8517452f0518c9cc6c5018e519363f560527c12b61d8d437bb247549"
+  },
+  "files_changed": [
+    "backend/tests/test_local_model_selection.py",
+    "backend/tests/test_server_startup.py"
+  ],
+  "after": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\qwen-config-test-workload-after\\backend\\tests\\test_local_model_selection.py",
+      "sha256": "b3e6a638fb39edc2478925aa22a555a408f2dfbe20315f10805920f7df3f2442"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\qwen-config-test-workload-after\\backend\\tests\\test_server_startup.py",
+      "sha256": "055b356553ea22efb84f2f4a043bfd5a3572c7b567c1dc1d1b5c2022d0e9d34c"
+    }
+  ],
+  "diff": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\qwen-config-test-workload.diff",
+      "sha256": "d390f1b31e70cec24de23586f18dfb7c3df248e584441e5fc697bb3e4e3f8853"
+    }
+  ],
+  "revision_history": [
+    {
+      "backend/tests/test_local_model_selection.py": "0f2cddaa8517452f0518c9cc6c5018e519363f560527c12b61d8d437bb247549"
+    }
+  ]
+}

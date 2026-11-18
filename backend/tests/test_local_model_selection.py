@@ -18,7 +18,8 @@ def metadata(family='llama'):
 
 
 @pytest.mark.parametrize('model,family,author', [
-    ('llama3.1:8b', 'llama', 'LLAMA'), ('qwen3.8:27b', 'qwen35', 'QWEN')])
+    ('llama3.1:8b', 'llama', 'LLAMA'), ('qwen3.8:27b', 'qwen35', 'QWEN'),
+    ('qwen3.5:9b', 'qwen35', 'QWEN')])
 def test_selected_local_family_is_verified_without_changing_model(model, family, author):
     assert _local_model_author(model, metadata(family)) == author
 
@@ -39,13 +40,30 @@ def test_remote_unknown_missing_or_mismatched_identity_cannot_become_a_fallback(
         _local_model_author(model, {**metadata(), **updates})
 
 
-def test_nis_config_and_unconfigured_defaults_select_only_llama(monkeypatch):
+def test_authorized_nis_config_binds_qwen_main_and_llama_fast(monkeypatch):
     root = Path(__file__).resolve().parents[2]
     config = json.loads((root / 'config/networkis.resources.json').read_bytes())
     selected = config['ai']['providers']['ollama']
-    assert selected['model'] == selected['fast_model'] == 'llama3.1:8b'
+    assert selected['model'] == 'qwen3.5:9b'
+    assert selected['fast_model'] == 'llama3.1:8b'
     assert config['ai']['active_provider'] == 'local'
     assert config['ai']['cloud_escalation'] == 'never'
+    policy = json.loads((root / '.local-implementation-agent.json').read_bytes())['local_implementation_agent']
+    assert set(policy['enabled_models']) == {'llama3.1:8b', 'qwen3.5:9b'}
+    assert policy['preferred_models']['reasoning'] == selected['model']
+    for key, value in (('LOCAL_AI_MODEL', selected['model']), ('LOCAL_AI_FAST_MODEL', selected['fast_model'])):
+        monkeypatch.setenv(key, value)
+    reasoner = LocalEngineeringReasoner()
+    try:
+        assert (reasoner.model, reasoner.fast_model) == ('qwen3.5:9b', 'llama3.1:8b')
+        from backend.nis.app.runtime_config import runtime_settings
+        settings = runtime_settings()
+        assert (settings.local_ai_model, settings.local_ai_fast_model) == ('qwen3.5:9b', 'llama3.1:8b')
+    finally:
+        asyncio.run(reasoner.client.aclose())
+
+
+def test_unconfigured_defaults_select_only_llama(monkeypatch):
     for key in ('LOCAL_AI_MODEL', 'LOCAL_AI_FAST_MODEL'):
         monkeypatch.delenv(key, raising=False)
     reasoner = LocalEngineeringReasoner()

@@ -8,9 +8,12 @@ import pytest
 from backend.nis.agent.orchestration import project_intake as intake
 
 
-def fixture_request(*, references=None, answers=None, assignments=None, sensor_group='Sensorik (Temperatursensoren)', controller_count=1, controller_category=False):
+def fixture_request(*, references=None, answers=None, assignments=None, sensor_group='Sensorik (Temperatursensoren)', controller_count=1, controller_category=False, controller_names=None):
     controller_name = 'Steuergeräte' if controller_category else 'Controller (ECU)'
     controller_quote = 'Steuergeräte (ECU)' if controller_category else ('Controller (ECU)' if controller_count == 1 else f'{controller_count} Controller (ECU)')
+    if controller_names:
+        assert len(controller_names) == controller_count and not controller_category
+        controller_quote += ': ' + ', '.join(controller_names)
     source = (controller_quote + '\n' + sensor_group + '\nAktorik (Ventile)\n'
               'Funktion: Regelung\nFunktion: Diagnose\nFunktion: Gesamtfunktion\n'
               'REQ-001: Das System MUSS diagnostizierbar sein.')
@@ -88,6 +91,33 @@ def test_complete_original_and_short_ids_survive_detached_review(prepared):
     assert all(item['kind'] == 'REFERENCE_ASSUMPTION' for item in result['decision_evidence'])
     result['source_evidence']['components'][0]['name'] = 'edited copy'
     assert prepared['source_evidence']['components'][0]['name'] != 'edited copy'
+
+
+@pytest.mark.parametrize('mode', ['REAL_PROJECT', 'EXAMPLE_PROJECT'])
+def test_explicit_planning_mode_preserves_source_and_assumption_guards(mode):
+    request = {**fixture_request(), 'mode': mode}
+    prepared = intake.prepare_reference_design(request)
+    result = intake.validate_reference_design(fixture_design(prepared), prepared)
+    assert result['mode'] == result['request']['mode'] == mode
+    assert result['source_evidence'] == prepared['source_evidence']
+    assert result['approval_required'] and not result['canonical_writes']
+    assert result['hardware_evidence'] is False
+    assert all(row['kind'] == 'REFERENCE_ASSUMPTION' for row in result['decision_evidence'])
+    alternate = intake.prepare_reference_design({**request, 'mode': 'EXAMPLE_PROJECT' if mode == 'REAL_PROJECT' else 'REAL_PROJECT'})
+    assert alternate['request_sha256'] != prepared['request_sha256']
+    invalid = fixture_design(prepared)
+    invalid['devices'][0]['quantity'] = 2
+    with pytest.raises(ValueError):
+        intake.validate_reference_design(invalid, prepared)
+
+
+def test_source_planning_requires_an_explicit_supported_mode_and_reviewed_source():
+    request = fixture_request()
+    for mode in ('SOURCE_MAGIC', '', None):
+        with pytest.raises(ValueError):
+            intake.prepare_reference_design({**request, 'mode': mode})
+    with pytest.raises(ValueError):
+        intake.prepare_reference_design({'mode': 'REAL_PROJECT', 'prompt': '1 Sensor; bitte ausarbeiten.'})
 
 
 @pytest.mark.parametrize('corruption', ['source_hash', 'source_chars', 'fact_quote', 'fact_kind'])
@@ -296,7 +326,8 @@ def test_reviewed_counts_remain_exact_or_minimum():
 
 
 def test_partial_inventory_preserves_explicit_instance_names_and_final_exact_count():
-    prepared = intake.prepare_reference_design(fixture_request(controller_count=3))
+    prepared = intake.prepare_reference_design(fixture_request(
+        controller_count=3, controller_names=['Controller1', 'Controller2', 'Controller3']))
     candidate = {'devices': fixture_design(prepared)['devices'][:1]}
     pending = intake._validate_reference_inventory(candidate, prepared, [], partial=True)
     assert any(row['code'] == 'REFERENCE_INVENTORY_QUANTITY_PENDING' for row in pending)

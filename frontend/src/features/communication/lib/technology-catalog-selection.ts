@@ -1,9 +1,10 @@
+import { compileBooleanSearch } from '../../../shared/lib/boolean-search.ts';
 import type { Catalog, Technology } from '../../../shared/api/types';
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
-export function registeredTechnologies(catalog: Catalog): Technology[] {
+export function registeredTechnologies(catalog: Pick<Catalog, 'domains'>): Technology[] {
   const unique = new Map<string, Technology>();
   for (const domain of catalog.domains) {
     for (const technology of domain.technologies) {
@@ -33,7 +34,11 @@ function editDistance(left: string, right: string): number {
 }
 
 function searchScore(technology: Technology, query: string): number {
-  const terms = [technology.id, technology.label, technology.family]
+  // Metadata is an exact token: LIN must not match every DATA_LINK profile.
+  const metadata = [technology.family, technology.layer, technology.medium, technology.implementation_status]
+    .filter((value): value is string => typeof value === 'string').map(compact);
+  if (metadata.includes(query)) return 5;
+  const terms = [technology.id, technology.label, ...(technology.aliases ?? [])]
     .filter((value): value is string => typeof value === 'string')
     .map(compact);
   let best = Number.POSITIVE_INFINITY;
@@ -55,8 +60,27 @@ function searchScore(technology: Technology, query: string): number {
 }
 
 export function fuzzyTechnologySearch(technologies: Technology[], input: string): Technology[] {
-  const query = compact(input.trim());
-  if (!query) return technologies;
+  return searchTechnologies(technologies, input).technologies;
+}
+
+export function searchTechnologies(technologies: Technology[], input: string): { technologies: Technology[]; error: string | null } {
+  const expression = compileBooleanSearch<Technology>(input, value => technology => {
+    const query = compact(value);
+    return !!query && Number.isFinite(searchScore(technology, query));
+  });
+  if (expression.error) return { technologies: [], error: expression.error };
+  if (!input.trim()) return { technologies, error: null };
+  const matches = technologies.filter(expression.matches);
+  // Preserve relevance ranking for a single ordinary fuzzy term. Expressions
+  // retain catalog order: excluding a term must never increase its relevance.
+  if (/[()"]|(?:^|\s)(?:UND|AND|ODER|OR|NICHT|NOT)(?=\s|$)/i.test(input)) {
+    return { technologies: matches, error: null };
+  }
+  const query = compact(input);
+  return { error: null, technologies: rankTechnologies(matches, query) };
+}
+
+function rankTechnologies(technologies: Technology[], query: string): Technology[] {
   return technologies.map((technology, index) => ({ technology, index, score: searchScore(technology, query) }))
     .filter(item => Number.isFinite(item.score))
     .sort((left, right) => left.score - right.score || left.index - right.index)

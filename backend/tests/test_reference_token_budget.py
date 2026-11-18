@@ -171,3 +171,96 @@ def test_small_byte_bounded_requests_never_require_host_tokenizer():
             budget = b.ReferenceTokenBudget(client, 'http://127.0.0.1:11434/api/chat', 'any:model', 131072)
             assert await budget.admit([{'role': 'user', 'content': 'Complete small source'}]) == 131072
     asyncio.run(run())
+
+
+def llama_fixture(monkeypatch):
+    b = module()
+    template = 'authored exact Llama Go template'
+    monkeypatch.setattr(b, 'LLAMA_TEMPLATE_SHA256', hashlib.sha256(template.encode()).hexdigest())
+    show = {'template': template, 'modelfile': 'FROM /models/sha256-' + 'a' * 64 + '\n',
+            'details': {'family': 'llama'}}
+    return {'version': '0.33.1'}, {'models': [{'name': 'test:llama', 'digest': 'b' * 64}]}, show
+
+
+@pytest.mark.parametrize('tokens,allowed', [(120832, True), (120833, False)])
+def test_llama_native_render_count_keeps_complete_source_and_boundary(monkeypatch, tokens, allowed):
+    b = module()
+    version, tags, show = llama_fixture(monkeypatch)
+    descriptor = b.model_descriptor('test:llama', version, tags, show)
+    messages = [{'role': 'system', 'content': ' Exact system µ\n'},
+                {'role': 'user', 'content': 'Complete unchanged source\n' * 10000}]
+    before = deepcopy(messages)
+    prompt = '<system>' + messages[0]['content'] + '<user>' + messages[1]['content'] + '<assistant>'
+    proof = {'schema_version': 1, 'contract': b.LLAMA_CONTRACT,
+        'host_source_sha256': b.HOST_SOURCE_HASH, 'contract_source_sha256': b.contract_source_hash(),
+        'descriptor': descriptor, 'worker_identity': 'c' * 64, 'worker_context': 131072,
+        'request_sha256': b.digest(messages), 'prompt_sha256': hashlib.sha256(prompt.encode()).hexdigest(),
+        'input_tokens': tokens}
+    calls = []
+    def handle(request):
+        calls.append(request.url.path)
+        if request.url.path == '/api/chat':
+            incoming = json.loads(request.content)
+            assert incoming['messages'] == before
+            assert incoming['_debug_render_only'] is True
+            assert incoming['truncate'] is incoming['shift'] is False
+            assert incoming['options'] == {'num_ctx': 131072, 'num_predict': 1}
+            return httpx.Response(200, json={'model': 'test:llama',
+                '_debug_info': {'rendered_template': prompt}})
+        values = {'/api/version': version, '/api/tags': tags, '/api/show': show,
+            '/api/ps': {'models': [{'name': 'test:llama', 'digest': 'b' * 64, 'context_length': 131072}]},
+            '/tokenize-chat': proof}
+        return httpx.Response(200, json=values[request.url.path])
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            budget = b.ReferenceTokenBudget(client, 'http://127.0.0.1:11434/api/chat', 'test:llama', 131072)
+            if allowed:
+                assert await budget.admit(messages) == 131072
+                await budget.verify_response(messages, {'model': 'test:llama', 'prompt_eval_count': tokens})
+                assert budget.evidence(messages) == proof
+            else:
+                with pytest.raises(ValueError, match='keine Quelle gekürzt'):
+                    await budget.admit(messages)
+    asyncio.run(run())
+    assert messages == before and '/api/chat' in calls
+
+
+@pytest.mark.parametrize('corrupt', ['template', 'renderer', 'parser', 'system', 'remote_host'])
+def test_llama_unknown_or_hidden_configuration_cannot_use_native_count(monkeypatch, corrupt):
+    version, tags, show = llama_fixture(monkeypatch)
+    show[corrupt] = 'unverified'
+    with pytest.raises(ValueError):
+        module().model_descriptor('test:llama', version, tags, show)
+
+
+@pytest.mark.parametrize('corrupt', ['missing_debug', 'cut_source', 'generated_text', 'generated_tokens', 'model', 'image'])
+def test_native_render_only_proof_rejects_missing_or_changed_input(corrupt):
+    messages = [{'role': 'user', 'content': 'Entire original source µ'}]
+    body = {'model': 'test:llama', '_debug_info': {'rendered_template': 'Entire original source µ'}}
+    if corrupt == 'missing_debug': body.pop('_debug_info')
+    elif corrupt == 'cut_source': body['_debug_info']['rendered_template'] = 'Entire original source'
+    elif corrupt == 'generated_text': body['message'] = {'content': 'unrequested generation'}
+    elif corrupt == 'generated_tokens': body['eval_count'] = 1
+    elif corrupt == 'model': body['model'] = 'different'
+    else: body['_debug_info']['image_count'] = 1
+    with pytest.raises(ValueError):
+        module().native_rendered_prompt(body, 'test:llama', messages)
+
+
+@pytest.mark.parametrize('loaded', [[], [{'name': 'other:model'}],
+    [{'name': 'test:llama', 'digest': 'b' * 64, 'context_length': 65536}],
+    [{'name': 'test:llama', 'digest': 'c' * 64, 'context_length': 131072}]])
+def test_llama_missing_loaded_identity_never_renders_or_loads_model(monkeypatch, loaded):
+    b = module()
+    version, tags, show = llama_fixture(monkeypatch)
+    def handle(request):
+        assert request.url.path not in {'/api/chat', '/tokenize-chat'}
+        values = {'/api/version': version, '/api/tags': tags, '/api/show': show,
+                  '/api/ps': {'models': loaded}}
+        return httpx.Response(200, json=values[request.url.path])
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            budget = b.ReferenceTokenBudget(client, 'http://127.0.0.1:11434/api/chat', 'test:llama', 131072)
+            with pytest.raises(ValueError, match='keine Quelle gekürzt'):
+                await budget.admit([{'role': 'user', 'content': 'Complete source\n' * 10000}])
+    asyncio.run(run())

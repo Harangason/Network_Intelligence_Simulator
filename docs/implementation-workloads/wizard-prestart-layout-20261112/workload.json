@@ -1,0 +1,484 @@
+{
+  "goal_id": "wizard-prestart-layout-20261112",
+  "kind": "repair",
+  "repository": "I:\\PycharmProjects\\My_first_Network_Simulator",
+  "modify_code": true,
+  "allow_repair": true,
+  "required_outcomes": [
+    "complete_prestart_layout",
+    "honest_unstarted_state",
+    "preserved_start_gate",
+    "verified_production_delivery",
+    "reconciled_structure_inventory"
+  ],
+  "validation_requirements": [
+    "typecheck",
+    "frontend_tests",
+    "isolated_browser",
+    "release_gate",
+    "production_identity_health_function",
+    "structure_tests"
+  ],
+  "revision_before": {
+    "docs/migrations/structure_mapping.csv": "759722878a078f467c8661bfeac59a1e8c28e3d85f6e45af1f83119a3186a3ba"
+  },
+  "unresolved_decisions": [],
+  "repair": {
+    "owner": "PROJECT_PRODUCT",
+    "root_cause": "Canonical structure_mapping.csv predates 19 existing source/test/doc paths; complete backend suite rejects missing canonical inventory entries. Fix using unchanged canonical reconciliation generator, preserving assertions.",
+    "first_failing_layer": "docs/migrations/structure_mapping.csv canonical ownership inventory",
+    "reproduction": "User screenshot shows sparse final questionnaire before START; git blame confirms conditional branch.",
+    "evidence": [
+      {
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\requirements.md",
+        "sha256": "f6ac3a29253c3c78636e04916ce219a9940506549ac4f3493a4ccf31ddff071d"
+      },
+      {
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\backend\\test-output\\release-gates\\delivery-6f80e2346226\\8575efe25186\\backend-tests.log",
+        "sha256": "66d78ffb730b394a07dc182333ade249de1dc806def5ff88f8ff0d3298ee092b"
+      }
+    ],
+    "affected_files": [
+      "docs/migrations/structure_mapping.csv"
+    ],
+    "acceptance_criteria": [
+      "All current inventory paths covered with real owners/consumers",
+      "No structure test weakened",
+      "Targeted structure tests pass",
+      "Fresh full release gate passes"
+    ],
+    "targeted_tests": [
+      "backend/tests/test_structure_completion.py",
+      "backend/tests/test_structure_architecture.py"
+    ],
+    "weaken_assertions_to_pass": false
+  },
+  "delivery": {
+    "decision": "YES",
+    "authorization": "User explicitly requested tested productive delivery on 2026-11-12",
+    "target": "canonical NetworkIS container on port 13500",
+    "additional_scope_authorization": "User approved existing PDF dependency, API forwarding, frontend port and startup/compose changes for joint full verification and delivery on 2026-11-12.",
+    "tested_version": "sha256:de23fe56f032569644c87bdee1a8becb92ff239a4ad4367b35f2d6d1b54e2579",
+    "running_version": "sha256:de23fe56f032569644c87bdee1a8becb92ff239a4ad4367b35f2d6d1b54e2579",
+    "checks": {
+      "release": {
+        "status": "PASSED",
+        "evidence": [
+          {
+            "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-ab9ce8fb12e5\\cdda6945d5bc\\receipt.json",
+            "sha256": "2d17570825ef29239710a619ace36e639b1b5b2e3117b186755ffca646dcaa44"
+          }
+        ]
+      },
+      "deployment": {
+        "status": "PASSED",
+        "evidence": [
+          {
+            "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-ab9ce8fb12e5\\cdda6945d5bc\\receipt.json",
+            "sha256": "2d17570825ef29239710a619ace36e639b1b5b2e3117b186755ffca646dcaa44"
+          },
+          {
+            "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\production-verification.json",
+            "sha256": "095d41d3407fed6455895f2e08aaf7737a389800d58c8b5dd8b83e4e6c87642b"
+          }
+        ]
+      },
+      "health": {
+        "status": "PASSED",
+        "evidence": [
+          {
+            "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\production-verification.json",
+            "sha256": "095d41d3407fed6455895f2e08aaf7737a389800d58c8b5dd8b83e4e6c87642b"
+          }
+        ]
+      },
+      "functional": {
+        "status": "PASSED",
+        "evidence": [
+          {
+            "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\production-verification.json",
+            "sha256": "095d41d3407fed6455895f2e08aaf7737a389800d58c8b5dd8b83e4e6c87642b"
+          }
+        ]
+      }
+    }
+  },
+  "completion_status": "COMPLETED",
+  "storage_authorization": "User approved relocating exact backend/test-output/release-gates to F:/CodexOrdner/NIS-Archive/release-gates, hash verification and preserved canonical junction.",
+  "tests": {
+    "typecheck": {
+      "status": "PASSED",
+      "command": "npm run typecheck",
+      "exit_code": 0
+    },
+    "frontend_tests": {
+      "status": "PASSED",
+      "command": "npm test",
+      "tests": 720,
+      "failed": 0
+    },
+    "standalone_backend": {
+      "status": "INTERRUPTED",
+      "reason": "Avoid duplicate full backend run; mandatory complete release gate will run all tests after storage remediation. No full-suite result claimed."
+    },
+    "initial_release_gate": {
+      "status": "FAIL",
+      "receipt": "backend/test-output/release-gates/def91adcd390/receipt.json",
+      "reason": "Source volume has less than required 20 GiB; no checks or image build started."
+    },
+    "first_full_gate": {
+      "status": "FAIL",
+      "passed": 22915,
+      "failed": 1,
+      "skipped": 2,
+      "failure": "test_structure_completion.py::test_mapping_covers_current_application_and_every_transition",
+      "receipt": "backend/test-output/release-gates/delivery-6f80e2346226/8575efe25186/receipt.json"
+    },
+    "targeted_structure": {
+      "status": "PASSED",
+      "passed": 12,
+      "evidence": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\structure-checks.json"
+    },
+    "repeated_backend": {
+      "status": "PASSED",
+      "passed": 22916,
+      "skipped": 2,
+      "warnings": 1,
+      "subtests_passed": 56,
+      "raw_log": "backend\\test-output\\release-gates\\delivery-ab9ce8fb12e5\\cdda6945d5bc\\backend-tests.log"
+    },
+    "browser_e2e": {
+      "status": "PASSED",
+      "passed": 122,
+      "raw_report": "backend\\test-output\\release-gates\\delivery-ab9ce8fb12e5\\cdda6945d5bc\\browser.json",
+      "scope": "real isolated browser cases; small and captured large workflows, restart/recovery and prestart layout"
+    }
+  },
+  "implementation_plan": [
+    "Preserve all ten summary columns: planned hardware counts plus unknown results until START; no old project artifact counts.",
+    "Run local typecheck, then the complete release gate after verified evidence migration."
+  ],
+  "files_changed": [
+    "frontend/src/features/agent/ui/agent-chat-core.tsx",
+    "frontend/e2e/support/wizard-intake.ts",
+    "frontend/e2e/wizard.spec.ts",
+    "docs/migrations/structure_mapping.csv"
+  ],
+  "before": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\before\\frontend\\src\\features\\agent\\ui\\agent-chat-core.tsx",
+      "sha256": "e6283bcd0c6004cf4270712fafcd37ec3800ecf83c157c62fcb2b71fe2c1d1c1"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\before\\frontend\\e2e\\support\\wizard-intake.ts",
+      "sha256": "2b0331b6633f00577e47a765622eb6775a3ccdaa2c378c773b982035ffd93f9f"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\before\\frontend\\e2e\\wizard.spec.ts",
+      "sha256": "6276be7cf458b411527890e3e518b9665980714047ec05d7d7df297f222b51f9"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\before\\docs\\migrations\\structure_mapping.csv",
+      "sha256": "759722878a078f467c8661bfeac59a1e8c28e3d85f6e45af1f83119a3186a3ba"
+    }
+  ],
+  "after": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\after\\frontend\\src\\features\\agent\\ui\\agent-chat-core.tsx",
+      "sha256": "5c120cdf44cf67c00f9457fd54de4e15e692aaea5bef74374e4b318589f610fa"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\after\\frontend\\e2e\\support\\wizard-intake.ts",
+      "sha256": "4d1a7bac880e51e7deaec46457175d3ada91a26a8ef758e80ab43d1cfe69e2f8"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\after\\frontend\\e2e\\wizard.spec.ts",
+      "sha256": "3e75a6fccadeadfabc9c9ee33fe418cb937ed17005ed149b2f0134d24f700205"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\after\\docs\\migrations\\structure_mapping.csv",
+      "sha256": "e60d1fab2a77744c6120b0521d27289054fd50f068b95da9e71967bf5af0e162"
+    }
+  ],
+  "diff": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\change.diff",
+      "sha256": "867d2f70a776c0fca07c9f66d7f52d055cdee98ff7e33cd218a528c4cd9b24ac"
+    }
+  ],
+  "active_delivery": {
+    "session_id": 63084,
+    "command": "backend/.venv/Scripts/python.exe scripts/release-and-deploy.py",
+    "receipt": "backend/test-output/release-gates/delivery-ab9ce8fb12e5/cdda6945d5bc/receipt.json",
+    "source_sha256": "5f67f315602e193e74ea42fac4f68498b57b71dbaea9c3420948f1de53274bbd",
+    "status": "DEPLOYED_VERIFIED",
+    "frontend_tests_passed": 725,
+    "storage_relocation_evidence": "docs/implementation-workloads/wizard-prestart-layout-20261112/release-evidence-relocation.json",
+    "rollback_evidence": "docs/implementation-workloads/wizard-prestart-layout-20261112/production-before.json",
+    "candidate_image_id": "sha256:de23fe56f032569644c87bdee1a8becb92ff239a4ad4367b35f2d6d1b54e2579"
+  },
+  "previous_delivery": {
+    "session_id": 78338,
+    "command": "backend/.venv/Scripts/python.exe scripts/release-and-deploy.py",
+    "receipt": "backend/test-output/release-gates/delivery-6f80e2346226/8575efe25186/receipt.json",
+    "source_sha256": "5f67f315602e193e74ea42fac4f68498b57b71dbaea9c3420948f1de53274bbd",
+    "status": "FAIL_BACKEND_STRUCTURE_INVENTORY",
+    "frontend_tests_passed": 725,
+    "storage_relocation_evidence": "docs/implementation-workloads/wizard-prestart-layout-20261112/release-evidence-relocation.json",
+    "rollback_evidence": "docs/implementation-workloads/wizard-prestart-layout-20261112/production-before.json"
+  },
+  "files_inspected": [
+    {
+      "path": "frontend/AGENTS.md",
+      "scope": "full"
+    },
+    {
+      "path": "docs/WIZARD_EXECUTION_CONTRACT.md",
+      "scope": "full"
+    },
+    {
+      "path": "docs/WIZARD_RELEASE_GATE.md",
+      "scope": "full"
+    },
+    {
+      "path": "frontend/src/features/agent/ui/agent-chat-core.tsx",
+      "scope": "targeted wizard state, counts, gating and JSX"
+    },
+    {
+      "path": "frontend/src/app/globals.css",
+      "scope": "existing wizard summary, context, cards and responsive selectors"
+    },
+    {
+      "path": "frontend/e2e/wizard.spec.ts",
+      "scope": "targeted intake and small workflow tests"
+    },
+    {
+      "path": "frontend/e2e/support/wizard-intake.ts",
+      "scope": "full"
+    },
+    {
+      "path": "frontend/playwright.config.ts",
+      "scope": "full"
+    },
+    {
+      "path": "scripts/build/write-build-info.py",
+      "scope": "full"
+    },
+    {
+      "path": "scripts/migrations/structure_mapping.py",
+      "scope": "full"
+    },
+    {
+      "path": "backend/tests/test_structure_completion.py",
+      "scope": "full"
+    },
+    {
+      "path": "backend/tests/test_wizard_large_routing.py",
+      "scope": "first 200 lines for active long-running-case diagnosis"
+    },
+    {
+      "path": "scripts/release/release-and-deploy.py",
+      "scope": "full"
+    },
+    {
+      "path": "scripts/release/run-release-gate.py",
+      "scope": "entry, identity, tests, build selection, browser/HTTP and cleanup ranges"
+    },
+    {
+      "path": "scripts/release/deploy-verified-release.py",
+      "scope": "full"
+    },
+    {
+      "path": "scripts/dev/start-networkis.ps1",
+      "scope": "changed startup and deployment ranges"
+    }
+  ],
+  "context": {
+    "project": "canonical NIS checkout",
+    "browser_project_id": "20261112141128986-823045f3",
+    "change": "complete prestart overview, preserving backend authority and original draft",
+    "first_gate_result": "22915 passed, 1 failed (stale structure inventory), 2 skipped; original receipt retained",
+    "repair": "19 canonical entries reconciled by unchanged generator; existing transitions retained; 12 targeted checks passed"
+  },
+  "preflight": {
+    "compose": {
+      "status": "PASSED",
+      "command": "docker compose -f docker-compose.networkis.yml config --quiet",
+      "scope": "read-only syntax/configuration validation; no container change"
+    },
+    "startup_scripts": {
+      "status": "PASSED",
+      "files": [
+        "start-networkis.ps1",
+        "scripts/dev/start-networkis.ps1"
+      ],
+      "scope": "PowerShell parser check, not runtime delivery evidence"
+    },
+    "browser_discovery": {
+      "status": "PASSED",
+      "command": "node node_modules/playwright/cli.js test --list --reporter=list",
+      "tests": 122,
+      "files": 20,
+      "scope": "collection only; no browser requests or successful E2E claim"
+    }
+  },
+  "remaining_findings": [],
+  "visual_verification": {
+    "status": "PASSED",
+    "artifact": "docs\\implementation-workloads\\wizard-prestart-layout-20261112\\prestart-overview-verified.png",
+    "observation": "Full ten-cell summary, planned device details, five context fields, architecture scheme and nine zero-percent unstarted cards visible before START. Description remains below in scrollable dialog."
+  },
+  "outcomes": {
+    "complete_prestart_layout": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\prestart-overview-verified.png",
+          "sha256": "7d2aa795cc9520fa106fd0105b5dcc13a785947cbf097227dbe745d5e93db70a"
+        },
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-ab9ce8fb12e5\\cdda6945d5bc\\browser.json",
+          "sha256": "f2570a1e021b8c459ee4c5d54a42d092d5b5db1e03d2f6372c0ff513b50024c5"
+        },
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\production-verification.json",
+          "sha256": "095d41d3407fed6455895f2e08aaf7737a389800d58c8b5dd8b83e4e6c87642b"
+        }
+      ]
+    },
+    "honest_unstarted_state": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-ab9ce8fb12e5\\cdda6945d5bc\\browser.json",
+          "sha256": "f2570a1e021b8c459ee4c5d54a42d092d5b5db1e03d2f6372c0ff513b50024c5"
+        },
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\production-verification.json",
+          "sha256": "095d41d3407fed6455895f2e08aaf7737a389800d58c8b5dd8b83e4e6c87642b"
+        }
+      ]
+    },
+    "preserved_start_gate": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-ab9ce8fb12e5\\cdda6945d5bc\\browser.json",
+          "sha256": "f2570a1e021b8c459ee4c5d54a42d092d5b5db1e03d2f6372c0ff513b50024c5"
+        },
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\after\\frontend\\e2e\\support\\wizard-intake.ts",
+          "sha256": "4d1a7bac880e51e7deaec46457175d3ada91a26a8ef758e80ab43d1cfe69e2f8"
+        }
+      ]
+    },
+    "verified_production_delivery": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-ab9ce8fb12e5\\cdda6945d5bc\\receipt.json",
+          "sha256": "2d17570825ef29239710a619ace36e639b1b5b2e3117b186755ffca646dcaa44"
+        },
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\production-verification.json",
+          "sha256": "095d41d3407fed6455895f2e08aaf7737a389800d58c8b5dd8b83e4e6c87642b"
+        }
+      ]
+    },
+    "reconciled_structure_inventory": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\structure-checks.json",
+          "sha256": "63eb45e7257526c62e14f2e69874418a76bad11ac359aceaa28e17096c58ec68"
+        },
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\migrations\\structure_mapping.csv",
+          "sha256": "e60d1fab2a77744c6120b0521d27289054fd50f068b95da9e71967bf5af0e162"
+        },
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-ab9ce8fb12e5\\cdda6945d5bc\\backend-tests.log",
+          "sha256": "65d282b99df00c8f261d249de7e3485f9a5874e094bf98b0c592501c4f4e9a7b"
+        }
+      ]
+    }
+  },
+  "validations": {
+    "typecheck": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-ab9ce8fb12e5\\cdda6945d5bc\\typecheck.log",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-ab9ce8fb12e5\\cdda6945d5bc\\receipt.json",
+          "sha256": "2d17570825ef29239710a619ace36e639b1b5b2e3117b186755ffca646dcaa44"
+        }
+      ]
+    },
+    "frontend_tests": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-ab9ce8fb12e5\\cdda6945d5bc\\frontend-tests.log",
+          "sha256": "90c7037f6950cbdd772637747a1aa32d8af3ab9fa4d6096c65ca776f0963a5e4"
+        },
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-ab9ce8fb12e5\\cdda6945d5bc\\receipt.json",
+          "sha256": "2d17570825ef29239710a619ace36e639b1b5b2e3117b186755ffca646dcaa44"
+        }
+      ]
+    },
+    "isolated_browser": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-ab9ce8fb12e5\\cdda6945d5bc\\browser.json",
+          "sha256": "f2570a1e021b8c459ee4c5d54a42d092d5b5db1e03d2f6372c0ff513b50024c5"
+        }
+      ]
+    },
+    "release_gate": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-ab9ce8fb12e5\\cdda6945d5bc\\receipt.json",
+          "sha256": "2d17570825ef29239710a619ace36e639b1b5b2e3117b186755ffca646dcaa44"
+        }
+      ]
+    },
+    "production_identity_health_function": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\production-verification.json",
+          "sha256": "095d41d3407fed6455895f2e08aaf7737a389800d58c8b5dd8b83e4e6c87642b"
+        }
+      ]
+    },
+    "structure_tests": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\structure-checks.json",
+          "sha256": "63eb45e7257526c62e14f2e69874418a76bad11ac359aceaa28e17096c58ec68"
+        },
+        {
+          "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-ab9ce8fb12e5\\cdda6945d5bc\\backend-tests.log",
+          "sha256": "65d282b99df00c8f261d249de7e3485f9a5874e094bf98b0c592501c4f4e9a7b"
+        }
+      ]
+    }
+  },
+  "non_blocking_notes": [
+    "Two backend tests were skipped in the canonical suite.",
+    "One pre-existing Pydantic warning: EngineeringModelDelta.validate shadows Contract attribute; no change to that model.",
+    "Compose reused the existing runtime volume with its existing ownership warning; verified runtime snapshot was created before replacement.",
+    "Virtual transport fixture qualification and simulation evidence are not physical hardware certification."
+  ],
+  "completion_guard": {
+    "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\wizard-prestart-layout-20261112\\completion-guard.json",
+    "sha256": "1b0a6f27fe3cee39afcc5e09bf284ddb19807176ed61d35afcfb4b25dadc0078"
+  }
+}

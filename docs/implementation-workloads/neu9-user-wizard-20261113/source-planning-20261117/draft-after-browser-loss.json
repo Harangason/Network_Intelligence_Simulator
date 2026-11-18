@@ -1,0 +1,123 @@
+{
+  "affected_objects": [],
+  "data": {
+    "allow_simulation_defaults": false,
+    "declared_counts": {},
+    "devices": [],
+    "draft_id": "62045f8a-1da0-4b87-b799-bd8b33a72e74",
+    "edits": [
+      {
+        "action": "CREATE",
+        "devices": [],
+        "industry": null,
+        "operation_id": "e7da093d-b223-4eb1-af3a-c38a62e26800",
+        "remove_device_ids": [],
+        "revision": 1
+      }
+    ],
+    "generation_policy": {
+      "bus_types": [],
+      "decision_sha256": "57fb7930e68ff44cf4f5ded43e8ce3e85bd7eb626c6dc4ea4047962f8ceb1dee",
+      "findings": [
+        {
+          "code": "INDUSTRY_REQUIRED",
+          "message": "Kein eindeutiges Branchenprofil erkannt; branchenspezifische Vorlagen bleiben gesperrt.",
+          "severity": "ERROR"
+        },
+        {
+          "code": "BUS_TYPE_REQUIRED",
+          "message": "Kein bestätigter Bustyp erkannt; transportspezifische Erzeugung bleibt offen.",
+          "severity": "ERROR"
+        }
+      ],
+      "generation_path": {
+        "fallback": "generic templates are allowed only when generic_networking/custom is explicit; unresolved industry or bus remains open",
+        "industry_path": null,
+        "steps": [
+          "resolve_industry_template",
+          "resolve_each_bus_in_technology_registry",
+          "generate_semantic_payloads",
+          "generate_transport_per_bus_path",
+          "validate_routing_capacity_timing_per_bus",
+          "merge_only_at_canonical_model_boundary"
+        ],
+        "transport_paths": []
+      },
+      "guardrails": {
+        "bus_does_not_define_industry": true,
+        "cross_industry_defaults_are_forbidden": true,
+        "explicit_project_context_precedes_keyword_inference": true,
+        "industry_does_not_define_bus": true,
+        "mixed_bus_paths_are_independent": true,
+        "reviewed_history_is_advisory_only": true
+      },
+      "industry": {
+        "candidates": [],
+        "id": null,
+        "source": "unresolved",
+        "source_modules": [],
+        "template_path": "industry_template:blocked"
+      },
+      "policy_version": "generation-rules.v1",
+      "provenance": {
+        "authority": "Deterministic Python registries define generation behavior; reviewed history is advisory evidence only.",
+        "industry": {
+          "id": null,
+          "label": null,
+          "source_modules": []
+        },
+        "policy_source": "backend.nis.engineering.requirements.generation_rule_manager",
+        "technologies": {}
+      },
+      "schema_version": 1,
+      "status": "NEEDS_INPUT"
+    },
+    "industry": null,
+    "issues": [
+      {
+        "action": "SET_INDUSTRY",
+        "code": "INDUSTRY_REQUIRED",
+        "id": "45d99ea9242d1d96470b",
+        "message": "Für welchen Einsatzbereich wird das Projekt geplant?"
+      },
+      {
+        "action": "SPECIFY_DEVICE",
+        "code": "INVENTORY_REQUIRED",
+        "id": "7e72dd03c02520a6730a",
+        "message": "Welche Geräte soll das Projekt enthalten?"
+      }
+    ],
+    "mode": "REAL_PROJECT",
+    "original_requirement": "Zeige mir deine Fähigkeiten.",
+    "project_id": "network-project-20261113084252187-cbbfed0a",
+    "reference_generation": {
+      "error": "Referenzplanung abgebrochen; kein unvollständiger Entwurf wurde übernommen.",
+      "operation_id": "d900473e-e9dd-4999-9596-c4ecef41bce5",
+      "request_sha256": "063649d639df6c4fc99a71a13b5853b1ba7198209b644aa233c792ef6eb50f29",
+      "source_sha256": "ec26c98ea79c19ffd56ed765df2378ec9a6aa2ba2632eefda1c93b2df780d07c",
+      "status": "CANCELED",
+      "token": "a541ed84-086c-408c-b65f-cba4b6526101"
+    },
+    "removed_device_ids": [],
+    "revision": 5,
+    "schema_version": 2,
+    "sources": [
+      {
+        "operation_id": "e7da093d-b223-4eb1-af3a-c38a62e26800",
+        "source": "USER",
+        "text": "Zeige mir deine Fähigkeiten."
+      }
+    ],
+    "status": "NEEDS_DECISION"
+  },
+  "evidence": [],
+  "evidence_refs": [],
+  "findings": [],
+  "next_actions": [],
+  "status": "SUCCESS",
+  "success": true,
+  "time_range": null,
+  "trace_id": "3cea3492-0620-4b85-87cf-ba469023300d",
+  "validation_status": "NOT_EVALUATED",
+  "warnings": []
+}

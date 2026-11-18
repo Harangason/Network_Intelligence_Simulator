@@ -1,0 +1,199 @@
+{
+  "status": "EXPECTED_SCOPE_NOT_ACCEPTANCE",
+  "source": {
+    "path": "docs/implementation-workloads/document-function-owner-cross-reference-20261017/reference-source-review/neu 9.txt",
+    "sha256": "32c864c91ac85c2884ef0c3c9e62456e6ade59cc2a22cae384bdfe5a2e2eff60"
+  },
+  "project": "20261113084252187-cbbfed0a",
+  "canonical_writes_by_this_manifest": false,
+  "confirmed_counts": {
+    "CONTROLLER": 50,
+    "SENSOR": 100,
+    "ACTUATOR": 100,
+    "GATEWAY": 1
+  },
+  "confirmed_network_counts": {
+    "LIN": 25,
+    "CAN_FD": 10,
+    "AUTOMOTIVE_ETHERNET": 5
+  },
+  "lin_resolution": "Explicit user answer: 25 LIN-Netze aus dem Systemumfang; section31 value20 is superseded, source bytes retained.",
+  "signals_per_functional_ecu": {
+    "minimum": 5,
+    "maximum": 20,
+    "count_basis": "Canonical function-relevant input/output signals; reject filler and unrelated global counts."
+  },
+  "section6_functional_areas": [
+    "Motorsteuergerät",
+    "Getriebesteuergerät",
+    "Batteriemanagement",
+    "Bremsregelsystem",
+    "Lenkungssteuergerät",
+    "Fahrwerksteuergerät",
+    "Klimasteuergerät",
+    "Body Control Module",
+    "Türsteuergeräte",
+    "Sitzsteuergeräte",
+    "Lichtsteuergerät",
+    "Airbagsteuergerät",
+    "Kombiinstrument",
+    "Infotainment",
+    "Telematik",
+    "Diagnose",
+    "Fahrerassistenz",
+    "Energieversorgung",
+    "zentrale Fahrzeugsteuerung"
+  ],
+  "sensor_fields": [
+    "unique_id",
+    "name",
+    "description",
+    "measurement",
+    "unit",
+    "minimum",
+    "maximum",
+    "resolution",
+    "cycle_time",
+    "producer",
+    "interface",
+    "technology"
+  ],
+  "encoding_examples": [
+    {
+      "signal": "Temperature",
+      "minimum": -20,
+      "maximum": 120,
+      "resolution": 0.1,
+      "unit": "°C",
+      "consumer": "Thermal/Klima",
+      "derived_outputs": [
+        "TemperatureCurrent",
+        "TemperatureTarget",
+        "TemperatureStatus",
+        "OverTemperatureWarning",
+        "ThermalControlRequest"
+      ]
+    },
+    {
+      "signal": "MotorRPM",
+      "minimum": 0,
+      "maximum": 5000,
+      "resolution": 50,
+      "unit": "U/min",
+      "warning_from": 4800,
+      "violation_above": 5000
+    },
+    {
+      "signal": "MotorCurrent",
+      "minimum": 0,
+      "maximum": 20,
+      "resolution": 0.1,
+      "unit": "A",
+      "dependency_rule": "MotorCurrent > 5 AND MotorRPM = 0 => MOTOR_BLOCKED_POSSIBLE"
+    }
+  ],
+  "bms": {
+    "inputs": [
+      "Zellspannungen",
+      "Batteriestrom",
+      "Batterietemperaturen",
+      "Fahrzeugzustand",
+      "Ladezustand"
+    ],
+    "outputs": [
+      "State of Charge",
+      "State of Health",
+      "Leistungsgrenze",
+      "Ladefreigabe",
+      "Entladefreigabe",
+      "Battery Status",
+      "Fault Level",
+      "Temperature Warning"
+    ]
+  },
+  "motion": {
+    "inputs": [
+      "Motordrehzahl",
+      "Motorstrom",
+      "Drehmomentanforderung",
+      "Betriebszustand",
+      "Fahrzustand"
+    ],
+    "outputs": [
+      "RPM Status",
+      "Torque Status",
+      "Motion System Status",
+      "Limit Warning",
+      "Drive Command",
+      "Fault Status"
+    ]
+  },
+  "gateway_functions": [
+    "Verbindung der LIN-, CAN-FD- und Ethernet-Segmente",
+    "Routing",
+    "Message Forwarding",
+    "Signalweiterleitung",
+    "Protokollübergänge",
+    "Gateway Queueing",
+    "Gateway Timing",
+    "Gateway Load Monitoring"
+  ],
+  "route_fields": [
+    "producer",
+    "consumer",
+    "signal",
+    "message",
+    "source_interface",
+    "source_network",
+    "gateway",
+    "destination_network",
+    "destination_interface",
+    "path",
+    "cycle_time",
+    "priority",
+    "timing_requirement"
+  ],
+  "workflow_stages": [
+    "Engineering-Modell",
+    "Routing-Tabelle",
+    "Netzwerk-Editor",
+    "Parameter",
+    "Capacity & Timing",
+    "Validation",
+    "Simulation",
+    "Results / Analysis",
+    "Data Science & Intelligence"
+  ],
+  "acceptance_evidence_required": [
+    "Normal UI review and apply",
+    "Canonical model readback with all pages",
+    "Source-to-function and device coverage",
+    "Explicit signal encodings and native transport bindings",
+    "Persisted nine-stage artifacts at matching revisions",
+    "Actual ALL-scope simulation PASS with zero failed routes and no missing scope evidence",
+    "Persisted traces/results",
+    "Reload persistence",
+    "Exact tested production image identity and affected UI"
+  ],
+  "qualification_limits": [
+    "Virtual simulation assumptions require explicit review",
+    "No invented real device, PHY, safety or spatial evidence",
+    "Capacity/schedule evidence is separate from functional timing acceptance",
+    "Native stage regression and large fixture PASS do not complete this actual project"
+  ],
+  "source_simulation_sections_19_29": {
+    "baseline": "Golden Trace, no artificially injected errors; declared ranges/units/resolution/cycles, consistent functional dependencies and actual routing.",
+    "profiles": "Source lists Constant/Ramp/Step/Sine/Pulse/state/formula/lookup/external-series capabilities; generated model profile choices must be explicit and reviewed, not arbitrary unconstrained random values.",
+    "views": [
+      "Network/ECU and dataflow",
+      "Signal timelines with physical units/ranges/markers",
+      "Per-network current/average/peak/burst/reserve",
+      "Events",
+      "Results calculated-vs-simulated load, timing/jitter/latency/gateway/fault/route summaries",
+      "Simulation trace to messages/sequence/signals/synchronized findings",
+      "Intelligence system/network/routing/data/timing/capacity quality and bottlenecks"
+    ],
+    "negative_cases": "Source permits separately confirmed faults. Intentional negative scenarios require expected findings, preserved baseline evidence, and restoration of final baseline if they alter current workflow revisions; no assertion that every catalog fault was exercised unless actually run.",
+    "status": "EXPECTED_SOURCE_SCOPE_NOT_ACTUAL_ACCEPTANCE"
+  }
+}

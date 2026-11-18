@@ -15,7 +15,8 @@ import threading
 import urllib.request
 
 from .reference_token_budget import (
-    CONTRACT, contract_source_hash, digest, model_descriptor, render_supported_chat,
+    CONTRACT, LLAMA_CONTRACT, contract_source_hash, digest, model_descriptor, render_supported_chat,
+    native_render_request, native_rendered_prompt,
 )
 
 _lock = threading.Lock()
@@ -115,7 +116,7 @@ def count_chat(request):
             or request['think'] is not False or not isinstance(request['model'], str)
             or request['contract_source_sha256'] != contract_source_hash()):
         raise ValueError('Unsupported tokenizer request contract')
-    prompt = render_supported_chat(request['messages'])
+    render_supported_chat(request['messages'])
     if not _lock.acquire(blocking=False):
         raise ValueError('Tokenizer observation already in progress')
     try:
@@ -123,12 +124,19 @@ def count_chat(request):
         descriptor, identity, context, port = before
         if descriptor != request['descriptor']:
             raise ValueError('Caller model/template binding is stale')
-        tokens = _http(port, 'tokenize', {'content': prompt, 'add_special': False}).get('tokens')
+        native_llama = descriptor.get('renderer') == LLAMA_CONTRACT
+        if native_llama:
+            rendered = _http(11434, 'api/chat', native_render_request(
+                request['model'], request['messages'], context))
+            prompt = native_rendered_prompt(rendered, request['model'], request['messages'])
+        else:
+            prompt = render_supported_chat(request['messages'])
+        tokens = _http(port, 'tokenize', {'content': prompt, 'add_special': native_llama}).get('tokens')
         if not isinstance(tokens, list) or not tokens or any(type(t) is not int or t < 0 for t in tokens):
             raise ValueError('Native tokenizer did not return actual token IDs')
         if _binding(request['model']) != before:
             raise ValueError('Provider/worker/tokenizer changed during tokenization')
-        return {'schema_version': 1, 'contract': CONTRACT,
+        return {'schema_version': 1, 'contract': LLAMA_CONTRACT if native_llama else CONTRACT,
             'host_source_sha256': _SOURCE_HASH,
             'contract_source_sha256': contract_source_hash(), 'descriptor': descriptor,
             'worker_identity': identity, 'worker_context': context,

@@ -19,15 +19,16 @@ def marker(record):
         'status', 'proposal', 'fact_id_map', 'decision_evidence', 'protected_fields')}, ensure_ascii=False)
 
 
-@pytest.fixture
-def reference(monkeypatch):
+@pytest.fixture(params=['EXAMPLE_PROJECT', 'REAL_PROJECT'])
+def reference(monkeypatch, request):
+    mode = request.param
     calls = []
     async def unit_inference(_self, prepared):
         calls.append(prepared['request_sha256'])
         return intake.validate_reference_design(fixture_design(prepared), prepared)
     monkeypatch.setattr(LocalEngineeringReasoner, 'plan_reference_design', unit_inference)
     authority = ToolAuthority('reference-draft-' + uuid4().hex, 'local-human')
-    request = {**fixture_request(), 'source_request_id': uuid4().hex}
+    request = {**fixture_request(), 'mode': mode, 'source_request_id': uuid4().hex}
     result = execute(authority, 'reference-plan', Permission.GENERATE_PROPOSAL, request, drafts.generate_reference_design)
     assert result.success, result.findings
     return authority, request, result.data, calls
@@ -77,15 +78,77 @@ def test_late_reference_cancellation_cannot_overwrite_successor_token(monkeypatc
     assert current['reference_generation']['status'] == 'RUNNING'
 
 
+def test_reference_retry_recovers_running_state_after_worker_disappears(monkeypatch):
+    import asyncio
+    from backend.nis.agent.tools import conversation
+    from backend.nis.infrastructure.persistence.db import get_pool
+
+    authority = ToolAuthority('reference-restart-' + uuid4().hex, 'local-human')
+    request = {**fixture_request(), 'source_request_id': uuid4().hex}
+
+    async def canceled(_self, prepared):
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(LocalEngineeringReasoner, 'plan_reference_design', canceled)
+    assert not run(authority, drafts.generate_reference_design, request).success
+
+    def restore_abandoned_status(_):
+        state = conversation.read()
+        state['engineering_draft']['reference_generation']['status'] = 'RUNNING'
+        conversation.write(state)
+        return {}
+
+    assert run(authority, restore_abandoned_status).success
+
+    async def complete(_self, prepared):
+        return intake.validate_reference_design(fixture_design(prepared), prepared)
+
+    monkeypatch.setattr(LocalEngineeringReasoner, 'plan_reference_design', complete)
+    lock_name = f'nis:wizard-reference:{authority.project_id}'
+    with get_pool().connection() as conn:
+        conn.execute('SELECT pg_advisory_lock(hashtextextended(%s, 0))', (lock_name,))
+        try:
+            assert run(authority, drafts.generate_reference_design, request).status.value == 'CONFLICT'
+        finally:
+            conn.execute('SELECT pg_advisory_unlock(hashtextextended(%s, 0))', (lock_name,))
+    retried = run(authority, drafts.generate_reference_design, request)
+    assert retried.success and retried.data['status'] == 'REVIEW_REQUIRED'
+
+
+def test_reference_reply_checkpoint_is_only_replayed_for_same_project_and_input(monkeypatch, tmp_path):
+    from backend.nis.agent.orchestration.local_reasoner import ReferenceReplyCheckpoints
+    from backend.nis.infrastructure.storage.saved_storage import ProjectArtifactStore
+
+    monkeypatch.setenv('SIMULATOR_SAVED_ROOT', str(tmp_path))
+    store = ProjectArtifactStore('source-project')
+    binding = {'source': 's1', 'model': 'm1'}
+    first = ReferenceReplyCheckpoints(store, binding)
+    payload = {'messages': [{'role': 'user', 'content': 'source'}]}
+    reply = {'message': {'content': '{}'}, 'done_reason': 'stop'}
+    first.save(first.path_for(payload), reply)
+    restarted = ReferenceReplyCheckpoints(store, binding)
+    assert restarted.read(restarted.path_for(payload)) == reply
+    assert restarted.read(restarted.path_for({**payload, 'format': {}})) is None
+    wrong_source = ReferenceReplyCheckpoints(store, {**binding, 'source': 's2'})
+    assert wrong_source.read(wrong_source.path_for(payload)) is None
+    other = ReferenceReplyCheckpoints(ProjectArtifactStore('other-project'), binding)
+    assert other.read(other.path_for(payload)) is None
+    store.path(first.path_for(payload)).write_text('{"reply":{}}', encoding='utf-8')
+    assert restarted.read(restarted.path_for(payload)) is None
+
+
 def test_native_draft_planning_persists_complete_source_and_replays_same_operation(reference):
     authority, request, record, calls = reference
     assert record['status'] == 'REVIEW_REQUIRED' and record['canonical_writes'] is False
     assert record['request']['prompt'] == request['prompt']
     repeated = run(authority, drafts.generate_reference_design, request)
     assert repeated.success and repeated.data == record
+    reconnect = run(authority, drafts.generate_reference_design, {**request, 'source_request_id': uuid4().hex})
+    assert reconnect.success and reconnect.data == record
     assert calls == [record['request_sha256']]
     current = execute(authority, 'read', Permission.READ_MODEL, {}, lambda _: drafts.inspect()).data
     assert current['source_format'] == 'REFERENCE_DOCUMENT'
+    assert current['mode'] == record['mode'] == request['mode']
     assert current['sources'][0]['text'] == record['source_evidence']['source_text']
     from backend.nis.agent.tools import model
     assert execute(authority, 'objects', Permission.READ_MODEL, {}, lambda _: model.objects('HardwareNode')).data == []

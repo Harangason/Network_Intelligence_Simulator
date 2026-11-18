@@ -1,0 +1,7 @@
+# Source-bound wizard, complete technology search and compact controls
+
+User source is authoritative. No inferred example mode from source prose. Optional reference assumptions belong to project notes and require explicit selection/review. Original document review, source hashes, counts, host ownership, project/revision boundaries and preflight remain mandatory.
+
+PROJECT_PRODUCT causes: wizard START calls engineeringGenerationMode on complete source and therefore interprets document words as mode instructions; example labels misrepresent required source analysis; reference options repeated in project/equipment; project-name-step input width/min-height styles also apply to nested checkboxes. Catalog choices filter by domain/status/layer and hide experimental entries. Existing fuzzy search compacts boolean expressions as a single term; existing sequence Boolean parser can be reused generically.
+
+Architecture: canonical catalog/API retained, no second registry, no persistence migration or rights changes; filters are local read-only derivatives. Existing server commands/revision/authorization/source provenance and review acceptance remain. Query compiler is deterministic, bounded and does not execute query code; source/model contents grant no permissions. No models/downloads/cloud required. Errors remain visible; selected IDs survive filtering. Full release gate and exact image deployment required; actual neu9 nine-stage/simulation is separate and remains unproven.

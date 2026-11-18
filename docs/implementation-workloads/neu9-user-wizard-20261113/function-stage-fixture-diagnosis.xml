@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="4.829" timestamp="2026-11-13T18:52:50.666759+01:00" hostname="Haranga"><testcase classname="tests.test_reference_function_stage" name="test_invalid_physical_executor_is_rejected_at_function_boundary[A]" time="3.707"><failure message="ValueError: Authored Gateway: Geräteart, Alternative oder Mengenbereich bestätigt keine individuelle Instanz; CATEGORY und quantity null erforderlich. Wesentliche getrennte Quellenangabe fehlt: Authored Gateway Quellenangabe benötigt die belegte Einordnung {'kind': 'CATEGORY', 'role': 'GATEWAY', 'quantity': None}: Authored Gateway">backend\tests\test_reference_function_stage.py:40: in test_invalid_physical_executor_is_rejected_at_function_boundary
+    prepared, candidate, _ = authored()
+                             ^^^^^^^^^^
+backend\tests\test_reference_function_stage.py:28: in authored
+    prepared = i.prepare_reference_design(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+backend\nis\agent\orchestration\project_intake.py:1494: in prepare_reference_design
+    evidence = reviewed_document_evidence(request.prompt, include_source=True)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+backend\nis\agent\orchestration\project_intake.py:1275: in reviewed_document_evidence
+    interpretation = validate_document_interpretation({
+backend\nis\agent\orchestration\project_intake.py:1141: in validate_document_interpretation
+    raise ValueError(' '.join(semantic_errors))
+E   ValueError: Authored Gateway: Geräteart, Alternative oder Mengenbereich bestätigt keine individuelle Instanz; CATEGORY und quantity null erforderlich. Wesentliche getrennte Quellenangabe fehlt: Authored Gateway Quellenangabe benötigt die belegte Einordnung {'kind': 'CATEGORY', 'role': 'GATEWAY', 'quantity': None}: Authored Gateway</failure></testcase></testsuite></testsuites>

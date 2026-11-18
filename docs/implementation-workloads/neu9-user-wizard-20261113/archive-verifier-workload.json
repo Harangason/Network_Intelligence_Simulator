@@ -1,0 +1,47 @@
+{
+  "goal_id": "verify-existing-failed-5ed-archive",
+  "kind": "repair",
+  "repository": "I:\\PycharmProjects\\My_first_Network_Simulator",
+  "modify_code": true,
+  "allow_repair": true,
+  "revision_before": {
+    "docs/implementation-workloads/neu9-user-wizard-20261113/archive_failed_5ed.py": "4ece2c2195569385503bf2d62172eeb9c563fc09a5735ef7a0e2b996a54c8cee"
+  },
+  "repair": {
+    "owner": "TOOL_CHECKER",
+    "root_cause": "Own verifier equated multi-platform image-index identity to its platform config identity. Actual Docker Descriptor and archived root descriptor bind the same6f6index, while config has independently verified66a hash.",
+    "first_failing_layer": "archive verifier config-id assumption",
+    "reproduction": "Original export completed; verifier stopped at exact assertion, no deletion.",
+    "evidence": [
+      {
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\archive-config-assumption-original-failure-20261116.json",
+        "sha256": "d64412b59641bfb6a9a9beed8e130fe3cbdd3ee3f35896981174ba496e1c5e99"
+      },
+      {
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\archive_failed_5ed-original-config-assumption.py",
+        "sha256": "4ece2c2195569385503bf2d62172eeb9c563fc09a5735ef7a0e2b996a54c8cee"
+      }
+    ],
+    "targeted_tests": [
+      "Existing OCI index recursive descriptor digest/size validation",
+      "Config reachability/hash and Docker RootFS equality",
+      "Every legacy layer diff_id digest and full archive digest"
+    ],
+    "weaken_assertions_to_pass": false,
+    "affected_files": [
+      "docs/implementation-workloads/neu9-user-wizard-20261113/archive_failed_5ed.py"
+    ],
+    "acceptance_criteria": [
+      "Actual root descriptor equals preserved immutable image identity",
+      "Reachable config, all layers and index checked by original raw digests/sizes",
+      "No re-export, archive overwrite, deletion, forced removal or pruning"
+    ]
+  },
+  "required_outcomes": [
+    "complete_recoverable_image_identity_verified"
+  ],
+  "validation_requirements": [
+    "all_original_archive_bytes_and_actual_descriptor_verified"
+  ],
+  "status": "PLANNING"
+}

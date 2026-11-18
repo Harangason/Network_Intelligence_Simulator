@@ -1,0 +1,375 @@
+{
+  "at": "2026-11-17T22:28:02.3956899Z",
+  "draft": {
+    "affected_objects": [],
+    "data": {
+      "allow_simulation_defaults": false,
+      "declared_counts": {},
+      "devices": [],
+      "draft_id": "62045f8a-1da0-4b87-b799-bd8b33a72e74",
+      "edits": [
+        {
+          "action": "CREATE",
+          "devices": [],
+          "industry": null,
+          "operation_id": "e7da093d-b223-4eb1-af3a-c38a62e26800",
+          "remove_device_ids": [],
+          "revision": 1
+        }
+      ],
+      "generation_policy": {
+        "bus_types": [],
+        "decision_sha256": "57fb7930e68ff44cf4f5ded43e8ce3e85bd7eb626c6dc4ea4047962f8ceb1dee",
+        "findings": [
+          {
+            "code": "INDUSTRY_REQUIRED",
+            "message": "Kein eindeutiges Branchenprofil erkannt; branchenspezifische Vorlagen bleiben gesperrt.",
+            "severity": "ERROR"
+          },
+          {
+            "code": "BUS_TYPE_REQUIRED",
+            "message": "Kein bestätigter Bustyp erkannt; transportspezifische Erzeugung bleibt offen.",
+            "severity": "ERROR"
+          }
+        ],
+        "generation_path": {
+          "fallback": "generic templates are allowed only when generic_networking/custom is explicit; unresolved industry or bus remains open",
+          "industry_path": null,
+          "steps": [
+            "resolve_industry_template",
+            "resolve_each_bus_in_technology_registry",
+            "generate_semantic_payloads",
+            "generate_transport_per_bus_path",
+            "validate_routing_capacity_timing_per_bus",
+            "merge_only_at_canonical_model_boundary"
+          ],
+          "transport_paths": []
+        },
+        "guardrails": {
+          "bus_does_not_define_industry": true,
+          "cross_industry_defaults_are_forbidden": true,
+          "explicit_project_context_precedes_keyword_inference": true,
+          "industry_does_not_define_bus": true,
+          "mixed_bus_paths_are_independent": true,
+          "reviewed_history_is_advisory_only": true
+        },
+        "industry": {
+          "candidates": [],
+          "id": null,
+          "source": "unresolved",
+          "source_modules": [],
+          "template_path": "industry_template:blocked"
+        },
+        "policy_version": "generation-rules.v1",
+        "provenance": {
+          "authority": "Deterministic Python registries define generation behavior; reviewed history is advisory evidence only.",
+          "industry": {
+            "id": null,
+            "label": null,
+            "source_modules": []
+          },
+          "policy_source": "backend.nis.engineering.requirements.generation_rule_manager",
+          "technologies": {}
+        },
+        "schema_version": 1,
+        "status": "NEEDS_INPUT"
+      },
+      "industry": null,
+      "issues": [
+        {
+          "action": "SET_INDUSTRY",
+          "code": "INDUSTRY_REQUIRED",
+          "id": "45d99ea9242d1d96470b",
+          "message": "Für welchen Einsatzbereich wird das Projekt geplant?"
+        },
+        {
+          "action": "SPECIFY_DEVICE",
+          "code": "INVENTORY_REQUIRED",
+          "id": "7e72dd03c02520a6730a",
+          "message": "Welche Geräte soll das Projekt enthalten?"
+        }
+      ],
+      "mode": "REAL_PROJECT",
+      "original_requirement": "Zeige mir deine Fähigkeiten.",
+      "project_id": "network-project-20261113084252187-cbbfed0a",
+      "reference_generation": {
+        "operation_id": "0be0f042-418b-4178-8609-fca7e7e06bbd",
+        "request_sha256": "b6b81b8f6ceec50efaf385957681c5e8c9e5580e17623b79887b2d156229053f",
+        "source_sha256": "ec26c98ea79c19ffd56ed765df2378ec9a6aa2ba2632eefda1c93b2df780d07c",
+        "status": "RUNNING",
+        "token": "551348e5-c6f8-46d0-932f-33c2a82ad8c2"
+      },
+      "removed_device_ids": [],
+      "revision": 6,
+      "schema_version": 2,
+      "sources": [
+        {
+          "operation_id": "e7da093d-b223-4eb1-af3a-c38a62e26800",
+          "source": "USER",
+          "text": "Zeige mir deine Fähigkeiten."
+        }
+      ],
+      "status": "NEEDS_DECISION"
+    },
+    "evidence": [],
+    "evidence_refs": [],
+    "findings": [],
+    "next_actions": [],
+    "status": "SUCCESS",
+    "success": true,
+    "time_range": null,
+    "trace_id": "aad56d1d-c460-40b2-bfd3-6b96408cb49f",
+    "validation_status": "NOT_EVALUATED",
+    "warnings": []
+  },
+  "workflow": {
+    "active_step": "engineering_model",
+    "artifact_checks": {
+      "engineering_model": {
+        "complete": false,
+        "consistency": {
+          "function_required": 0,
+          "functions_duplicate": 0,
+          "functions_missing": 0,
+          "functions_unexpected": 0,
+          "hardware_interfaces_missing": 0,
+          "messages_overflow": 0
+        },
+        "counts": {
+          "functions": 0,
+          "hardware_interfaces": 0,
+          "hardware_nodes": 0,
+          "interfaces": 0,
+          "messages": 0,
+          "signals": 0
+        },
+        "hardware_by_type": {},
+        "incomplete": {
+          "functions": 0,
+          "interfaces": 0,
+          "messages": 0,
+          "signals": 0,
+          "transmission": 0
+        },
+        "scope_mismatches": {},
+        "status": "EMPTY"
+      },
+      "network_editor": {
+        "complete": false,
+        "counts": {
+          "edges": 0,
+          "nodes": 0
+        },
+        "invalid": {
+          "edges": 0,
+          "nodes": 0
+        },
+        "status": "EMPTY"
+      },
+      "parameters": {
+        "complete": false,
+        "invalid_numeric": [],
+        "required": {},
+        "status": "EMPTY",
+        "uses_defaults": false
+      },
+      "routing": {
+        "complete": false,
+        "counts": {
+          "approved": 0,
+          "conflicts": 0,
+          "gateway_fanout_interfaces": 0,
+          "gateway_fanout_routes": 0,
+          "invalid": 0,
+          "total": 0,
+          "valid": 0
+        },
+        "coverage": {
+          "complete": true,
+          "covered_messages": 0,
+          "covered_signals": 0,
+          "errors": [],
+          "excluded_message_ids": [],
+          "excluded_messages": 0,
+          "excluded_signal_ids": [],
+          "excluded_signals": 0,
+          "message_coverage_percent": 100.0,
+          "missing_message_ids": [],
+          "missing_signal_ids": [],
+          "required_message_ids": [],
+          "required_messages": 0,
+          "required_signal_ids": [],
+          "required_signals": 0,
+          "scope_mode": "ALL",
+          "signal_coverage_percent": 100.0,
+          "total_messages": 0,
+          "total_signals": 0,
+          "transport_exclusions": [],
+          "version": 1
+        },
+        "status": "EMPTY"
+      }
+    },
+    "context": {
+      "active_project": "network-project-20261113084252187-cbbfed0a",
+      "active_workflow_step": "engineering_model",
+      "engineering_wizard_settings": {
+        "bus_participant_limits": {
+          "automotive_ethernet": 256,
+          "can": 64,
+          "can_fd": 64,
+          "can_xl": 64,
+          "flexray": 64,
+          "lin": 64
+        },
+        "model_type": "custom",
+        "process_ids": [
+          "defaults",
+          "review_gate",
+          "approve_after_allow"
+        ],
+        "project_name": "neu 9",
+        "scope_ids": [
+          "engineering_model",
+          "routing",
+          "network_editor",
+          "parameters",
+          "capacity_timing",
+          "validation",
+          "simulation",
+          "results_analysis",
+          "data_science_intelligence"
+        ]
+      },
+      "project_name": "neu 9",
+      "selected_network": null,
+      "selected_object": null,
+      "selected_route": null,
+      "selected_signal": null,
+      "selected_simulation": null
+    },
+    "edit_tokens": {
+      "parameters": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "topology": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    "latest_analyses": {},
+    "parameter_storage": {
+      "filename": "user_defined_values.json",
+      "project_id": "network-project-20261113084252187-cbbfed0a",
+      "revision": null,
+      "source": "LEGACY_PROJECT_STATE"
+    },
+    "parameters": {},
+    "project_id": "network-project-20261113084252187-cbbfed0a",
+    "rule": "Define -> Route -> Connect -> Configure -> Calculate -> Validate -> Simulate -> Analyze -> Assess -> Learn -> Improve",
+    "simulation_snapshots": [],
+    "stale_reasons": {},
+    "status_vocabulary": [
+      "EMPTY",
+      "IN_PROGRESS",
+      "COMPLETE",
+      "WARNING",
+      "ERROR",
+      "APPROVED",
+      "OUTDATED"
+    ],
+    "statuses": {
+      "capacity_timing": "EMPTY",
+      "data_science_intelligence": "EMPTY",
+      "engineering_model": "EMPTY",
+      "network_editor": "EMPTY",
+      "parameters": "EMPTY",
+      "results_analysis": "EMPTY",
+      "routing": "EMPTY",
+      "simulation": "EMPTY",
+      "validation": "EMPTY"
+    },
+    "steps": [
+      {
+        "id": "engineering_model",
+        "label": "Engineering-Modell",
+        "position": 1,
+        "reason": null,
+        "status": "EMPTY",
+        "version": 0
+      },
+      {
+        "id": "routing",
+        "label": "Routing-Tabelle",
+        "position": 2,
+        "reason": null,
+        "status": "EMPTY",
+        "version": 0
+      },
+      {
+        "id": "network_editor",
+        "label": "Netzwerk-Editor",
+        "position": 3,
+        "reason": null,
+        "status": "EMPTY",
+        "version": 0
+      },
+      {
+        "id": "parameters",
+        "label": "Parameter",
+        "position": 4,
+        "reason": null,
+        "status": "EMPTY",
+        "version": 0
+      },
+      {
+        "id": "capacity_timing",
+        "label": "Capacity & Timing",
+        "position": 5,
+        "reason": null,
+        "status": "EMPTY",
+        "version": 0
+      },
+      {
+        "id": "validation",
+        "label": "Validation / Preflight",
+        "position": 6,
+        "reason": null,
+        "status": "EMPTY",
+        "version": 0
+      },
+      {
+        "id": "simulation",
+        "label": "Simulation",
+        "position": 7,
+        "reason": null,
+        "status": "EMPTY",
+        "version": 0
+      },
+      {
+        "id": "results_analysis",
+        "label": "Results / Analysis",
+        "position": 8,
+        "reason": null,
+        "status": "EMPTY",
+        "version": 0
+      },
+      {
+        "id": "data_science_intelligence",
+        "label": "Data Science & Intelligence",
+        "position": 9,
+        "reason": null,
+        "status": "EMPTY",
+        "version": 0
+      }
+    ],
+    "topology": {},
+    "updated_at": "2026-11-17T23:13:27.249974+01:00",
+    "versions": {
+      "capacity_timing": 0,
+      "data_science_intelligence": 0,
+      "engineering_model": 0,
+      "network_editor": 0,
+      "parameters": 0,
+      "results_analysis": 0,
+      "routing": 0,
+      "simulation": 0,
+      "validation": 0
+    }
+  }
+}

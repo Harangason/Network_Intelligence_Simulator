@@ -656,9 +656,9 @@ register('create_project_from_draft', 'Aus einer bestimmten Entwurfsrevision aus
          revision=(int, Field(ge=1)), name=(str, Field(min_length=1, max_length=120)))
 from backend.nis.agent.orchestration.project_intake import ReferenceSource
 from backend.nis.agent.context.limits import MAX_REQUIREMENT_LENGTH
-register('generate_reference_design', 'Für ausdrücklich gewählte Beispielprojekte fehlende Auslegungsdaten mit dem konfigurierten lokalen Modell als getrennte REFERENCE_ASSUMPTION planen. Quellen erhalten; keine kanonische Änderung oder Freigabe.',
+register('generate_reference_design', 'Fehlende Auslegungsdaten aus vollständig geprüften Quellen mit dem lokalen Modell als begründeten Vorschlag planen. REAL_PROJECT verwendet die Originalanforderungen ohne Beispielvorlage; EXAMPLE_PROJECT bleibt eine ausdrücklich gewählte Option. Quellen erhalten; neue Daten bleiben REFERENCE_ASSUMPTION, keine kanonische Änderung oder Freigabe.',
          P.GENERATE_PROPOSAL, project_draft.generate_reference_design,
-         mode=(str, Field(pattern='^EXAMPLE_PROJECT$')),
+         mode=(str, Field(pattern='^(EXAMPLE_PROJECT|REAL_PROJECT)$')),
          prompt=(str, Field(min_length=1, max_length=MAX_REQUIREMENT_LENGTH)),
          reference_sources=(list[ReferenceSource], Field(default_factory=list, max_length=16)),
          source_request_id=(str | None, Field(default=None, min_length=8, max_length=120)))

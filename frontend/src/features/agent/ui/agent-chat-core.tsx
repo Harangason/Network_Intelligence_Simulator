@@ -17,6 +17,7 @@ import { DefaultChatTransport } from "ai";
 import { FormEvent, KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EngineeringAgentUIMessage, EngineeringProposal } from "@/features/agent/lib/engineering-agent";
 import { loadWizardProposal } from '@/features/agent/lib/proposal-client';
+import { registeredTechnologies, searchTechnologies } from "@/features/communication/lib/technology-catalog-selection";
 import { getCatalog } from "@/shared/api/api";
 import { selectSimulationSnapshot } from "@/features/simulation/lib/simulation-result";
 import {
@@ -39,11 +40,11 @@ import { uniqueMessagesById } from "@/features/agent/lib/agent-message-history";
 import { agentBuildProgressPercent, agentRunHasDurableOutcome, agentRunIsActive, agentReviewStep, readAgentRunStatus, resolveAgentRunStep, wizardCanReturnToQuestionnaire, wizardRunCanRetry, wizardRunNeedsAutomaticRecovery } from "@/features/agent/lib/agent-run-status";
 import { requestWizardCancellation } from "@/features/agent/lib/wizard-cancellation";
 import { parameterProgressTarget, parametersAreWorking, symbolicProgressAt, wizardAnalysisHeading } from "@/features/agent/lib/wizard-progress";
-import { canonicalCommunicationSystem, engineeringDomainEvidence, engineeringGenerationMode, extractEngineeringSpecification, extractNetworkArchitectureMode, isEngineeringControllerDevice, type EngineeringHardwareCounts } from "@/features/agent/lib/engineering-specification";
+import { canonicalCommunicationSystem, engineeringDomainEvidence, extractEngineeringSpecification, extractNetworkArchitectureMode, isEngineeringControllerDevice, type EngineeringHardwareCounts } from "@/features/agent/lib/engineering-specification";
 import { SENSOR_MEASUREMENTS, sensorMeasurement, selectSensorMeasurement, selectSensorMeasurements } from '@/features/agent/lib/sensor-measurements';
 import { actuatorCommands, actuatorCommandChoice, proposedActuatorCommand, resolvedActuatorCommands, selectActuatorCommand, unresolvedActuatorCommands } from '@/features/agent/lib/actuator-commands';
 import { proposedDeviceConnection, selectDeviceConnectionInTask } from '@/features/agent/lib/device-connections';
-import { parseProjectIntake, projectIntakeKey } from '@/features/agent/lib/project-intake';
+import { parseProjectIntake, projectIntakeKey, readIntakeDraft, saveIntakeDraft } from '@/features/agent/lib/project-intake';
 import {
   buildEquipmentClusters,
   equipmentClusterBusWarnings,
@@ -76,7 +77,6 @@ import { readActiveProjectId, withProjectParam, SETTINGS_EVENT } from "@/feature
 import {
   defaultWizardTechnologyIds,
   normalizeEngineeringWizardSettings,
-  unscopedWizardBusTechnologies,
   wizardQuestionnaireSteps,
   WIZARD_PROCESS_GROUP as PROCESS_GROUP,
   WIZARD_SCOPE_GROUP as SCOPE_GROUP,
@@ -604,6 +604,8 @@ type TaskAttachment = {
   size: number;
   kind: string;
   content?: string;
+  originalSha256?: string;
+  visionModel?: string;
   previewDataUrl?: string;
   source: "task" | "architecture" | "reference";
   analysisHint: string;
@@ -617,9 +619,7 @@ const SUPPORTED_EVIDENCE_ACCEPT = [
   ".json",
   ".svg",
   ".pdf",
-  ".doc",
   ".docx",
-  ".ppt",
   ".pptx",
   ".png",
   ".jpg",
@@ -1149,9 +1149,14 @@ export function EngineeringAgentWizard({
   const draftStartRef = useRef(false);
   const [taskFiles, setTaskFiles] = useState<TaskAttachment[]>([]);
   const [taskAttachmentError, setTaskAttachmentError] = useState('');
+  const [readingTaskAttachments, setReadingTaskAttachments] = useState(false);
+  const taskAttachmentRequest = useRef<AbortController | null>(null);
   const [documentIntakeBusy, setDocumentIntakeBusy] = useState(false);
+  const [documentInputFocused, setDocumentInputFocused] = useState(false);
   const documentRequestRef = useRef<AbortController | null>(null);
   const referenceRequestRef = useRef<AbortController | null>(null);
+  const documentAttemptRef = useRef('');
+  const sourcePlanAttemptRef = useRef('');
   const [documentIntakeProgress, setDocumentIntakeProgress] = useState('');
   const [documentIntakeError, setDocumentIntakeError] = useState('');
   const [documentIntake, setDocumentIntake] = useState<{ source: string; project: string; proposal: DocumentIntakeProposal } | null>(null);
@@ -1190,16 +1195,55 @@ export function EngineeringAgentWizard({
   const [referenceProgress, setReferenceProgress] = useState('');
   const [referenceError, setReferenceError] = useState('');
   const [referenceDesign, setReferenceDesign] = useState<{ signature: string; project: string; record: ReferenceDesignRecord } | null>(null);
+  const [draftStorageError, setDraftStorageError] = useState('');
+  const restoredIntakeFailures = useRef<{
+    source: string; documentError: string; referenceSignature: string; referenceError: string;
+  } | null>(null);
+  type PersistedIntake = {
+    taskText: string; notes: string; taskFiles: TaskAttachment[]; step: number;
+    selectedIndustry: string; selectedTechnologies: string[]; networkArchitecture: NetworkArchitectureId | '';
+    manualTechnologyScope: string; manualNetworkArchitecture: boolean;
+    acceptedDomainMismatch: string; equipmentEdits: typeof equipmentEdits;
+    communicationSystemEdits: typeof communicationSystemEdits;
+    equipmentClusterEdits: typeof equipmentClusterEdits;
+    documentIntake: typeof documentIntake; reviewedDocument: typeof reviewedDocument;
+    documentAnswers: typeof documentAnswers; documentFunctions: typeof documentFunctions;
+    documentRoles: typeof documentRoles; documentMinimum: boolean;
+    referenceExample: boolean; referenceClarification: string;
+    architectureAiProposal?: string; parameterMode?: typeof parameterMode; customParameters?: typeof customParameters;
+    documentIntakeError?: string; referenceError?: string; referenceSignature?: string;
+  };
   const primaryFiles = taskFiles.filter(file => file.source !== 'reference');
   const referenceFiles = taskFiles.filter(file => file.source === 'reference');
   const originalTaskSource = `${taskText}\n${primaryFiles.map(formatTaskAttachment).join("\n")}`;
   const documentSourceIdentity = documentRequestSource(taskText, primaryFiles.map(formatTaskAttachment));
+  useEffect(() => () => {
+    taskAttachmentRequest.current?.abort();
+    taskAttachmentRequest.current = null;
+  }, [projectId]);
   const currentDocumentProposal = documentIntake?.source === documentSourceIdentity && documentIntake.project === projectId ? documentIntake.proposal : null;
   const activeDocumentEquipment = reviewedDocument?.source === documentSourceIdentity && reviewedDocument.project === projectId ? reviewedDocument.equipment : null;
-  const sourceTask = originalTaskSource + (activeDocumentEquipment ? `\n${DOCUMENT_EQUIPMENT_MARKER}${JSON.stringify(activeDocumentEquipment)}` : '');
-  const referenceSignature = JSON.stringify([sourceTask, notes, referenceFiles, referenceClarification, referenceExample]);
+  const sourceTask = originalTaskSource + (activeDocumentEquipment ? `\n${DOCUMENT_EQUIPMENT_MARKER}${JSON.stringify({
+    ...activeDocumentEquipment,
+    function_assignments: { ...activeDocumentEquipment.function_assignments,
+      ...(documentFunctions.source === documentSourceIdentity && documentFunctions.project === projectId ? documentFunctions.values : {}) },
+  })}` : '');
+  const referenceSignature = JSON.stringify([sourceTask, notes, referenceFiles, referenceClarification, referenceExample,
+    equipmentEdits, communicationSystemEdits, selectedIndustry,
+    manualTechnologyScopeRef.current ? selectedTechnologies : null,
+    manualNetworkArchitectureRef.current ? networkArchitecture : null]);
   useEffect(() => () => { documentRequestRef.current?.abort(); }, [documentSourceIdentity, projectId]);
   useEffect(() => () => { referenceRequestRef.current?.abort(); }, [referenceSignature, projectId]);
+  useEffect(() => {
+    const restored = restoredIntakeFailures.current;
+    setDocumentIntakeError(restored?.source === documentSourceIdentity ? restored.documentError : '');
+    if (restored) restored.documentError = '';
+  }, [documentSourceIdentity, projectId]);
+  useEffect(() => {
+    const restored = restoredIntakeFailures.current;
+    setReferenceError(restored?.referenceSignature === referenceSignature ? restored.referenceError : '');
+    if (restored) restored.referenceError = '';
+  }, [referenceSignature, projectId]);
   useEffect(() => {
     const changedProject = () => {
       if (readActiveProjectId() !== projectId) {
@@ -1214,7 +1258,8 @@ export function EngineeringAgentWizard({
       referenceRequestRef.current?.abort(); referenceRequestRef.current = null;
     };
   }, [projectId]);
-  const currentReference = referenceExample && referenceDesign?.project === projectId && referenceDesign.signature === referenceSignature ? referenceDesign.record : null;
+  const currentReference = (referenceExample || referenceDesign?.record.request.mode === 'REAL_PROJECT')
+    && referenceDesign?.project === projectId && referenceDesign.signature === referenceSignature ? referenceDesign.record : null;
   const acceptedReference = currentReference?.status === 'ACCEPTED' ? currentReference : null;
   const referenceMarker = acceptedReference ? referenceDesignMarker(acceptedReference) : '';
   const taskSource = sourceTask + (referenceMarker ? '\n' + referenceMarker : '');
@@ -1229,10 +1274,52 @@ export function EngineeringAgentWizard({
       setDocumentIntakeError('');
     } catch (error) { setDocumentIntakeError(error instanceof Error ? error.message : 'Dokumentangaben konnten nicht übernommen werden.'); }
   }
+  function documentReviewControls() {
+    return <>
+          {!currentDocumentProposal && !documentIntakeBusy && !documentIntakeError && documentAnalysisRequired && <p role="status">Die vollständige Quellenanalyse startet automatisch.</p>}
+          {documentIntakeError && <button className="button secondary" type="button" disabled={effectiveBusy || !taskReady || !!taskAttachmentError}
+            onClick={() => void reviewDocumentWithQwen()}>Dokument erneut prüfen</button>}
+          {documentIntakeBusy && <p role="status">{documentIntakeProgress} <button className="button secondary tiny" type="button"
+            onClick={() => { documentRequestRef.current?.abort(); setDocumentIntakeError('Dokumentauswertung abgebrochen.'); }}>Abbrechen</button></p>}
+          {documentIntakeError && <p className="notice error" role="alert">{documentIntakeError}</p>}
+          {currentDocumentProposal && !activeDocumentEquipment && <section className="agent-cluster-review agent-source-review" aria-label="KI-Dokumentvorschlag">
+            <h3>Lokaler Dokumentvorschlag zur Prüfung</h3>
+            <p>{currentDocumentProposal.interpretation.summary}</p>
+            <p>{currentDocumentProposal.model} · vollständige Quelle ({currentDocumentProposal.source_chars.toLocaleString('de-DE')} Zeichen). Es wurde kein Modell geändert.</p>
+            <details><summary>Erkannte Aussagen und Quellen</summary><ul>
+              {currentDocumentProposal.interpretation.components.map((item, index) => <li key={index} data-document-kind={item.kind} data-document-role={item.role}>
+                <strong>{item.name}</strong> · {({ INSTANCE: 'konkretes Gerät', CATEGORY: 'Gerätekategorie ohne Stückzahl', FUNCTION: 'Funktion', REQUIREMENT: 'Anforderung' })[item.kind]}
+                {item.quantity !== null && ' · Anzahl ' + item.quantity}{item.source_context?.length ? <p>Kontext: {item.source_context.join(' / ')}</p> : null}<blockquote>{item.source_quote}</blockquote>
+              </li>)}
+              {currentDocumentProposal.interpretation.technologies.map((item, index) => <li key={'technology-' + index}>
+                {item.name} · {({ TRANSPORT: 'Kommunikationstechnik', DEVICE_ALIAS: 'Gerätekürzel', UNRESOLVED: 'Technik noch offen' })[item.kind]}<blockquote>{item.source_quote}</blockquote>
+              </li>)}
+            </ul></details>
+            <h4>Entwurfsidee</h4><p style={{ whiteSpace: 'pre-wrap' }}>{currentDocumentProposal.interpretation.proposed_task}</p>
+            {!!currentDocumentProposal.project_comparison?.observations.length && (
+              <details>
+                <summary>Abgleich mit dem Projektstand bei der Analyse</summary>
+                <p>Modellrevision {currentDocumentProposal.project_comparison.model_revision.slice(0, 12)}</p>
+                <ul>{currentDocumentProposal.project_comparison.observations.map(item => (
+                  <li key={item.fact_id}><strong>{item.name}</strong> · {{
+                    MATCH: 'Passendes Objekt im Projektstand', CONFLICT: 'Identität oder Geräteart prüfen',
+                    UNMATCHED: 'Kein eindeutiges Gegenstück gefunden',
+                  }[item.status]}{item.objects.length > 0 && ` · ${item.objects.map(object => object.name).join(', ')}`}</li>
+                ))}</ul>
+              </details>
+            )}
+            {currentDocumentProposal.interpretation.assumptions.length > 0 && <><h4>Annahmen zur Prüfung</h4><ul>{currentDocumentProposal.interpretation.assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul></>}
+            {currentDocumentProposal.interpretation.open_questions.length > 0 && <><h4>Offene Angaben</h4><ul>{currentDocumentProposal.interpretation.open_questions.map((item, index) => <li key={index}>{item}</li>)}</ul></>}
+            <p>Geräte, Funktionen und Anforderungen werden als getrennte Quellenbefunde in den Wizard übernommen. Fehlende Gerätearten und Stückzahlen klärst du im Geräteumfang. Modelländerungen benötigen weiterhin die normale Prüfung und Freigabe.</p>
+            <button className="button secondary" type="button" disabled={effectiveBusy} onClick={adoptDocumentEquipment}>Geprüfte Dokumentangaben übernehmen</button>
+            {activeDocumentEquipment && <p role="status">Dokumentangaben im Wizard übernommen. Offene Rückfragen und Anschlüsse bleiben zu prüfen.</p>}
+          </section>}
+    </>;
+  }
   function reviewedDocumentEvidence() {
     if (!activeDocumentEquipment?.facts) return null;
     const counts = documentEvidenceCounts(activeDocumentEquipment);
-    return <section className="agent-cluster-review" aria-label="Übernommene Dokumentbefunde">
+    return <section className="agent-cluster-review agent-source-review" aria-label="Übernommene Dokumentbefunde">
       <h3>Quellenbefunde im Wizard</h3>
       <p role="status">{counts.total} Befunde übernommen: {counts.devices} Gerätebefunde, {counts.functions} Funktionsbefunde, {counts.requirements} Anforderungsblöcke mit {counts.requirementIds} Anforderungs-IDs.</p>
       <p>Geräteart, Stückzahl und Funktionszuordnung bleiben offen, soweit die Quelle sie nicht festlegt. Anforderungen und Funktionen bleiben mit ihren vollständigen Quellenbelegen im Auftrag erhalten.</p>
@@ -1256,7 +1343,7 @@ export function EngineeringAgentWizard({
   // reviewed systems/counts while a device's connection or function is clarified.
   const equipmentReviewSource = documentReviewSource(taskSource);
   const recognizedEquipment = useMemo(
-    () => extractEngineeringSpecification(taskSource, {}, previewDomain, false, { preview: true }),
+    () => extractEngineeringSpecification(taskSource, {}, previewDomain, false, { preview: true, sourceOnly: true }),
     [previewDomain, taskSource],
   );
   const equipmentValues = Object.fromEntries(EQUIPMENT_CATEGORIES.map(({ key }) => [key,
@@ -1273,13 +1360,13 @@ export function EngineeringAgentWizard({
     setNetworkArchitecture(extractNetworkArchitectureMode(taskSource));
   }, [taskSource]);
   const plannedEquipment = useMemo(
-    () => extractEngineeringSpecification(taskSource, equipmentCounts, previewDomain, false, { preview: true }),
+    () => extractEngineeringSpecification(taskSource, equipmentCounts, previewDomain, false, { preview: true, sourceOnly: true }),
     [equipmentCounts.actuators, equipmentCounts.ecus, equipmentCounts.gateways, equipmentCounts.sensors, previewDomain, taskSource],
   );
-  const documentControllerChains = plannedEquipment.chains.filter(chain => isEngineeringControllerDevice(chain.device_type));
-  const documentFunctionHosts = [...new Set(documentControllerChains.map(chain => chain.hardware_name))];
+  const documentFunctionHostChains = plannedEquipment.chains.filter(chain => isEngineeringControllerDevice(chain.device_type) || chain.device_type === 'Gateway');
+  const documentFunctionHosts = [...new Set(documentFunctionHostChains.map(chain => chain.hardware_name))];
   const documentFunctionFacts = activeDocumentEquipment?.facts?.filter(fact => fact.kind === 'FUNCTION') ?? [];
-  const documentScopedFunctionAssignments = documentSourceFunctionAssignments(currentDocumentProposal?.interpretation.components ?? activeDocumentEquipment?.facts ?? [], documentControllerChains.map(chain => {
+  const documentScopedFunctionAssignments = documentSourceFunctionAssignments(currentDocumentProposal?.interpretation.components ?? activeDocumentEquipment?.facts ?? [], documentFunctionHostChains.map(chain => {
     const configuration = (chain.configuration ?? {}) as { source_scoped_functions?: { source_quote: string }[]; document_equipment_evidence?: { source_context?: string[] } };
     return { name: chain.hardware_name, source_context: configuration.document_equipment_evidence?.source_context, duties: configuration.source_scoped_functions ?? [] };
   }));
@@ -1297,8 +1384,13 @@ export function EngineeringAgentWizard({
   const connectionInventory = [...new Map(plannedEquipment.chains.map(chain => [chain.hardware_name, chain])).values()];
   const sensorInventory = connectionInventory.filter(chain => chain.device_type === 'SensorController');
   const namedSensors = sensorInventory.filter(chain => !/^Sensor\d+$/.test(chain.hardware_name));
-  const sensorRows = Array.from({ length: plannedEquipment.documentReviewRequired ? 0 : Math.min(1000, Math.max(equipmentCounts.sensors || 0, sensorInventory.length)) }, (_, index) => {
-    const chain = namedSensors[index] ?? sensorInventory.find(item => item.hardware_name === `Sensor${index + 1}`);
+  // Source quantities are targets, not identities. Only expose known sensors
+  // until the source plan has been reviewed and accepted.
+  const sensorRowCount = plannedEquipment.sourcePlanningRequired
+    ? sensorInventory.length : Math.max(equipmentCounts.sensors || 0, sensorInventory.length);
+  const sensorRows = Array.from({ length: plannedEquipment.documentReviewRequired ? 0 : Math.min(1000, sensorRowCount) }, (_, index) => {
+    const chain = plannedEquipment.sourcePlanningRequired ? sensorInventory[index]
+      : namedSensors[index] ?? sensorInventory.find(item => item.hardware_name === `Sensor${index + 1}`);
     return { name: chain?.hardware_name ?? `Sensor${index + 1}`,
       label: chain?.hardware_name ? `Sensor ${index + 1} · ${chain.hardware_name}` : `Sensor ${index + 1}`,
       measurementLabel: `Sensor ${index + 1}: Messgröße`, chain };
@@ -1438,19 +1530,12 @@ export function EngineeringAgentWizard({
     () => domains.find((domain) => domain.id === selectedIndustry) ?? domains[0],
     [domains, selectedIndustry],
   );
-  const allTechnologies = useMemo(() => domains.flatMap((domain) => domain.technologies), [domains]);
-  const technologyChoices = useMemo(() => {
-    const executable = (technology: Technology) => !["PLANNED", "NOT_SUPPORTED"].includes(technology.implementation_status ?? "IMPLEMENTED");
-    if (mode === "can") return allTechnologies.filter((technology) => executable(technology) && isCanTechnology(technology.id, technology.family));
-    if (!recognizedEquipment.communicationSystems.length) {
-      return unscopedWizardBusTechnologies(domains).filter(executable);
-    }
-    const domainChoices = (selectedDomain?.technologies ?? []).filter(technology => technology.implementation_status !== "EXPERIMENTAL");
-    const explicitlyRequestedChoices = allTechnologies.filter(technology =>
-      recognizedEquipment.communicationSystems.some(system => technologyMatchesRecognizedSystem(technology, system)));
-    const choices = [...domainChoices, ...explicitlyRequestedChoices];
-    return [...new Map(choices.filter(executable).map(technology => [technology.id, technology])).values()];
-  }, [allTechnologies, domains, mode, selectedDomain, recognizedEquipment.communicationSystems]);
+  const allTechnologies = useMemo(() => registeredTechnologies({ domains }), [domains]);
+  const technologyChoices = useMemo(() => mode === "can"
+    ? allTechnologies.filter(technology => isCanTechnology(technology.id, technology.family))
+    : allTechnologies, [allTechnologies, mode]);
+  const [technologySearch, setTechnologySearch] = useState('');
+  const technologySearchResult = useMemo(() => searchTechnologies(technologyChoices, technologySearch), [technologyChoices, technologySearch]);
 
   useEffect(() => {
     let active = true;
@@ -1477,7 +1562,7 @@ export function EngineeringAgentWizard({
     let active = true;
     setWizardPreferencesReady(false);
     setWizardRestoreError('');
-    void getWorkflowSummary(projectId).then((nextWorkflow) => {
+    void getWorkflowSummary(projectId).then(async (nextWorkflow) => {
       if (!active) return;
       setLinkedDraftId(new URL(window.location.href).searchParams.get('draft') ?? '');
       setWorkflow(nextWorkflow);
@@ -1497,7 +1582,44 @@ export function EngineeringAgentWizard({
         ?? legacyContext;
       const intake = parseProjectIntake(window.sessionStorage.getItem(projectIntakeKey(projectId)), projectId);
       if (!restored) {
-        if (intake) {
+        const stored = await readIntakeDraft<PersistedIntake>(projectId, mode).catch(() => {
+          if (active) setDraftStorageError('Der Browser-Entwurf konnte nicht gelesen werden.');
+          return null;
+        });
+        if (!active) return;
+        if (stored && (!intake || intake === stored.taskText)) {
+          const restoredSource = documentRequestSource(stored.taskText,
+            stored.taskFiles.filter(file => file.source !== 'reference').map(formatTaskAttachment));
+          restoredIntakeFailures.current = { source: restoredSource, documentError: stored.documentIntakeError ?? '',
+            referenceSignature: stored.referenceSignature ?? '', referenceError: stored.referenceError ?? '' };
+          if (stored.documentIntakeError) documentAttemptRef.current = JSON.stringify([projectId, restoredSource]);
+          if (stored.referenceError && stored.referenceSignature) sourcePlanAttemptRef.current = stored.referenceSignature;
+          setTaskText(stored.taskText);
+          setIntakeRequirement(intake);
+          setNotes(stored.notes);
+          setTaskFiles(stored.taskFiles);
+          setSelectedIndustry(stored.selectedIndustry);
+          setSelectedTechnologies(stored.selectedTechnologies);
+          setNetworkArchitecture(stored.networkArchitecture);
+          manualTechnologyScopeRef.current = stored.manualTechnologyScope;
+          manualNetworkArchitectureRef.current = stored.manualNetworkArchitecture;
+          setAcceptedDomainMismatch(stored.acceptedDomainMismatch);
+          setEquipmentEdits(stored.equipmentEdits);
+          setCommunicationSystemEdits(stored.communicationSystemEdits);
+          setEquipmentClusterEdits(stored.equipmentClusterEdits);
+          setDocumentIntake(stored.documentIntake);
+          setReviewedDocument(stored.reviewedDocument);
+          setDocumentAnswers(stored.documentAnswers);
+          setDocumentFunctions(stored.documentFunctions);
+          setDocumentRoles(stored.documentRoles);
+          setDocumentMinimum(stored.documentMinimum);
+          setReferenceExample(stored.referenceExample);
+          setReferenceClarification(stored.referenceClarification);
+          setArchitectureAiProposal(stored.architectureAiProposal ?? '');
+          setParameterMode(stored.parameterMode ?? 'defaults');
+          if (stored.customParameters) setCustomParameters(stored.customParameters);
+          setStep(Math.max(0, Math.min(stored.step, wizardQuestionnaireSteps(mode).length)));
+        } else if (intake) {
           setTaskText(intake);
           setIntakeRequirement(intake);
           // The new requirement must not inherit automotive defaults from another task.
@@ -1536,7 +1658,32 @@ export function EngineeringAgentWizard({
     return () => {
       active = false;
     };
-  }, [projectId, wizardRestoreRevision]);
+  }, [projectId, mode, wizardRestoreRevision]);
+
+  useEffect(() => {
+    if (!wizardPreferencesReady || wizardRestoreError || phase !== 'questionnaire' || readActiveProjectId() !== projectId) return;
+    const state: PersistedIntake = {
+      taskText, notes, taskFiles, step, selectedIndustry, selectedTechnologies, networkArchitecture,
+      manualTechnologyScope: manualTechnologyScopeRef.current,
+      manualNetworkArchitecture: manualNetworkArchitectureRef.current,
+      acceptedDomainMismatch, equipmentEdits, communicationSystemEdits, equipmentClusterEdits,
+      documentIntake, reviewedDocument, documentAnswers, documentFunctions, documentRoles, documentMinimum,
+      referenceExample, referenceClarification,
+      architectureAiProposal, parameterMode, customParameters,
+      documentIntakeError, referenceError, referenceSignature,
+    };
+    let active = true;
+    void saveIntakeDraft(projectId, mode, state).then(() => {
+      if (active) setDraftStorageError('');
+    }).catch(() => {
+      if (active) setDraftStorageError('Der Entwurf konnte in diesem Browser nicht gespeichert werden.');
+    });
+    return () => { active = false; };
+  }, [projectId, mode, phase, wizardPreferencesReady, wizardRestoreError, taskText, notes, taskFiles, step,
+    selectedIndustry, selectedTechnologies, networkArchitecture, acceptedDomainMismatch, equipmentEdits,
+    communicationSystemEdits, equipmentClusterEdits, documentIntake, reviewedDocument, documentAnswers,
+    documentFunctions, documentRoles, documentMinimum, referenceExample, referenceClarification,
+    architectureAiProposal, parameterMode, customParameters, documentIntakeError, referenceError, referenceSignature]);
 
   useEffect(() => {
     if (!wizardPreferencesReady || wizardRestoreError || phase !== 'questionnaire') return;
@@ -1549,7 +1696,7 @@ export function EngineeringAgentWizard({
 
   useEffect(() => {
     if (!wizardPreferencesReady || wizardRestoreError || phase !== 'questionnaire' || manualTechnologyScopeRef.current === `${mode}:${selectedDomain?.id}`) return;
-    const requested = technologyChoices.filter(technology => recognizedEquipment.communicationSystems
+    const requested = technologyChoices.filter(technology => !["PLANNED", "NOT_SUPPORTED"].includes(technology.implementation_status ?? "IMPLEMENTED") && recognizedEquipment.communicationSystems
       .some(system => technologyMatchesRecognizedSystem(technology, system))).map(technology => technology.id);
     if (requested.length) {
       setSelectedTechnologies(requested);
@@ -1888,15 +2035,13 @@ export function EngineeringAgentWizard({
       };
     }),
   }), [technologyChoices]);
-  const showAllUnqualifiedBusOptions = mode !== "can" && recognizedEquipment.communicationSystems.length === 0;
-  const recommendedTechnologyOptions = technologyGroup.options.filter((option) => {
-    if (showAllUnqualifiedBusOptions) return true;
-    const technology = technologyChoices.find((item) => item.id === option.id);
-    return (technology?.implementation_status ?? 'IMPLEMENTED') === 'IMPLEMENTED'
-      || recognizedEquipment.communicationSystems.some((system) => technology && technologyMatchesRecognizedSystem(technology, system))
-      || selectedTechnologies.includes(option.id);
+  const technologyOptionsById = new Map(technologyGroup.options.map(option => [option.id, option]));
+  const visibleTechnologyOptions = technologySearchResult.technologies.flatMap(technology => {
+    const option = technologyOptionsById.get(technology.id);
+    return option ? [option] : [];
   });
-  const additionalTechnologyOptions = technologyGroup.options.filter((option) => !recommendedTechnologyOptions.includes(option));
+  const unavailableTechnologyIds = new Set(technologyChoices.filter(technology =>
+    ['PLANNED', 'NOT_SUPPORTED'].includes(technology.implementation_status ?? 'IMPLEMENTED')).map(technology => technology.id));
   const selectedDeviceConnectionTypes = useMemo(() => [...new Set(allTechnologies
     .filter((technology) => selectedTechnologies.includes(technology.id))
     .map((technology) => canonicalCommunicationSystem(`${technology.id} ${technology.family} ${technology.label ?? ""}`))
@@ -2114,7 +2259,27 @@ export function EngineeringAgentWizard({
   const visibleSteps = [...questionnaireSteps, { id: "status", label: "Statusübersicht" }];
   const projectReady = projectName.trim().length > 0;
   const taskReady = taskText.trim().length > 0 || taskFiles.length > 0;
-  const effectiveBusy = busy || submitting || documentIntakeBusy || referenceBusy || !wizardPreferencesReady || Boolean(wizardRestoreError);
+  const effectiveBusy = busy || submitting || documentIntakeBusy || referenceBusy || readingTaskAttachments || !wizardPreferencesReady || Boolean(wizardRestoreError);
+  // Short structured commands already use the deterministic parser. Full text
+  // documents and attachments use the existing local analysis once per source.
+  const documentAnalysisRequired = primaryFiles.length > 0 || Boolean(plannedEquipment.documentReviewRequired)
+    || /\r?\n/.test(documentReviewSource(taskText));
+  const documentAttemptKey = JSON.stringify([projectId, documentSourceIdentity]);
+  useEffect(() => {
+    if (phase !== 'questionnaire' || documentInputFocused || !documentAnalysisRequired || !taskReady || taskAttachmentError || effectiveBusy
+        || currentDocumentProposal || activeDocumentEquipment || documentAttemptRef.current === documentAttemptKey) return;
+    const timer = window.setTimeout(() => { void reviewDocumentWithQwen(); }, 700);
+    return () => window.clearTimeout(timer);
+  }, [phase, documentInputFocused, documentAnalysisRequired, taskReady, taskAttachmentError, effectiveBusy, currentDocumentProposal,
+    activeDocumentEquipment, documentAttemptKey]);
+  useEffect(() => {
+    if (phase !== 'questionnaire' || questionnaireSteps[step]?.id !== 'equipment' || !activeDocumentEquipment || referenceExample
+        || !plannedEquipment.sourcePlanningRequired || effectiveBusy || !communicationSystemReady
+        || (domainMismatch && !domainMismatchAccepted) || currentReference || sourcePlanAttemptRef.current === referenceSignature) return;
+    const timer = window.setTimeout(() => { void referenceAction(false, 'REAL_PROJECT'); }, 700);
+    return () => window.clearTimeout(timer);
+  }, [phase, step, questionnaireSteps, activeDocumentEquipment, referenceExample, plannedEquipment.sourcePlanningRequired,
+    effectiveBusy, communicationSystemReady, domainMismatch, domainMismatchAccepted, currentReference, referenceSignature]);
   const selectedArchitecture = architectureOption(networkArchitecture);
   const plannedNetworkConnections = plannedNetworkConnectionCount({
     architectureId: selectedArchitecture?.id,
@@ -2207,6 +2372,7 @@ export function EngineeringAgentWizard({
 
   async function reviewDocumentWithQwen() {
     if (documentIntakeBusy || !taskSource.trim()) return;
+    documentAttemptRef.current = documentAttemptKey;
     documentRequestRef.current?.abort();
     const controller = new AbortController();
     documentRequestRef.current = controller;
@@ -2225,8 +2391,10 @@ export function EngineeringAgentWizard({
           'X-Human-Review': 'confirmed', 'X-Review-CSRF': session.csrf_token },
         body: JSON.stringify({ source, source_request_id: sourceRequestId, source_name: primaryFiles.map(file => file.name).join(', ').slice(0, 180) || 'Projektbeschreibung' }),
       });
-      const proposal = await readDocumentIntakeResponse(response, text => setDocumentIntakeProgress(text), 2_000_000, controller.signal);
-      if (documentRequestRef.current !== controller) return;
+      const proposal = await readDocumentIntakeResponse(response, text => {
+        if (!controller.signal.aborted && documentRequestRef.current === controller) setDocumentIntakeProgress(text);
+      }, 2_000_000, controller.signal);
+      if (controller.signal.aborted || documentRequestRef.current !== controller) return;
       if (readActiveProjectId() !== projectId || proposal.source_request_id !== sourceRequestId
           || !/^[0-9a-f]{64}$/.test(proposal.source_sha256) || !proposal.source_complete
           || proposal.source_chars !== Array.from(source).length || proposal.canonical_writes !== false || proposal.status !== 'REVIEW_REQUIRED') {
@@ -2243,8 +2411,9 @@ export function EngineeringAgentWizard({
     }
   }
 
-  async function referenceAction(accept = false) {
-    if (effectiveBusy || !activeDocumentEquipment || !referenceExample) return;
+  async function referenceAction(accept = false, mode: 'REAL_PROJECT' | 'EXAMPLE_PROJECT' = currentReference?.request.mode ?? 'EXAMPLE_PROJECT') {
+    if (effectiveBusy || !activeDocumentEquipment || (mode === 'EXAMPLE_PROJECT' && !referenceExample)) return;
+    if (!accept && mode === 'REAL_PROJECT') sourcePlanAttemptRef.current = referenceSignature;
     referenceRequestRef.current?.abort();
     const controller = new AbortController();
     referenceRequestRef.current = controller;
@@ -2261,6 +2430,11 @@ export function EngineeringAgentWizard({
       if (referenceClarification.trim()) sources.push({ id: 'user-clarification', name: 'Ergänzende Nutzeranforderung', role: 'USER_CLARIFICATION',
         text: referenceClarification, source_sha256: await sha(referenceClarification),
         allowed_fields: ['quantity', 'device_type', 'function_hosts', 'ports', 'measurements', 'commands', 'communication'] });
+      if (communicationSystemCounts.length) {
+        const text = 'Verbindliche Kommunikationssystemzahlen aus dem Wizard: ' + JSON.stringify(communicationSystemCounts);
+        sources.push({ id: 'wizard-network-requirements', name: 'Kommunikationsvorgaben im Wizard', role: 'USER_CLARIFICATION',
+          text, source_sha256: await sha(text), allowed_fields: ['ports', 'communication'] });
+      }
       if (readActiveProjectId() !== projectId) throw new Error('Das aktive Projekt wurde gewechselt.');
       const sessionResponse = await fetch('/api/engineering/agent/review-session', { cache: 'no-store', signal: controller.signal });
       if (!sessionResponse.ok) throw new Error('Die Referenzprüfung konnte nicht vorbereitet werden.');
@@ -2271,11 +2445,15 @@ export function EngineeringAgentWizard({
         method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/x-ndjson', 'X-Project-ID': projectId,
           'X-Human-Review': 'confirmed', 'X-Review-CSRF': session.csrf_token },
         body: JSON.stringify(accept ? { design_id: currentReference!.design_id, revision: currentReference!.revision,
-          request_sha256: currentReference!.request_sha256 } : { mode: 'EXAMPLE_PROJECT', prompt: sourceTask + (notes ? '\n' + notes : ''),
+          request_sha256: currentReference!.request_sha256 } : { mode, prompt: `- Generierungsmodus: ${mode}\n`
+            + sourceTask + (notes ? '\n' + notes : '')
+            + `\n- Kommunikationssystem-Sollwerte: ${JSON.stringify(communicationSystemCounts)}`,
           source_request_id: crypto.randomUUID(), reference_sources: sources }),
       });
-      const record = await readDocumentIntakeResponse<ReferenceDesignRecord>(response, setReferenceProgress, 24_000_000, controller.signal);
-      if (referenceRequestRef.current !== controller) return;
+      const record = await readDocumentIntakeResponse<ReferenceDesignRecord>(response, text => {
+        if (!controller.signal.aborted && referenceRequestRef.current === controller) setReferenceProgress(text);
+      }, 24_000_000, controller.signal);
+      if (controller.signal.aborted || referenceRequestRef.current !== controller) return;
       if (readActiveProjectId() !== projectId || record.canonical_writes !== false || record.schema_version !== 1
           || record.source_sha256 !== activeDocumentEquipment.source_sha256 || !record.design_id
           || !['REVIEW_REQUIRED', 'ACCEPTED'].includes(record.status)) throw new Error('Die Referenzantwort passt nicht zur aktuellen vollständigen Quelle.');
@@ -2292,28 +2470,17 @@ export function EngineeringAgentWizard({
     }
   }
 
-  function referenceReview() {
-    return <section className="agent-cluster-review" aria-label="Beispiel und Referenzannahmen">
-      <h3>Beispielprojekt mit Referenzentwurf</h3>
-      <label><input type="checkbox" disabled={effectiveBusy} checked={referenceExample} onChange={event => setReferenceExample(event.target.checked)} />
-        Fehlende Beispieldaten von NIS als prüfbare Referenzannahmen planen lassen</label>
-      {referenceExample && <>
-        <p>Die Originalquelle bleibt erhalten. Ergänzende Referenzen bestimmen keine neuen Stückzahlen. Neue Auslegungsdaten bleiben Referenzannahmen, auch nach ihrer Übernahme.</p>
-        <label>Ergänzende Nutzeranforderung<textarea aria-label="Ergänzende Nutzeranforderung" rows={3} disabled={effectiveBusy} value={referenceClarification} onChange={event => setReferenceClarification(event.target.value)} /></label>
-        <label>Ergänzende Referenzdatei<input aria-label="Ergänzende Referenzdatei" type="file" accept=".txt,.md,.json,.csv" multiple disabled={effectiveBusy}
-          onChange={event => { void handleTaskFiles(event.target.files, 'reference'); event.currentTarget.value = ''; }} /></label>
-        <ul>{referenceFiles.map(file => <li key={file.name}>{file.name} · {file.content?.length.toLocaleString('de-DE')} Zeichen · nur Funktionszuordnung, Anschlüsse, Messdaten, Befehle und Kommunikation
-          <button type="button" disabled={effectiveBusy} onClick={() => setTaskFiles(taskFiles.filter(item => item !== file))}>Referenz entfernen</button></li>)}</ul>
-        <button type="button" className="button secondary" disabled={effectiveBusy || !activeDocumentEquipment} onClick={() => void referenceAction()}>NIS-Referenzentwurf erstellen</button>
-        {!activeDocumentEquipment && <p>Die vollständigen Dokumentbefunde zuerst prüfen und übernehmen.</p>}
+  function referenceResultReview() {
+    const sourcePlan = currentReference?.request.mode === 'REAL_PROJECT';
+    return <>
         {referenceBusy && <p role="status">{referenceProgress} <button className="button secondary tiny" type="button"
           onClick={() => { referenceRequestRef.current?.abort(); setReferenceError('Referenzprüfung abgebrochen.'); }}>Abbrechen</button></p>}
         {referenceError && <p role="alert">{referenceError}</p>}
         {currentReference && <>
-          <p role="status">{currentReference.status === 'ACCEPTED' ? 'Referenzannahmen übernommen' : 'Referenzannahmen zur Prüfung'} · {currentReference.proposal.devices.length} Teilnehmerentwürfe · {currentReference.proposal.functions.length} Funktionen · {currentReference.proposal.communication.length} Kommunikationsbeziehungen</p>
-          <details><summary>Alle Referenzannahmen mit Begründung prüfen</summary>
+          <p role="status">{sourcePlan ? (currentReference.status === 'ACCEPTED' ? 'Geräteplan übernommen' : 'Geräteplan zur Prüfung') : (currentReference.status === 'ACCEPTED' ? 'Referenzannahmen übernommen' : 'Referenzannahmen zur Prüfung')} · {currentReference.proposal.devices.length} Teilnehmerentwürfe · {currentReference.proposal.functions.length} Funktionen · {currentReference.proposal.communication.length} Kommunikationsbeziehungen</p>
+          <details><summary>{sourcePlan ? 'Vollständigen Geräteplan mit Quellenbezug prüfen' : 'Alle Referenzannahmen mit Begründung prüfen'}</summary>
             <p>Belegart: REFERENCE_ASSUMPTION. Keine bestätigte Hardwareeignung, Verarbeitungsausführung oder funktionale Zeitbewertung.</p>
-            <p>Hardware- und Zeitnachweise bleiben ungeprüft. Die Freigabe dieses Beispielentwurfs ersetzt weder Preflight noch die technische Qualifikation.</p>
+            <p>Hardware- und Zeitnachweise bleiben ungeprüft. Die Freigabe dieser Ergänzungen ersetzt weder Preflight noch die technische Qualifikation.</p>
             {(currentReference.qualification_findings?.length ?? 0) > 0 && <details><summary>Offene technische Nachweise ({currentReference.qualification_findings?.length})</summary>
               <ul>{currentReference.qualification_findings?.map((row, index) => <li key={index}>{row.target_ref} · {row.technology} · {row.parameter} · {row.value_role}: {String(row.finding.message ?? row.finding.code ?? 'Nachweis offen')}</li>)}</ul>
             </details>}
@@ -2328,22 +2495,58 @@ export function EngineeringAgentWizard({
           </details>
           {currentReference.proposal.unresolved.length > 0 && <ul role="alert">{currentReference.proposal.unresolved.map((row, index) => <li key={index}>{row.message}</li>)}</ul>}
           {currentReference.status === 'REVIEW_REQUIRED' && <button type="button" className="button secondary" disabled={effectiveBusy || currentReference.proposal.unresolved.length > 0}
-            onClick={() => void referenceAction(true)}>Geprüfte Referenzannahmen übernehmen</button>}
+            onClick={() => void referenceAction(true)}>{sourcePlan ? 'Geprüften Geräteplan übernehmen' : 'Geprüfte Referenzannahmen übernehmen'}</button>}
         </>}
+    </>;
+  }
+
+  function referenceReview() {
+    return <section className="agent-cluster-review agent-reference-review" aria-label="Optionale Ergänzungen zur Quelle">
+      <h3>Optionale Ergänzungen zur Quelle</h3>
+      <label><input type="checkbox" disabled={effectiveBusy} checked={referenceExample} onChange={event => setReferenceExample(event.target.checked)} />
+        <span>Fehlende Angaben als prüfbare Referenzannahmen ergänzen lassen</span></label>
+      {referenceExample && <>
+        <p>Originalquelle und Stückzahlen bleiben verbindlich. Ergänzungen bleiben Referenzannahmen.</p>
+        <details className="agent-reference-options">
+          <summary>Zusatzangaben{referenceClarification.trim() ? ' · Anforderung vorhanden' : ''}{referenceFiles.length ? ` · ${referenceFiles.length} Referenzdatei${referenceFiles.length === 1 ? '' : 'en'}` : ''}</summary>
+          <div className="agent-reference-options-fields">
+        <p>Die Originalquelle bleibt erhalten. Ergänzende Referenzen bestimmen keine neuen Stückzahlen. Neue Auslegungsdaten bleiben Referenzannahmen, auch nach ihrer Übernahme.</p>
+        <label>Ergänzende Nutzeranforderung<textarea aria-label="Ergänzende Nutzeranforderung" rows={3} disabled={effectiveBusy} value={referenceClarification} onChange={event => setReferenceClarification(event.target.value)} /></label>
+        <label>Ergänzende Referenzdatei<input aria-label="Ergänzende Referenzdatei" type="file" accept=".txt,.md,.json,.csv" multiple disabled={effectiveBusy}
+          onChange={event => { void handleTaskFiles(event.target.files, 'reference'); event.currentTarget.value = ''; }} /></label>
+        {referenceFiles.length > 0 && <ul>{referenceFiles.map(file => <li key={file.name}>{file.name} · {file.content?.length.toLocaleString('de-DE')} Zeichen · nur Funktionszuordnung, Anschlüsse, Messdaten, Befehle und Kommunikation
+          <button type="button" disabled={effectiveBusy} onClick={() => setTaskFiles(taskFiles.filter(item => item !== file))}>Referenz entfernen</button></li>)}</ul>}
+          </div>
+        </details>
+        <button type="button" className="button secondary" disabled={effectiveBusy || !activeDocumentEquipment} onClick={() => void referenceAction()}>NIS-Referenzentwurf erstellen</button>
+        {!activeDocumentEquipment && <p>Die vollständigen Dokumentbefunde zuerst prüfen und übernehmen.</p>}
+        {referenceResultReview()}
       </>}
     </section>;
   }
 
   async function handleTaskFiles(files: FileList | null, source: TaskAttachment["source"] = "task") {
     const selected = Array.from(files ?? []).slice(0, MAX_TASK_ATTACHMENTS);
+    if (!selected.length || taskAttachmentRequest.current) return;
+    const controller = new AbortController();
+    taskAttachmentRequest.current = controller;
+    setReadingTaskAttachments(true);
+    setTaskAttachmentError('');
     try {
-      const attachments = await Promise.all(selected.map((file) => readTaskAttachment(file, source)));
+      const attachments: TaskAttachment[] = [];
+      for (const file of selected) {
+        attachments.push(await readTaskAttachment(file, source, projectId, controller.signal));
+        if (controller.signal.aborted || readActiveProjectId() !== projectId) return;
+      }
       const merged = mergeTaskAttachments(taskFiles, attachments);
       completeWizardDocumentText(merged.map(file => file.content ?? '').join('\n'));
       setTaskFiles(merged);
       setTaskAttachmentError('');
     } catch (error) {
-      setTaskAttachmentError(error instanceof Error ? error.message : 'Die Datei konnte nicht vollständig gelesen werden.');
+      if (!controller.signal.aborted) setTaskAttachmentError(error instanceof Error ? error.message : 'Die Datei konnte nicht vollständig gelesen werden.');
+    } finally {
+      if (taskAttachmentRequest.current === controller) taskAttachmentRequest.current = null;
+      if (!taskAttachmentRequest.current) setReadingTaskAttachments(false);
     }
   }
 
@@ -2490,7 +2693,7 @@ export function EngineeringAgentWizard({
     const clusterSummary = equipmentClusterSummary(equipmentClusterAssignments);
     const prompt =
       "Strukturierte Vorgaben fuer den Engineering-Agenten:\n" +
-        `- Generierungsmodus: ${acceptedReference ? 'EXAMPLE_PROJECT' : engineeringGenerationMode(confirmedTaskSource)}\n` +
+        `- Generierungsmodus: ${acceptedReference?.request.mode ?? 'REAL_PROJECT'}\n` +
         `- Lauf-ID: ${nextRunId}\n` +
         `- Projektname: ${projectName.trim()}\n` +
         `- Abfrage erfolgt: true\n` +
@@ -2984,7 +3187,7 @@ export function EngineeringAgentWizard({
     </div>;
   };
   const startBlockers = [
-    ...(plannedEquipment.documentReviewRequired ? [{ step: 'project', text: 'Das Beispieldokument vollständig mit der lokalen KI auswerten und die Quellenbefunde prüfen und übernehmen.' }] : []),
+    ...(plannedEquipment.documentReviewRequired ? [{ step: 'project', text: 'Die angegebene Quelle vollständig auswerten und die erkannten Geräte und Funktionen prüfen und übernehmen.' }] : []),
     ...(referenceExample && !acceptedReference ? [{ step: 'project', text: 'Die aktuellen Referenzannahmen vollständig prüfen und übernehmen.' }] : []),
     ...(unresolvedDocumentFunctions.length ? [{ step: 'equipment', text: `Ausführenden Controller für ${unresolvedDocumentFunctions.length} Funktionsbefunde festlegen und übernehmen.` }] : []),
     ...(!projectReady ? [{ step: 'project', text: 'Bitte einen Projektnamen eingeben.' }] : []),
@@ -2993,7 +3196,9 @@ export function EngineeringAgentWizard({
     ...(!equipmentReady ? [{ step: 'equipment', text: intakeRequirement && equipmentValues.actuators === ''
       ? 'Die Anzahl der Ventile bzw. Aktoren ist noch offen.' : 'Die verbindlichen Geräteanzahlen fehlen oder sind ungültig.' }] : []),
     ...(!acceptedReference && !equipmentOwnershipReady ? [{ step: 'equipment', text: 'Die Zuordnung der Teilnehmer zu ihren Controllern ist noch offen.' }] : []),
-    ...(!plannedEquipment.documentReviewRequired && !equipmentIdentityReady ? [{ step: 'equipment', text: 'Geräteanzahl und konkret benannte Geräte stimmen noch nicht überein. Bitte Geräte in der Anforderung benennen; fehlende Geräte werden nicht erfunden.' }] : []),
+    ...(!plannedEquipment.documentReviewRequired && !equipmentIdentityReady ? [{ step: 'equipment', text: plannedEquipment.sourcePlanningRequired
+      ? 'Den aus der Quelle ausgearbeiteten Geräteplan prüfen und übernehmen, damit konkrete Geräte und Systemcluster verfügbar werden.'
+      : 'Geräteanzahl und konkret benannte Geräte stimmen noch nicht überein. Bitte Geräte in der Anforderung benennen; fehlende Geräte werden nicht erfunden.' }] : []),
     ...(!acceptedReference && unresolvedConnections.length ? [{ step: 'equipment', text: `Anschlüsse festlegen: ${unresolvedConnections.map(chain => chain.hardware_name).join(', ')}. Eine Auswahl für den Controller ersetzt nicht die Anschlüsse seiner Sensoren und Aktoren.` }] : []),
     ...(!acceptedReference && unresolvedSensorMeasurements.length ? [{ step: 'equipment', text: `Messgrößen festlegen: ${unresolvedSensorMeasurements.map(row => row.name).join(', ')}.` }] : []),
     ...(!acceptedReference && unresolvedCommands.length ? [{ step: 'equipment', text: `Stellbefehl und Kodierung festlegen: ${unresolvedCommands.join(', ')}.` }] : []),
@@ -3250,6 +3455,7 @@ export function EngineeringAgentWizard({
 
   return (
     <section className="eng-agent-questionnaire" aria-label="Geführte Agent-Rückfrage">
+      {draftStorageError && phase === 'questionnaire' && <p role="status">{draftStorageError}</p>}
       <div className="eng-agent-questionnaire-head">
         <div>
           <strong>{title}</strong>
@@ -3310,6 +3516,7 @@ export function EngineeringAgentWizard({
           <label className="agent-questionnaire-note">
             <span>Projektbeschreibung</span>
             <textarea aria-label="Projektbeschreibung" disabled={effectiveBusy} rows={5}
+              onFocus={() => setDocumentInputFocused(true)} onBlur={() => setDocumentInputFocused(false)}
               // Preserve the editable text, including trailing spaces and blank
               // lines. Remove only reviewed metadata and its joining newline.
               value={taskText.replace(/(?:\r?\n)?^[ \t]*- (?:Sensor-Messgrößen|Aktor-Befehle|Geräteanschlüsse|Gerätezuordnungen|Geräte-Spezifikationen):[^\r\n]*/gm, '')}
@@ -3339,6 +3546,7 @@ export function EngineeringAgentWizard({
               value={notes}
             />
           </label>
+          {referenceReview()}
           <label className="agent-file-drop">
             <input
               accept={SUPPORTED_EVIDENCE_ACCEPT}
@@ -3355,37 +3563,13 @@ export function EngineeringAgentWizard({
             </svg>
             <span>
               <strong>Text, PDF, PowerPoint oder Bild hinzufügen</strong>
-              <small>Text/SVG wird direkt gelesen. PDF, Office und Bilder werden als Evidence in den Auftrag aufgenommen.</small>
+              <small>Text, PDF und Office-Text werden eingelesen. Die lokale Bildauswertung liefert prüfbare Befunde zu Fotos und Skizzen.</small>
             </span>
           </label>
+          {readingTaskAttachments && <p role="status">Quelldateien werden lokal ausgewertet …</p>}
           {taskAttachmentError && <p className="notice error" role="alert">{taskAttachmentError}</p>}
-          {plannedEquipment.documentReviewRequired && <p className="notice" role="status">Dieses Beispieldokument nennt Sollzahlen und Beispiele. Vor konkreten Geräte-, Funktions- und Anschlussvorschlägen muss die vollständige Quelle ausgewertet und geprüft werden.</p>}
-          <button className="button secondary" type="button" disabled={effectiveBusy || documentIntakeBusy || !taskReady || !!taskAttachmentError}
-            onClick={() => void reviewDocumentWithQwen()}>{documentIntakeBusy ? 'Lokale KI prüft das Dokument …' : documentIntakeError ? 'Dokument erneut prüfen' : 'Lokalen KI-Vorschlag erstellen'}</button>
-          {referenceReview()}
-          {documentIntakeBusy && <p role="status">{documentIntakeProgress} <button className="button secondary tiny" type="button"
-            onClick={() => { documentRequestRef.current?.abort(); setDocumentIntakeError('Dokumentauswertung abgebrochen.'); }}>Abbrechen</button></p>}
-          {documentIntakeError && <p className="notice error" role="alert">{documentIntakeError}</p>}
-          {currentDocumentProposal && <section className="agent-cluster-review" aria-label="KI-Dokumentvorschlag">
-            <h3>Lokaler Dokumentvorschlag zur Prüfung</h3>
-            <p>{currentDocumentProposal.interpretation.summary}</p>
-            <p>{currentDocumentProposal.model} · vollständige Quelle ({currentDocumentProposal.source_chars.toLocaleString('de-DE')} Zeichen). Es wurde kein Modell geändert.</p>
-            <details><summary>Erkannte Aussagen und Quellen</summary><ul>
-              {currentDocumentProposal.interpretation.components.map((item, index) => <li key={index} data-document-kind={item.kind} data-document-role={item.role}>
-                <strong>{item.name}</strong> · {({ INSTANCE: 'konkretes Gerät', CATEGORY: 'Gerätekategorie ohne Stückzahl', FUNCTION: 'Funktion', REQUIREMENT: 'Anforderung' })[item.kind]}
-                {item.quantity !== null && ' · Anzahl ' + item.quantity}{item.source_context?.length ? <p>Kontext: {item.source_context.join(' / ')}</p> : null}<blockquote>{item.source_quote}</blockquote>
-              </li>)}
-              {currentDocumentProposal.interpretation.technologies.map((item, index) => <li key={'technology-' + index}>
-                {item.name} · {({ TRANSPORT: 'Kommunikationstechnik', DEVICE_ALIAS: 'Gerätekürzel', UNRESOLVED: 'Technik noch offen' })[item.kind]}<blockquote>{item.source_quote}</blockquote>
-              </li>)}
-            </ul></details>
-            <h4>Entwurfsidee</h4><p style={{ whiteSpace: 'pre-wrap' }}>{currentDocumentProposal.interpretation.proposed_task}</p>
-            {currentDocumentProposal.interpretation.assumptions.length > 0 && <><h4>Annahmen zur Prüfung</h4><ul>{currentDocumentProposal.interpretation.assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul></>}
-            {currentDocumentProposal.interpretation.open_questions.length > 0 && <><h4>Offene Angaben</h4><ul>{currentDocumentProposal.interpretation.open_questions.map((item, index) => <li key={index}>{item}</li>)}</ul></>}
-            <p>Geräte, Funktionen und Anforderungen werden als getrennte Quellenbefunde in den Wizard übernommen. Fehlende Gerätearten und Stückzahlen klärst du im Geräteumfang. Modelländerungen benötigen weiterhin die normale Prüfung und Freigabe.</p>
-            <button className="button secondary" type="button" disabled={effectiveBusy} onClick={adoptDocumentEquipment}>Geprüfte Dokumentangaben übernehmen</button>
-            {activeDocumentEquipment && <p role="status">Dokumentangaben im Wizard übernommen. Offene Rückfragen und Anschlüsse bleiben zu prüfen.</p>}
-          </section>}
+          {plannedEquipment.documentReviewRequired && <p className="notice" role="status">Die angegebene Quelle wird vollständig verwendet. Noch nicht bestätigte Geräte, Funktionen und Anschlüsse bleiben zur Prüfung offen.</p>}
+          {documentReviewControls()}
           {reviewedDocumentEvidence()}
           {taskFiles.some((file) => file.source === "task") && (
             <ul className="agent-file-list">
@@ -3395,7 +3579,7 @@ export function EngineeringAgentWizard({
                   <span>
                     <strong>{file.name}</strong>
                     <span>{file.kind} · {formatFileSize(file.size)}</span>
-                    <small>Aufgaben-Anlage{file.content ? ` · vollständig gelesen (${file.content.length.toLocaleString('de-DE')} Zeichen)` : ''}</small>
+                    <small>{file.visionModel ? 'Bildbefunde · bitte prüfen' : <>Aufgaben-Anlage{file.content ? ` · vollständig gelesen (${file.content.length.toLocaleString('de-DE')} Zeichen)` : ''}</>}</small>
                   </span>
                 </li>
               ))}
@@ -3406,14 +3590,25 @@ export function EngineeringAgentWizard({
       {activeGroup && (
         <fieldset className="agent-choice-group">
           <legend>{activeGroup.label}</legend>
+          {activeGroup.id === 'technologies' && <div className="agent-technology-search">
+            <label>Technologien suchen<input type="search" aria-label="Technologien suchen" value={technologySearch}
+              maxLength={4096} onChange={event => setTechnologySearch(event.target.value)} placeholder="z. B. (Ethernet ODER CAN) UND NICHT Generic" /></label>
+            <small>Fehlertolerante Suche · UND, ODER, NICHT · Klammern und Anführungszeichen. Auswahlen bleiben beim Filtern erhalten.</small>
+            <p role="status">{visibleTechnologyOptions.length} von {technologyChoices.length} Technologien · {selectedTechnologies.length} ausgewählt</p>
+            {technologySearchResult.error && <p role="alert">{technologySearchResult.error}</p>}
+            {!technologySearchResult.error && !visibleTechnologyOptions.length && <p>Keine passende Technologie gefunden.</p>}
+            <small>Geplante oder nicht unterstützte Profile sind sichtbar und nicht auswählbar. Die technische Qualifikation wird weiterhin separat geprüft.</small>
+          </div>}
+
           <div className="agent-choice-grid">
-            {(activeGroup.id === 'technologies' ? recommendedTechnologyOptions : activeGroup.options).map((option) => {
+            {(activeGroup.id === 'technologies' ? visibleTechnologyOptions : activeGroup.options).map((option) => {
               const checked = selectedFor(activeGroup).includes(option.id);
               return (
                 <label className={`agent-choice ${checked ? "selected" : ""}`} key={option.id}>
                   <input
                     checked={checked}
-                    disabled={busy}
+                    value={option.id}
+                    disabled={busy || (activeGroup.id === 'technologies' && unavailableTechnologyIds.has(option.id))}
                     onChange={() => toggle(activeGroup, option.id)}
                     type="checkbox"
                   />
@@ -3425,14 +3620,7 @@ export function EngineeringAgentWizard({
               );
             })}
           </div>
-          {activeGroup.id === 'technologies' && additionalTechnologyOptions.length > 0 && <details className="agent-advanced-technologies">
-            <summary>Weitere experimentelle Technologien ({additionalTechnologyOptions.length})</summary>
-            <p>Nur wählen, wenn diese Technologie ausdrücklich zum Auftrag gehört. Für experimentelle Profile kann die Ausführung gesperrt sein.</p>
-            <div className="agent-choice-grid">{additionalTechnologyOptions.map((option) => <label className="agent-choice" key={option.id}>
-              <input checked={selectedTechnologies.includes(option.id)} disabled={busy} onChange={() => toggle(activeGroup, option.id)} type="checkbox" />
-              <span><strong>{option.label}</strong><small>{option.detail}</small></span>
-            </label>)}</div>
-          </details>}
+
         </fieldset>
       )}
       {activeStepId === "parameters" && (
@@ -3556,14 +3744,20 @@ export function EngineeringAgentWizard({
       {activeStepId === "equipment" && (
         <fieldset className="agent-choice-group">
           <legend>Geräteumfang prüfen</legend>
-          {plannedEquipment.documentReviewRequired ? <section className="agent-cluster-review" aria-label="Dokumentprüfung erforderlich">
-            <h3>Beispieldokument zuerst prüfen</h3>
-            <p>Die Quelle enthält Sollzahlen und beispielhafte Funktionen. Konkrete Geräte und ihre Anschlüsse sind noch nicht aus geprüften Dokumentbefunden abgeleitet.</p>
-            <h4>Genannter Sollumfang</h4>
-            <dl>{EQUIPMENT_CATEGORIES.map(({ key, label }) => <div key={key}><dt>{label}</dt><dd>{recognizedEquipment.targetCounts[key]}</dd></div>)}</dl>
-            <p>Erstelle im ersten Schritt den lokalen KI-Vorschlag und prüfe die vollständigen Quellenbefunde. Fehlende Beispieldaten können anschließend als Referenzannahmen geplant und gesondert freigegeben werden.</p>
-            <button className="button secondary" type="button" disabled={effectiveBusy} onClick={() => setStep(visibleSteps.findIndex(item => item.id === 'project'))}>Zur Dokumentprüfung</button>
-          </section> : <>
+          {plannedEquipment.documentReviewRequired && <section className="agent-cluster-review agent-source-review" aria-label="Dokumentprüfung erforderlich">
+            <h3>Geräte und Funktionen aus der Quelle übernehmen</h3>
+            <p>Die vollständige angegebene Quelle ist verbindlich. Die erkannten Angaben werden vor der Übernahme geprüft; fehlende Angaben bleiben offen.</p>
+            <dl aria-label="Genannter Sollumfang">{EQUIPMENT_CATEGORIES.map(({ key, label }) => <div key={key}><dt>{label}</dt><dd>{recognizedEquipment.targetCounts[key]}</dd></div>)}</dl>
+          </section>}
+          {documentReviewControls()}
+          {activeDocumentEquipment && !referenceExample && <section className="agent-cluster-review agent-source-review" aria-label="Geräteplan aus Originalquelle">
+            <h3>Geräteplan aus der Originalquelle ausarbeiten</h3>
+            <p>Die vollständigen Quellenanforderungen und Stückzahlen bleiben verbindlich. NIS schlägt die fachlich benötigten Geräte, Zuordnungen und Kommunikationsdaten vor. Ergänzte Details bleiben bis zur Prüfung Vorschläge; eine Beispielvorlage wird nicht verwendet.</p>
+            {!currentReference && !referenceBusy && (referenceError || !plannedEquipment.sourcePlanningRequired) && <button type="button" className="button secondary" disabled={effectiveBusy}
+              onClick={() => void referenceAction(false, 'REAL_PROJECT')}>{referenceError ? 'Geräteplan erneut erstellen' : 'Geräteplan aus Quelle erstellen'}</button>}
+            {!currentReference && !referenceBusy && !referenceError && plannedEquipment.sourcePlanningRequired && <p role="status">NIS arbeitet die konkreten Geräte, Funktionen und Zuordnungen automatisch aus, sobald die Kommunikationsvorgaben und die Industrie geklärt sind.</p>}
+            {referenceResultReview()}
+          </section>}
           {domainMismatch && !domainMismatchAccepted && (
             <section className="agent-domain-conflict" role="alert">
               <div>
@@ -3594,9 +3788,9 @@ export function EngineeringAgentWizard({
             <p className="agent-domain-override"><strong>Bewusste Abweichung:</strong> {selectedDomain?.label ?? selectedIndustry} wird trotz erkannter {detectedDomainOption?.label ?? detectedDomain.domain}-Evidence verwendet.</p>
           )}
           {reviewedDocumentEvidence()}
-          {documentFunctionFacts.length > 0 && <section className="agent-cluster-review" aria-label="Funktionen zuordnen">
-            <h3>Ausführende Controller der Funktionen</h3>
-            <p>Quellengebundene Aufgaben behalten ihren belegten Controller. Wähle bei offenen Zuordnungen den ausführenden Controller.</p>
+          {!acceptedReference && !plannedEquipment.sourcePlanningRequired && documentFunctionFacts.length > 0 && <section className="agent-cluster-review agent-source-review" aria-label="Funktionen zuordnen">
+            <h3>Ausführende Controller und Gateways</h3>
+            <p>Quellengebundene Aufgaben behalten ihren belegten Ausführer. Wähle bei offenen Zuordnungen den ausführenden Controller oder das Gateway.</p>
             {documentFunctionFacts.map(fact => <label key={documentFactIdentity(fact)} className="agent-device-choice"><span>{fact.name}</span>
               {fact.source_context?.length ? <small>{fact.source_context.join(' / ')}</small> : null}
               <select aria-label={`Controller für Funktion ${fact.name}`} disabled={effectiveBusy}
@@ -3605,7 +3799,7 @@ export function EngineeringAgentWizard({
                 <option value="">Zuordnung offen</option>{documentFunctionHosts.map(host => <option key={host} value={host}>{host}</option>)}
               </select>
             </label>)}
-            <button className="button secondary" type="button" disabled={effectiveBusy} onClick={adoptDocumentEquipment}>Funktionszuordnungen übernehmen</button>
+            {documentFunctionFacts.length > 0 && <button className="button secondary" type="button" disabled={effectiveBusy} onClick={adoptDocumentEquipment}>Funktionszuordnungen übernehmen</button>}
           </section>}
           {documentQuestions.length > 0 && <section className="agent-cluster-review" aria-label="Gezielte Dokument-Rückfragen">
             <h3>Geräteangaben gezielt klären</h3>
@@ -3623,8 +3817,8 @@ export function EngineeringAgentWizard({
                 onChange={event => setDocumentAnswers({ source: documentSourceIdentity, project: projectId, values: { ...activeDocumentAnswers, [question.id]: event.target.checked ? 'covered' : '' } })} />
                 Vorhandene Teilnehmer und getrennt beantwortete Gerätegruppen decken diese Übersicht ab: {question.covered_by.map(reference => documentQuestions.find(item => item.id === reference)?.label ?? reference).join(', ')}</label> : null}
               <small>Quelle: {question.source_quote}</small></div>)}
-            <button className="button secondary" type="button" disabled={effectiveBusy} onClick={adoptDocumentEquipment}>Geprüfte Dokumentangaben übernehmen</button>
-            {documentIntakeError && <p role="alert">{documentIntakeError}</p>}
+            {!currentDocumentProposal && <button className="button secondary" type="button" disabled={effectiveBusy} onClick={adoptDocumentEquipment}>Geprüfte Dokumentangaben übernehmen</button>}
+            {!currentDocumentProposal && documentIntakeError && <p role="alert">{documentIntakeError}</p>}
           </section>}
           {plannedEquipment.unresolvedInventoryGroups.length > 0 && <section className="agent-cluster-review" aria-label="Offene Gerätegruppen" role="alert">
             <h3>Geräteumfang aus dem Dokument noch offen</h3>
@@ -3732,6 +3926,12 @@ export function EngineeringAgentWizard({
             <div><dt>Netzverbindungen geplant</dt><dd>{plannedNetworkConnections}</dd></div>
             <div><dt>Parameter</dt><dd>{parameterMode === "defaults" ? "Technologie-Defaults" : "Nutzerdefiniert"}</dd></div>
           </dl>
+          {equipmentClusters.length === 0 && <section className="agent-equipment-clusters" aria-label="Intelligente Systemcluster">
+            <strong>Systemcluster schrittweise prüfen</strong>
+            <p>{plannedEquipment.sourcePlanningRequired
+              ? 'Die Quelle legt den Umfang fest. NIS arbeitet daraus den Geräteplan aus. Nach dessen Prüfung und Übernahme erscheinen hier die benannten Systemcluster mit Controllern, Funktionen, Sensoren und Aktoren.'
+              : 'Noch keine konkreten Teilnehmer zur Zuordnung vorhanden. Prüfe und übernimm die Dokumentbefunde oder ergänze konkrete Geräte in der Anforderung. Controller, Funktionen, Anschlüsse und Buszuordnungen erscheinen anschließend hier.'}</p>
+          </section>}
           {equipmentClusters.length > 0 && (
             <section className="agent-equipment-clusters" aria-label="Intelligente Systemcluster">
               <div className="agent-equipment-clusters-head">
@@ -3916,15 +4116,61 @@ export function EngineeringAgentWizard({
               })()}
             </section>
           )}
-          </>}
         </fieldset>
       )}
       {phase === 'questionnaire' && activeStepId === 'status' && !submittedContext && (
         <section className="agent-wizard-status" aria-label="Auftrag vor dem Start prüfen">
-          <h3>Projektentwurf prüfen</h3>
-
+          <div className="agent-wizard-status-summary">
+            <div className="agent-wizard-analysis-summary">
+              <span className="eyebrow">Projektentwurf prüfen</span>
+              <strong>{projectName || 'Projektname fehlt'}</strong>
+              <div className="agent-wizard-analysis-counts" aria-label="Geplanter Geräteumfang">
+                {EQUIPMENT_CATEGORIES.map(({ key, label }) => (
+                  <span key={key}><small>{label}</small><b>{Number.isFinite(equipmentCounts[key]) ? equipmentCounts[key] : '–'}</b></span>
+                ))}
+                {analysisCounts.slice(EQUIPMENT_CATEGORIES.length).map(({ label }) => (
+                  <span key={label} title="Wird erst nach dem Start ermittelt"><small>{label}</small><b>–</b></span>
+                ))}
+              </div>
+              <div className="agent-equipment-list" aria-label="Erkannte Geräte im Entwurf">
+                {EQUIPMENT_CATEGORIES.map(({ key, label, type }) => {
+                  const names = [...new Set(plannedEquipment.chains
+                    .filter((chain) => type === "Controller" ? isEngineeringControllerDevice(chain.device_type) : chain.device_type === type)
+                    .map((chain) => chain.hardware_name))].sort((a, b) => a.localeCompare(b, "de"));
+                  return <details key={key}><summary>{label} · {names.length}</summary>
+                    <ul>{names.map((name) => <li key={name}>{name}</li>)}</ul>
+                  </details>;
+                })}
+              </div>
+            </div>
+            <div className="agent-wizard-overall">
+              <strong>0 %</strong>
+              <span>Noch nicht gestartet</span>
+              <progress aria-label="Gesamtfortschritt 0 Prozent" max="100" value={0} />
+            </div>
+          </div>
+          <dl className="agent-wizard-context" aria-label="Eckdaten des Entwurfs">
+            <div><dt>Projektname</dt><dd>{projectName || 'Projektname fehlt'}</dd></div>
+            <div><dt>Industrie</dt><dd>{domains.find((domain) => domain.id === selectedIndustry)?.label ?? selectedIndustry}</dd></div>
+            <div><dt>Technologien</dt><dd>{technologyGroup.options.filter((option) => selectedTechnologies.includes(option.id)).map((option) => option.label).join(' · ') || 'Keine ausgewählt'}</dd></div>
+            <div><dt>Netzarchitektur</dt><dd>{selectedArchitecture ? selectedArchitecture.label : 'Noch nicht gewählt'}</dd></div>
+            <div><dt>Geplante Netzverbindungen</dt><dd>{plannedNetworkConnections}</dd></div>
+          </dl>
+          {selectedArchitecture && <p className="mono" aria-label="Architekturschema">{selectedArchitecture.diagram}</p>}
+          <div className="agent-wizard-progress-grid" aria-label="Folgeschritte und Fortschritt der Erzeugung">
+            {SCOPE_GROUP.options.map((item, index) => (
+              <div className={`agent-wizard-progress-card ${scope.includes(item.id) ? "selected" : ""} status-empty`} key={item.id}>
+                <div>
+                  <span className="agent-wizard-progress-number">{index + 1}</span>
+                  <strong>{item.label.replace(/^\d+\s+/, "")}</strong>
+                  <b>0 %</b>
+                </div>
+                <progress aria-label={`${item.label.replace(/^\d+\s+/, "")}: 0 Prozent`} max="100" value={0} />
+                <small>Noch nicht gestartet{scope.includes(item.id) ? " · im Auftrag" : " · nicht gewählt"}</small>
+              </div>
+            ))}
+          </div>
           <p>Es wurde noch kein Auftrag gestartet. Prüfe die Beschreibung und ergänze offene Angaben.</p>
-          <h4>{projectName || 'Projektname fehlt'}</h4>
           {reviewedDocumentEvidence()}
           <p style={{ whiteSpace: 'pre-wrap' }}>{taskText || (taskFiles.length ? `Vollständige Aufgabenquelle: ${primaryFiles.map(file => file.name).join(', ')}` : 'Projektbeschreibung fehlt')}</p>
           {startBlockers.length ? <ul>{startBlockers.map((blocker) => <li key={blocker.text}>
@@ -4160,18 +4406,38 @@ function mergeTaskAttachments(current: TaskAttachment[], incoming: TaskAttachmen
   return merged.slice(-MAX_TASK_ATTACHMENTS);
 }
 
-async function readTaskAttachment(file: File, source: TaskAttachment["source"]): Promise<TaskAttachment> {
+async function readTaskAttachment(file: File, source: TaskAttachment["source"], projectId: string, requestSignal: AbortSignal): Promise<TaskAttachment> {
   const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
   const kind = attachmentKind(file, extension);
   const analysisHint = attachmentAnalysisHint(kind, extension, source);
-  const canReadAsText = file.type.startsWith("text/") || ["txt", "md", "csv", "json", "svg"].includes(extension);
+  if (file.size > MAX_CHAT_FILE_BYTES) throw new Error(`${file.name}: Die Quelldatei darf höchstens 5 MB groß sein.`);
+  const canReadAsText = ["txt", "md", "csv", "json", "svg"].includes(extension);
   const previewDataUrl = file.type.startsWith("image/") && extension !== "svg" && file.size <= 2 * 1024 * 1024
     ? await readAttachmentPreview(file)
     : undefined;
   if (!canReadAsText) {
-    return { analysisHint, kind, name: file.name, previewDataUrl, size: file.size, source };
+    const signal = AbortSignal.any([requestSignal, AbortSignal.timeout(200_000)]);
+    const sessionResponse = await fetch('/api/engineering/agent/review-session', { cache: 'no-store', signal });
+    if (!sessionResponse.ok) throw new Error('Das Einlesen der Quelldatei konnte nicht vorbereitet werden.');
+    const session = await sessionResponse.json();
+    const body = new FormData();
+    body.append('file', file);
+    const response = await fetch('/api/engineering/agent/attachments/wizard-source', {
+      method: 'POST', body, signal, headers: { 'X-Project-ID': projectId, 'X-Human-Review': 'confirmed',
+        'X-Review-CSRF': session.csrf_token },
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(`${file.name}: ${result.error || 'Einlesen fehlgeschlagen.'}`);
+    if (result.truncated !== false || typeof result.text !== 'string' || !result.text.trim()
+      || !/^[0-9a-f]{64}$/.test(result.original_sha256)) {
+      throw new Error(`${file.name}: Die Quellenextraktion ist unvollständig.`);
+    }
+    return { analysisHint: result.vision_model
+      ? `Prüfpflichtige visuelle Transkription (${result.vision_model}). ${analysisHint}` : analysisHint,
+    kind, name: file.name, previewDataUrl, size: file.size, source, originalSha256: result.original_sha256,
+    visionModel: result.vision_model,
+    content: completeWizardDocumentText(result.text) };
   }
-  if (file.size > MAX_CHAT_FILE_BYTES) throw new Error(`${file.name}: Die Textdatei darf höchstens 5 MB groß sein.`);
   try {
     const content = completeWizardDocumentText(await file.text());
     return {
@@ -4190,7 +4456,7 @@ async function readTaskAttachment(file: File, source: TaskAttachment["source"]):
 
 function formatTaskAttachment(file: TaskAttachment) {
   const source = file.source === "architecture" ? "Architektur-Evidence" : "Aufgaben-Anlage";
-  const base = `- ${source}: ${file.name} (${file.kind}, ${formatFileSize(file.size)})`;
+  const base = `- ${source}: ${file.name} (${file.kind}, ${formatFileSize(file.size)})${file.originalSha256 ? ` · SHA-256 ${file.originalSha256}` : ''}`;
   if (!file.content) return `${base}: ${file.analysisHint}`;
   return `${base}: ${file.analysisHint}\n${file.content}`;
 }

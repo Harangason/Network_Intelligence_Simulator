@@ -2,41 +2,95 @@ import { expectIntakeStartReady, startReviewedIntake } from './support/wizard-in
 import { test, expect } from 'playwright/test';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
 
-test('raw sample file keeps scope separate from concrete device and connection review @document-preview', async ({ page }) => {
+for (const sourceName of ['document-preview-example.txt', 'neu 9.txt']) {
+test(`raw sample ${sourceName} retains the complete review UI without inventing devices @document-preview`, async ({ page }) => {
   const requests: string[] = [];
+  // Transport failure is controlled; this checks automatic UI startup, not native inference.
+  await page.route('**/api/engineering/agent/document-intake', route => route.abort('connectionreset'));
   page.on('request', request => {
-    if (request.method() === 'POST' && /\/api\/engineering\/agent\/(?:chat|document-intake)(?:\?|$)/.test(request.url())) requests.push(request.url());
+    if (request.method() === 'POST' && /\/api\/engineering\/agent\/(?:chat|document-intake|document-reference-design)(?:\?|$)/.test(request.url())) requests.push(request.url());
   });
   await page.goto(`/studio/engineering?assistant=project&project=nis-e2e-source-preview-${randomUUID()}`);
   const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
   await dialog.locator('#engineering-project-name').fill('Ungeprüfte Beispieldatei');
-  await dialog.locator('fieldset.agent-project-name-step input[type=file]').setInputFiles(
-    fileURLToPath(new URL('./fixtures/document-preview-example.txt', import.meta.url)));
+  await dialog.locator('fieldset.agent-project-name-step input[type=file]').setInputFiles({
+    name: sourceName, mimeType: 'text/plain',
+    buffer: readFileSync(new URL('./fixtures/document-preview-example.txt', import.meta.url)),
+  });
   await expect(dialog.getByText(/vollständig gelesen \(11\.578 Zeichen\)/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Dokument erneut prüfen', exact: true })).toBeEnabled();
   await dialog.getByRole('button', { name: '4', exact: true }).click();
   const review = dialog.getByRole('region', { name: 'Dokumentprüfung erforderlich' });
-  await expect(review.getByRole('heading', { name: 'Beispieldokument zuerst prüfen' })).toBeVisible();
-  await expect(review).toContainText('Genannter Sollumfang');
+  await expect(review.getByRole('heading', { name: 'Geräte und Funktionen aus der Quelle übernehmen' })).toBeVisible();
+  await expect(review).toContainText('vollständige angegebene Quelle ist verbindlich');
+  await expect(dialog).not.toContainText('Beispieldokument');
+  await expect(review.getByLabel('Genannter Sollumfang')).toBeVisible();
   await expect(review).toContainText('100');
   await expect(review).toContainText('50');
+  await expect(dialog.getByRole('region', { name: 'Funktionen zuordnen' })).toHaveCount(0);
+  await expect(dialog.getByRole('spinbutton', { name: 'Controller: verbindliche Anzahl', exact: true })).toHaveValue('50');
+  await expect(dialog.getByRole('spinbutton', { name: 'Sensoren: verbindliche Anzahl', exact: true })).toHaveValue('100');
+  await expect(dialog.getByRole('table', { name: 'Kommunikationssysteme prüfen' })).toBeVisible();
+  await expect(dialog.getByRole('region', { name: 'Intelligente Systemcluster' })).toContainText('Noch keine konkreten Teilnehmer');
+  await expect(dialog.getByRole('region', { name: 'Optionale Ergänzungen zur Quelle' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: '1', exact: true }).click();
+  const reference = dialog.getByRole('region', { name: 'Optionale Ergänzungen zur Quelle' });
+  await expect(reference).toBeVisible();
+  await expect(reference.getByRole('checkbox')).not.toBeChecked();
+  const geometry = await reference.evaluate(element => {
+    const box = element.querySelector('input')!.getBoundingClientRect();
+    const text = element.querySelector('label > span')!.getBoundingClientRect();
+    const card = element.getBoundingClientRect();
+    return { checkboxWidth: box.width, checkboxHeight: box.height, textRight: text.right, cardRight: card.right,
+      horizontalOverflow: element.scrollWidth - element.clientWidth };
+  });
+  expect(geometry.checkboxWidth).toBeLessThan(24);
+  expect(geometry.checkboxHeight).toBeLessThan(24);
+  expect(geometry.textRight).toBeLessThanOrEqual(geometry.cardRight);
+  expect(geometry.horizontalOverflow).toBeLessThanOrEqual(1);
+  await reference.getByRole('checkbox').check();
+  const options = reference.locator('details.agent-reference-options');
+  const clarification = reference.getByLabel('Ergänzende Nutzeranforderung', { exact: true });
+  await expect(options).not.toHaveAttribute('open');
+  await expect(clarification).not.toBeVisible();
+  await expect(reference.getByRole('button', { name: 'NIS-Referenzentwurf erstellen', exact: true })).toBeVisible();
+  await options.locator(':scope > summary').click();
+  const additionalRequirement = 'Alle 19 Funktionsbereiche erhalten.\nVerbindlich: 25 LIN-Netze. Ergänzungen bleiben Annahmen.';
+  await clarification.fill(additionalRequirement);
+  await options.locator(':scope > summary').click();
+  await expect(clarification).not.toBeVisible();
+  await expect(options.locator(':scope > summary')).toContainText('Anforderung vorhanden');
+  await options.locator(':scope > summary').click();
+  await expect(clarification).toHaveValue(additionalRequirement);
+  await options.locator(':scope > summary').click();
+  await expect(dialog.getByRole('button', { name: 'Dokument erneut prüfen', exact: true })).toBeVisible();
   await expect(dialog.getByRole('region', { name: 'Offene Geräteangaben' })).toHaveCount(0);
   await expect(dialog.getByLabel(/Funktion \[1\. Systemumfang\]: Anschluss/)).toHaveCount(0);
   await expect(dialog.getByLabel(/Motor \[6\. 50 Funktions-ECUs\]: Anschluss/)).toHaveCount(0);
   await expect(dialog.getByRole('tree', { name: /Controller-Struktur/ })).toHaveCount(0);
-  await review.getByRole('button', { name: 'Zur Dokumentprüfung', exact: true }).click();
-  await expect(dialog.getByRole('button', { name: 'Lokalen KI-Vorschlag erstellen', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: '1', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Dokument erneut prüfen', exact: true })).toBeVisible();
   await expect(dialog.getByText(/vollständig gelesen \(11\.578 Zeichen\)/)).toBeVisible();
   await dialog.getByRole('button', { name: '5', exact: true }).click();
   await expect(dialog.getByRole('button', { name: 'Auftrag starten', exact: true })).toBeDisabled();
-  const blocker = dialog.getByRole('listitem').filter({ hasText: 'Das Beispieldokument vollständig mit der lokalen KI auswerten' });
+  const blocker = dialog.getByRole('listitem').filter({ hasText: 'Die angegebene Quelle vollständig auswerten' });
   await expect(blocker).toBeVisible();
   await expect(dialog).not.toContainText('Anschlüsse festlegen:');
   await blocker.getByRole('button', { name: 'Angabe ergänzen', exact: true }).click();
-  await expect(dialog.getByRole('button', { name: 'Lokalen KI-Vorschlag erstellen', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Dokument erneut prüfen', exact: true })).toBeVisible();
   await expect(dialog.getByText(/vollständig gelesen \(11\.578 Zeichen\)/)).toBeVisible();
-  expect(requests).toEqual([]);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toContain('/document-intake');
+  await dialog.getByRole('button', { name: '1', exact: true }).click();
+  await expect(options).not.toHaveAttribute('open');
+  await options.locator(':scope > summary').click();
+  await expect(clarification).toHaveValue(additionalRequirement);
+  await options.locator(':scope > summary').click();
+  await page.screenshot({ path: test.info().outputPath('complete-equipment-review.png') });
 });
+}
 
 test('document network failure retains the complete attachment and permits only explicit retry @document-transport', async ({ page }) => {
   // Transport contract only. Abort before backend inference; no native extraction PASS.
@@ -58,7 +112,6 @@ test('document network failure retains the complete attachment and permits only 
     name: 'vollstaendige-pruefquelle.md', mimeType: 'text/markdown', buffer: Buffer.from(source),
   });
   await expect(dialog.getByText(/vollständig gelesen \(419\.634 Zeichen\)/)).toBeVisible();
-  await dialog.getByRole('button', { name: 'Lokalen KI-Vorschlag erstellen', exact: true }).click();
   const error = dialog.locator('fieldset.agent-project-name-step').getByRole('alert');
   await expect(error).toContainText('Verbindung zur lokalen Dokumentauswertung wurde unterbrochen');
   await expect(error).toContainText('kein vollständiges Prüfergebnis empfangen');
@@ -74,16 +127,51 @@ test('document network failure retains the complete attachment and permits only 
   expect(requests).toHaveLength(2);
   expect(requests[1].source).toBe(requests[0].source);
   expect(requests[1].source_request_id).not.toBe(requests[0].source_request_id);
+  await dialog.getByRole('button', { name: '4', exact: true }).click();
+  await dialog.getByRole('button', { name: '1', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Dokument erneut prüfen', exact: true })).toBeEnabled();
+  expect(requests).toHaveLength(2);
+  await expect.poll(async () => page.evaluate(async () => {
+    const projectId = new URL(location.href).searchParams.get('project');
+    return new Promise<number>((resolve, reject) => {
+      const database = indexedDB.open('networkis-wizard', 1);
+      database.onerror = () => reject(database.error);
+      database.onsuccess = () => {
+        const db = database.result;
+        const cursor = db.transaction('intake').objectStore('intake').get([projectId!, 'full']);
+        cursor.onsuccess = () => {
+          const state = cursor.result?.state;
+          db.close();
+          resolve(state?.documentIntakeError ? state.taskFiles[0]?.content?.length ?? 0 : 0);
+        };
+        cursor.onerror = () => { db.close(); reject(cursor.error); };
+      };
+    });
+  })).toBe(source.length);
+  await page.reload();
+  await expect(description).toHaveValue('Vollständige Anlage prüfen.');
+  await expect(notes).toHaveValue('Freigaben erst nach vollständiger Prüfung.');
+  await expect(dialog.getByText(/vollständig gelesen \(419\.634 Zeichen\)/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Dokument erneut prüfen', exact: true })).toBeEnabled();
+  expect(requests).toHaveLength(2);
+  await description.fill('Geänderte vollständige Anlage prüfen.');
+  await notes.focus();
+  await expect.poll(() => requests.length).toBe(3);
+  await expect(dialog.getByRole('button', { name: 'Dokument erneut prüfen', exact: true })).toBeEnabled();
+  expect(requests[2].source).toContain(source);
+  expect(requests[2].source).toContain('Geänderte vollständige Anlage prüfen.');
   await page.screenshot({ path: test.info().outputPath('network-recovery.png') });
 });
 
 test('document intake preserves complete requirements and reports unresolved scope @parser', async ({ page }) => {
+  await page.route('**/api/engineering/agent/document-intake', route => route.abort('connectionreset'));
   await page.goto(`/studio/engineering?assistant=project&project=nis-e2e-document-${randomUUID()}`);
   const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
   await expect(dialog).toBeVisible();
   await dialog.locator('#engineering-project-name').fill('Dokumentaufnahme Fahrzeug');
   await dialog.locator('fieldset.agent-project-name-step input[type=file]').setInputFiles(
     fileURLToPath(new URL('./fixtures/document-intake-vehicle.txt', import.meta.url)));
+  await expect(dialog.getByRole('button', { name: 'Dokument erneut prüfen', exact: true })).toBeEnabled();
   await expect(dialog.getByText(/vollständig gelesen \(19\.088 Zeichen\)/)).toBeVisible();
   await dialog.getByRole('button', { name: '4', exact: true }).click();
   await expect(dialog.getByRole('heading', { name: 'Geräteumfang aus dem Dokument noch offen' })).toBeVisible();
@@ -98,11 +186,13 @@ test('document intake preserves complete requirements and reports unresolved sco
 });
 
 test('document scope answers enter inventory without hiding unanswered sensor types @parser', async ({ page }) => {
+  await page.route('**/api/engineering/agent/document-intake', route => route.abort('connectionreset'));
   await page.goto(`/studio/engineering?assistant=project&project=nis-e2e-clarification-${randomUUID()}`);
   const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
   await dialog.locator('#engineering-project-name').fill('Dokument-Rückfragen');
   await dialog.locator('fieldset.agent-project-name-step input[type=file]').setInputFiles(
     fileURLToPath(new URL('./fixtures/document-intake-vehicle.txt', import.meta.url)));
+  await expect(dialog.getByRole('button', { name: 'Dokument erneut prüfen', exact: true })).toBeEnabled();
   await dialog.getByRole('button', { name: '4', exact: true }).click();
   await dialog.getByRole('spinbutton', { name: 'Anzahl Kamera', exact: true }).fill('2');
   await dialog.getByRole('checkbox', { name: /Angaben sind ein Mindestumfang/ }).check();
@@ -137,9 +227,11 @@ test('typed document handoff retains source facts and asks for a function host @
   await dialog.locator('#engineering-project-name').fill('Typed document contract');
   const description = dialog.getByPlaceholder('Was soll dieses Projekt leisten?');
   await description.fill(source);
-  await dialog.getByRole('button', { name: 'Lokalen KI-Vorschlag erstellen', exact: true }).click();
+  await dialog.getByRole('button', { name: '4', exact: true }).click();
+  await expect(dialog.getByRole('region', { name: 'Funktionen zuordnen' })).toHaveCount(0);
   await expect(dialog.getByText('Controlled handoff contract')).toBeVisible();
   await dialog.getByRole('button', { name: 'Geprüfte Dokumentangaben übernehmen', exact: true }).click();
+  await dialog.getByRole('button', { name: '1', exact: true }).click();
   await expect(description).toHaveValue(source);
   await dialog.getByRole('button', { name: '4', exact: true }).click();
   const evidence = dialog.getByRole('region', { name: 'Übernommene Dokumentbefunde' });
@@ -157,4 +249,201 @@ test('typed document handoff retains source facts and asks for a function host @
   await expect(host).toHaveValue('Hauptrechner');
   await expect(dialog.getByRole('spinbutton', { name: 'Anzahl Encoder', exact: true })).toHaveValue('');
   await expectIntakeStartReady(dialog, false);
+});
+
+test('source totals automatically reach a reviewable plan and named I/O clusters @document-contract', async ({ page }) => {
+  // Controlled UI lifecycle only: neither native inference, durable acceptance nor simulation evidence.
+  const source = '# Quellenanforderungen\n2 Controller\n2 Sensoren\n2 Aktoren\n1 Gateway\nMotorregelung\nKarosseriesteuerung';
+  const facts = [
+    ['2 Controller','INSTANCE','CONTROLLER',2], ['2 Sensoren','INSTANCE','SENSOR',2],
+    ['2 Aktoren','INSTANCE','ACTUATOR',2], ['1 Gateway','INSTANCE','GATEWAY',1],
+    ['Motorregelung','FUNCTION','OTHER',null], ['Karosseriesteuerung','FUNCTION','OTHER',null],
+  ].map(([name,kind,role,quantity]) => ({name,kind,role,quantity,source_quote:name,source_context:[]}));
+  const identities = facts.map(fact => JSON.stringify([fact.kind,fact.source_context,fact.source_quote,fact.name]));
+  const ids = identities.map(identity => 'F'+createHash('sha256').update(identity).digest('hex').slice(0,12));
+  let analyses = 0, plans = 0, accepts = 0;
+  let record: any;
+  await page.route('**/api/engineering/agent/document-intake', async route => {
+    analyses++;
+    const request = route.request().postDataJSON();
+    await route.fulfill({json:{success:true,data:{status:'REVIEW_REQUIRED',source_complete:true,canonical_writes:false,
+      source_name:request.source_name,source_sha256:createHash('sha256').update(request.source).digest('hex'),
+      source_request_id:request.source_request_id,source_chars:Array.from(request.source).length,model:'contract-fixture',
+      interpretation:{summary:'Geprüfte Mengen und Funktionen',components:facts,technologies:[],proposed_task:'Originalquelle verwenden.',assumptions:[],open_questions:[]}}}});
+  });
+  await page.route('**/api/engineering/agent/document-reference-design', async route => {
+    plans++;
+    const request = route.request().postDataJSON();
+    expect(request.mode).toBe('REAL_PROJECT');
+    const equipment = JSON.parse(request.prompt.split('- Dokument-Geräte: ')[1].split('\n')[0]);
+    const devices = [
+      ['C1','Motorsteuerung','CONTROLLER',0,null],['C2','BodyControl','CONTROLLER',0,null],
+      ['S1','MotorTemperatur','SENSOR',1,'C1'],['S2','Türposition','SENSOR',1,'C2'],
+      ['A1','MotorVentil','ACTUATOR',2,'C1'],['A2','Türantrieb','ACTUATOR',2,'C2'],
+      ['GW','Zentrales Gateway','GATEWAY',3,null],
+    ].map(([id,name,kind,fact,owner]) => ({id,name,kind,quantity:1,source_fact_ids:[ids[Number(fact)]],owner_device_id:owner,rationale:'Prüfbarer Quellenplan'}));
+    record = {schema_version:1,design_id:'ui-source-plan',revision:1,source_sha256:equipment.source_sha256,
+      request_sha256:createHash('sha256').update(JSON.stringify(request)).digest('hex'),status:'REVIEW_REQUIRED',canonical_writes:false,
+      project_id:route.request().headers()['x-project-id'],request,qualification:'UNVERIFIED',hardware_evidence:false,
+      fact_id_map:Object.fromEntries(ids.map((id,i)=>[id,identities[i]])),decision_evidence:[],protected_fields:{},
+      proposal:{devices,ports:devices.map(device=>({id:'P'+device.id,device_id:device.id,technology:'can_fd',network_scope:'bus',role:'LOCAL',parameters:{},rationale:'Virtueller Entwurf'})),
+        functions:[{source_fact_id:ids[4],realization:'ATOMIC',executor_device_ids:['C1'],realized_by_fact_ids:[],rationale:'Quellenplan'},
+          {source_fact_id:ids[5],realization:'ATOMIC',executor_device_ids:['C2'],realized_by_fact_ids:[],rationale:'Quellenplan'}],
+        measurements:[],commands:[],communication:[],functional_dependencies:[],unresolved:[]}};
+    await route.fulfill({json:{success:true,data:record}});
+  });
+  await page.route('**/api/engineering/agent/document-reference-design/accept', async route => {
+    accepts++;
+    expect(route.request().postDataJSON()).toEqual({design_id:record.design_id,revision:record.revision,request_sha256:record.request_sha256});
+    await route.fulfill({json:{success:true,data:{...record,status:'ACCEPTED'}}});
+  });
+  await page.goto(`/studio/engineering?assistant=project&project=nis-e2e-source-clusters-${randomUUID()}`);
+  const dialog = page.getByRole('dialog', {name:'Engineering-Auftrag erstellen'});
+  await dialog.locator('#engineering-project-name').fill('Quellenplan-Cluster');
+  await dialog.getByPlaceholder('Was soll dieses Projekt leisten?').fill(source);
+  await dialog.getByRole('button', {name:'4',exact:true}).click();
+  await expect(dialog.getByText('Geprüfte Mengen und Funktionen', {exact:true})).toBeVisible();
+  expect(analyses).toBe(1);
+  expect(plans).toBe(0);
+  await dialog.getByRole('button', {name:'Geprüfte Dokumentangaben übernehmen',exact:true}).click();
+  const mismatch = dialog.getByRole('button', {name:'Custom / Proprietary bewusst beibehalten',exact:true});
+  if (await mismatch.count()) await mismatch.click();
+  const planning = dialog.getByRole('region', {name:'Geräteplan aus Originalquelle',exact:true});
+  await expect(planning.getByText(/Geräteplan zur Prüfung/)).toBeVisible();
+  expect(plans).toBe(1); expect(accepts).toBe(0);
+  await expect(dialog.getByRole('region', {name:'Funktionen zuordnen',exact:true})).toHaveCount(0);
+  await expect(dialog.getByRole('combobox', {name:/^Sensor \d+: Messgröße$/})).toHaveCount(0);
+  await expect(dialog.getByRole('spinbutton', {name:'Sensoren: verbindliche Anzahl',exact:true})).toHaveValue('2');
+  await expect(dialog.getByRole('region', {name:'Intelligente Systemcluster'})).not.toContainText('Systemgruppe · 1 Teilnehmer');
+  await planning.getByRole('button', {name:'Geprüften Geräteplan übernehmen',exact:true}).click();
+  await expect(planning.getByText(/Geräteplan übernommen/)).toBeVisible();
+  const clusters = dialog.getByRole('region', {name:'Intelligente Systemcluster'});
+  const selector = clusters.locator('.agent-cluster-selector select');
+  const options = await selector.locator('option').evaluateAll(elements=>elements.map(element=>(element as HTMLOptionElement).value));
+  const branchTexts: string[] = [];
+  for (const option of options) {
+    await selector.selectOption(option);
+    branchTexts.push(await clusters.getByRole('tree').innerText());
+  }
+  expect(branchTexts.some(text=>text.includes('Motorsteuerung') && text.includes('MotorTemperatur') && text.includes('MotorVentil') && text.includes('Motorregelung'))).toBe(true);
+  expect(branchTexts.some(text=>text.includes('BodyControl') && text.includes('Türposition') && text.includes('Türantrieb') && text.includes('Karosseriesteuerung'))).toBe(true);
+  await dialog.getByRole('button', {name:'1',exact:true}).click();
+  await dialog.getByRole('button', {name:'4',exact:true}).click();
+  await expect(planning.getByText(/Geräteplan übernommen/)).toBeVisible();
+  expect([analyses,plans,accepts]).toEqual([1,1,1]);
+});
+
+test('Gateway is a selectable function host without becoming another ECU @document-contract', async ({ page }) => {
+  // Typed handoff/UI contract only; native ownership is checked separately.
+  const plans: Record<string, unknown>[] = [];
+  await page.route('**/api/engineering/agent/document-reference-design', async route => {
+    plans.push(route.request().postDataJSON());
+    await route.fulfill({ status: 422, json: { success: false, error: 'Quellenplan-Vertragsprüfung: fehlende fachliche Angaben bleiben offen.' } });
+  });
+  const source = '# Host contract\n## Architecture\n1 Controller C1\n1 Gateway GW1\n## Functions\nRouting';
+  await page.route('**/api/engineering/agent/document-intake', async route => {
+    const request = route.request().postDataJSON();
+    const components = [
+      { name: 'Controller C1', kind: 'INSTANCE', role: 'CONTROLLER', quantity: 1, source_quote: '1 Controller C1', source_context: ['Host contract', 'Architecture'] },
+      { name: 'Gateway GW1', kind: 'INSTANCE', role: 'GATEWAY', quantity: 1, source_quote: '1 Gateway GW1', source_context: ['Host contract', 'Architecture'] },
+      { name: 'Routing', kind: 'FUNCTION', role: 'OTHER', quantity: null, source_quote: 'Routing', source_context: ['Host contract', 'Functions'] },
+    ];
+    await route.fulfill({ json: { success: true, data: { status: 'REVIEW_REQUIRED', source_name: request.source_name,
+      source_sha256: createHash('sha256').update(request.source).digest('hex'), source_request_id: request.source_request_id,
+      source_chars: Array.from(request.source).length, source_complete: true, canonical_writes: false,
+      model: 'contract-fixture', provider: 'local_ollama', interpretation: { summary: 'Gateway host contract',
+        components, technologies: [], proposed_task: 'Review the original host facts.', assumptions: [], open_questions: [] } } } });
+  });
+  await page.goto(`/studio/engineering?assistant=project&project=nis-e2e-gateway-host-${randomUUID()}`);
+  const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
+  await dialog.locator('#engineering-project-name').fill('Gateway host contract');
+  await dialog.getByPlaceholder('Was soll dieses Projekt leisten?').fill(source);
+  await dialog.getByRole('button', { name: '4', exact: true }).click();
+  await expect(dialog.getByText('Gateway host contract', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Geprüfte Dokumentangaben übernehmen', exact: true }).click();
+  const host = dialog.getByRole('combobox', { name: 'Controller für Funktion Routing', exact: true });
+  const gateway = host.getByRole('option', { name: /GW1/ });
+  await expect(gateway).toHaveCount(1);
+  const value = await gateway.getAttribute('value');
+  expect(value).toBeTruthy();
+  await host.selectOption(value!);
+  await dialog.getByRole('button', { name: 'Funktionszuordnungen übernehmen', exact: true }).click();
+  await expect(host).toHaveValue(value!);
+  await expect(dialog.getByRole('spinbutton', { name: 'Controller: verbindliche Anzahl', exact: true })).toHaveValue('1');
+  await expect(dialog.getByRole('spinbutton', { name: 'Gateways: verbindliche Anzahl', exact: true })).toHaveValue('1');
+  await expectIntakeStartReady(dialog, false);
+  await dialog.getByRole('button', { name: '2', exact: true }).click();
+  for (const name of [/^Ethernet IMPLEMENTED/, /^CAN-FD IMPLEMENTED/, /^LIN IMPLEMENTED/]) {
+    await dialog.getByRole('checkbox', { name }).check();
+  }
+  await dialog.getByRole('button', { name: '4', exact: true }).click();
+  for (const [technology, count] of [['lin', '25'], ['can_fd', '10'], ['ethernet', '5']]) {
+    await dialog.getByRole('spinbutton', { name: `generic_networking · ${technology}: verbindliche Anzahl`, exact: true }).fill(count);
+  }
+  const planning = dialog.getByRole('region', { name: 'Geräteplan aus Originalquelle', exact: true });
+  await expect(planning).toBeVisible();
+  await expect(planning).toContainText('eine Beispielvorlage wird nicht verwendet');
+  await expect(dialog.getByRole('checkbox', { name: 'Fehlende Angaben als prüfbare Referenzannahmen ergänzen lassen' })).toHaveCount(0);
+  expect(plans).toEqual([]);
+  await planning.getByRole('button', { name: 'Geräteplan aus Quelle erstellen', exact: true }).click();
+  await expect(planning.getByRole('alert')).toContainText('fehlende fachliche Angaben bleiben offen');
+  expect(plans).toHaveLength(1);
+  expect(plans[0].mode).toBe('REAL_PROJECT');
+  expect(plans[0].prompt).toContain(source);
+  expect(String(plans[0].prompt).startsWith('- Generierungsmodus: REAL_PROJECT\n')).toBe(true);
+  const equipment = JSON.parse(String(plans[0].prompt).split('- Dokument-Geräte: ')[1].split('\n')[0]);
+  expect(Object.values(equipment.function_assignments)).toContain(value);
+  expect(equipment.facts.some((fact: { name: string }) => fact.name === 'Routing')).toBe(true);
+  const networks = JSON.parse(String(plans[0].prompt).split('- Kommunikationssystem-Sollwerte: ')[1]);
+  for (const [id, count] of [['lin', 25], ['can_fd', 10], ['ethernet', 5]]) {
+    expect(networks.find((network: { id: string }) => network.id === id)?.count).toBe(count);
+  }
+  const clarification = (plans[0].reference_sources as { id: string; text: string; allowed_fields: string[] }[])
+    .find(item => item.id === 'wizard-network-requirements');
+  expect(clarification?.allowed_fields).toEqual(['ports', 'communication']);
+  expect(clarification?.text).toContain('25');
+  await expect(planning.getByRole('button', { name: 'Geprüften Geräteplan übernehmen', exact: true })).toHaveCount(0);
+  await expectIntakeStartReady(dialog, false);
+});
+
+test('wizard lists the complete registry and Boolean fuzzy filtering preserves selection @document-preview', async ({ page }) => {
+  await page.goto(`/studio/engineering?assistant=project&project=nis-e2e-technology-search-${randomUUID()}`);
+  const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
+  await dialog.locator('#engineering-project-name').fill('Technology search');
+  await dialog.getByPlaceholder('Was soll dieses Projekt leisten?').fill('Controller: C1');
+  const response = await page.request.get('/api/technologies');
+  expect(response.ok()).toBe(true);
+  const catalog = await response.json();
+  const payload = catalog.data ?? catalog;
+  const all = new Map<string, any>();
+  for (const domain of payload.domains) for (const technology of domain.technologies) if (!all.has(technology.id)) all.set(technology.id, technology);
+  await dialog.getByRole('button', { name: '2', exact: true }).click();
+  const choices = dialog.locator('.agent-choice input[type=checkbox]');
+  await expect(choices).toHaveCount(all.size);
+  const shown = await choices.evaluateAll(elements => elements.map(element => (element as HTMLInputElement).value).sort());
+  expect(shown).toEqual([...all.keys()].sort());
+  for (const technology of all.values()) {
+    if (['PLANNED', 'NOT_SUPPORTED'].includes(technology.implementation_status)) {
+      await expect(dialog.locator(`.agent-choice input[value="${technology.id}"]`)).toBeDisabled();
+    }
+  }
+  const search = dialog.getByRole('searchbox', { name: 'Technologien suchen' });
+  await search.fill('profnet');
+  await expect(choices).toHaveCount(1);
+  await expect(dialog.locator('.agent-choice input[value="profinet"]')).toBeVisible();
+  await search.fill('(Ethernet ODER CANFD) UND NICHT Generic');
+  const can = dialog.locator('.agent-choice input[value="can_fd"]');
+  await can.check();
+  await search.fill('LIN');
+  await expect(dialog.locator('.agent-choice strong').first()).toHaveText('LIN');
+  await expect(can).toHaveCount(0);
+  await search.fill('CANFD UND');
+  await expect(dialog.getByRole('alert')).toContainText('Suchbegriff');
+  await expect(choices).toHaveCount(0);
+  await search.fill('');
+  await expect(choices).toHaveCount(all.size);
+  await expect(can).toBeChecked();
+  await dialog.getByRole('button', { name: '3', exact: true }).click();
+  await dialog.getByRole('button', { name: '2', exact: true }).click();
+  await expect(can).toBeChecked();
 });

@@ -32,7 +32,7 @@ const nextConfig: NextConfig = {
     if (!backendApiUrl) return [];
     return [
       {
-        source: "/api/:path((?!agent).*)",
+        source: "/api/:path((?!agent/|agent$).*)",
         destination: `${backendApiUrl}/:path*`,
       },
     ];

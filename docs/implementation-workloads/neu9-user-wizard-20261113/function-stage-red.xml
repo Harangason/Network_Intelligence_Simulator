@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="11" skipped="0" tests="11" time="25.019" timestamp="2026-11-13T18:44:14.528293+01:00" hostname="Haranga"><testcase classname="tests.test_reference_function_stage" name="test_invalid_physical_executor_is_rejected_at_function_boundary[A]" time="5.752"><failure message="AttributeError: module 'backend.nis.agent.orchestration.project_intake' has no attribute 'validate_reference_function_hosts'">owner = 'A'
+
+    @pytest.mark.parametrize('owner', ['A', 'S', 'unknown'])
+    def test_invalid_physical_executor_is_rejected_at_function_boundary(owner):
+        prepared, candidate, _ = authored()
+        function = deepcopy(candidate['functions'][0])
+        function['executor_device_ids'] = [owner]
+        with pytest.raises(ValueError, match='Controller'):
+&gt;           i.validate_reference_function_hosts([function], candidate['devices'], prepared)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           AttributeError: module 'backend.nis.agent.orchestration.project_intake' has no attribute 'validate_reference_function_hosts'
+
+backend\tests\test_reference_function_stage.py:29: AttributeError</failure></testcase><testcase classname="tests.test_reference_function_stage" name="test_invalid_physical_executor_is_rejected_at_function_boundary[S]" time="1.871"><failure message="AttributeError: module 'backend.nis.agent.orchestration.project_intake' has no attribute 'validate_reference_function_hosts'">owner = 'S'
+
+    @pytest.mark.parametrize('owner', ['A', 'S', 'unknown'])
+    def test_invalid_physical_executor_is_rejected_at_function_boundary(owner):
+        prepared, candidate, _ = authored()
+        function = deepcopy(candidate['functions'][0])
+        function['executor_device_ids'] = [owner]
+        with pytest.raises(ValueError, match='Controller'):
+&gt;           i.validate_reference_function_hosts([function], candidate['devices'], prepared)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           AttributeError: module 'backend.nis.agent.orchestration.project_intake' has no attribute 'validate_reference_function_hosts'
+
+backend\tests\test_reference_function_stage.py:29: AttributeError</failure></testcase><testcase classname="tests.test_reference_function_stage" name="test_invalid_physical_executor_is_rejected_at_function_boundary[unknown]" time="1.796"><failure message="AttributeError: module 'backend.nis.agent.orchestration.project_intake' has no attribute 'validate_reference_function_hosts'">owner = 'unknown'
+
+    @pytest.mark.parametrize('owner', ['A', 'S', 'unknown'])
+    def test_invalid_physical_executor_is_rejected_at_function_boundary(owner):
+        prepared, candidate, _ = authored()
+        function = deepcopy(candidate['functions'][0])
+        function['executor_device_ids'] = [owner]
+        with pytest.raises(ValueError, match='Controller'):
+&gt;           i.validate_reference_function_hosts([function], candidate['devices'], prepared)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           AttributeError: module 'backend.nis.agent.orchestration.project_intake' has no attribute 'validate_reference_function_hosts'
+
+backend\tests\test_reference_function_stage.py:29: AttributeError</failure></testcase><testcase classname="tests.test_reference_function_stage" name="test_controller_and_gateway_are_valid_executors_without_mutating_source[C]" time="1.713"><failure message="AttributeError: module 'backend.nis.agent.orchestration.project_intake' has no attribute 'validate_reference_function_hosts'">owner = 'C'
+
+    @pytest.mark.parametrize('owner', ['C', 'G'])
+    def test_controller_and_gateway_are_valid_executors_without_mutating_source(owner):
+        prepared, candidate, _ = authored()
+        function = deepcopy(candidate['functions'][0])
+        function['executor_device_ids'] = [owner]
+        before = deepcopy((prepared, candidate, function))
+&gt;       i.validate_reference_function_hosts([function], candidate['devices'], prepared)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'backend.nis.agent.orchestration.project_intake' has no attribute 'validate_reference_function_hosts'
+
+backend\tests\test_reference_function_stage.py:38: AttributeError</failure></testcase><testcase classname="tests.test_reference_function_stage" name="test_controller_and_gateway_are_valid_executors_without_mutating_source[G]" time="1.714"><failure message="AttributeError: module 'backend.nis.agent.orchestration.project_intake' has no attribute 'validate_reference_function_hosts'">owner = 'G'
+
+    @pytest.mark.parametrize('owner', ['C', 'G'])
+    def test_controller_and_gateway_are_valid_executors_without_mutating_source(owner):
+        prepared, candidate, _ = authored()
+        function = deepcopy(candidate['functions'][0])
+        function['executor_device_ids'] = [owner]
+        before = deepcopy((prepared, candidate, function))
+&gt;       i.validate_reference_function_hosts([function], candidate['devices'], prepared)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'backend.nis.agent.orchestration.project_intake' has no attribute 'validate_reference_function_hosts'
+
+backend\tests\test_reference_function_stage.py:38: AttributeError</failure></testcase><testcase classname="tests.test_reference_function_stage" name="test_native_function_schema_rejects_actor_and_unknown_ids_but_accepts_gateway" time="1.691"><failure message="AssertionError: assert not True&#10; +  where True = is_valid({'devices': [], 'functions': [], 'ports': [], 'measurements': [], ...})&#10; +    where is_valid = Draft202012Validator(schema={'$defs': {'ReferenceCommand': {'additionalProperties': False, 'properties': {'definition'...itle': 'Functional Dependencies', 'type': 'array'}, ...}, 'required': ['functions_by_fact'], ...}, format_checker=None).is_valid&#10; +    and   {'devices': [], 'functions': [], 'ports': [], 'measurements': [], ...} = &lt;function test_native_function_schema_rejects_actor_and_unknown_ids_but_accepts_gateway.&lt;locals&gt;.output at 0x000002627F366CA0&gt;('A')">def test_native_function_schema_rejects_actor_and_unknown_ids_but_accepts_gateway():
+        prepared, candidate, ids = authored()
+        schema = r._reference_schema_for_stage(prepared, {'functions', 'functional_dependencies'},
+            function_ids=ids[:1], existing_devices=candidate['devices'])
+        function = {key: value for key, value in candidate['functions'][0].items() if key != 'source_fact_id'}
+        def output(owner):
+            return {**i.ReferenceDesignProposal().model_dump(mode='json'),
+                    'functions_by_fact': {ids[0]: {**function, 'executor_device_ids': [owner]}}}
+        validator = Draft202012Validator(schema)
+        assert validator.is_valid(output('G'))
+        assert validator.is_valid(output('C'))
+&gt;       assert not validator.is_valid(output('A'))
+E       AssertionError: assert not True
+E        +  where True = is_valid({'devices': [], 'functions': [], 'ports': [], 'measurements': [], ...})
+E        +    where is_valid = Draft202012Validator(schema={'$defs': {'ReferenceCommand': {'additionalProperties': False, 'properties': {'definition'...itle': 'Functional Dependencies', 'type': 'array'}, ...}, 'required': ['functions_by_fact'], ...}, format_checker=None).is_valid
+E        +    and   {'devices': [], 'functions': [], 'ports': [], 'measurements': [], ...} = &lt;function test_native_function_schema_rejects_actor_and_unknown_ids_but_accepts_gateway.&lt;locals&gt;.output at 0x000002627F366CA0&gt;('A')
+
+backend\tests\test_reference_function_stage.py:53: AssertionError</failure></testcase><testcase classname="tests.test_reference_function_stage" name="test_confirmed_host_is_bound_in_stage_and_schema_not_only_at_final_review" time="1.788"><failure message="AttributeError: module 'backend.nis.agent.orchestration.project_intake' has no attribute 'validate_reference_function_hosts'">def test_confirmed_host_is_bound_in_stage_and_schema_not_only_at_final_review():
+        prepared, candidate, ids = authored()
+        prepared['source_evidence']['function_assignments'][prepared['fact_id_map'][ids[0]]] = 'Authored Gateway'
+        function = deepcopy(candidate['functions'][0])
+        with pytest.raises(ValueError, match='bestätigter Funktionsausführer'):
+&gt;           i.validate_reference_function_hosts([function], candidate['devices'], prepared)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           AttributeError: module 'backend.nis.agent.orchestration.project_intake' has no attribute 'validate_reference_function_hosts'
+
+backend\tests\test_reference_function_stage.py:63: AttributeError</failure></testcase><testcase classname="tests.test_reference_function_stage" name="test_cross_profile_executor_is_rejected_by_same_source_scope_policy" time="1.761"><failure message="AttributeError: module 'backend.nis.agent.orchestration.project_intake' has no attribute 'validate_reference_function_hosts'">def test_cross_profile_executor_is_rejected_by_same_source_scope_policy():
+        prepared, candidate, ids = authored()
+        foreign_fact = 'foreign-source'
+        prepared['facts'][foreign_fact] = {**deepcopy(prepared['facts'][ids[0]]),
+                                          'kind': 'INSTANCE', 'source_context': ['System 2: Foreign']}
+        candidate['devices'][0]['source_fact_ids'] = [foreign_fact]
+        function = candidate['functions'][0]
+        with pytest.raises(ValueError, match='Profilgrenze'):
+&gt;           i.validate_reference_function_hosts([function], candidate['devices'], prepared)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           AttributeError: module 'backend.nis.agent.orchestration.project_intake' has no attribute 'validate_reference_function_hosts'
+
+backend\tests\test_reference_function_stage.py:78: AttributeError</failure></testcase><testcase classname="tests.test_reference_function_stage" name="test_selected_function_sources_and_eligible_hosts_are_literal_and_complete[fresh]" time="1.930"><failure message="AttributeError: module 'backend.nis.agent.orchestration.local_reasoner' has no attribute '_reference_function_stage_context'. Did you mean: '_reference_port_function_context'?">transition = 'fresh'
+
+    @pytest.mark.parametrize('transition', ['fresh', 'append', 'rebase'])
+    def test_selected_function_sources_and_eligible_hosts_are_literal_and_complete(transition):
+        prepared, candidate, ids = authored()
+        context = {'planning_stage': 'Atomare und zusammengesetzte Funktionen',
+            'original_source': prepared['source_evidence']['source_text'], 'original_facts': prepared['facts'],
+            'current_candidate': candidate, 'function_fact_ids_for_this_stage': list(ids[:1]),
+&gt;           'selected_function_context': r._reference_function_stage_context(
+                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                prepared, candidate['devices'], ids[:1]),
+            'output_fields_for_this_stage': ['functions', 'functional_dependencies']}
+E       AttributeError: module 'backend.nis.agent.orchestration.local_reasoner' has no attribute '_reference_function_stage_context'. Did you mean: '_reference_port_function_context'?
+
+backend\tests\test_reference_function_stage.py:87: AttributeError</failure></testcase><testcase classname="tests.test_reference_function_stage" name="test_selected_function_sources_and_eligible_hosts_are_literal_and_complete[append]" time="1.751"><failure message="AttributeError: module 'backend.nis.agent.orchestration.local_reasoner' has no attribute '_reference_function_stage_context'. Did you mean: '_reference_port_function_context'?">transition = 'append'
+
+    @pytest.mark.parametrize('transition', ['fresh', 'append', 'rebase'])
+    def test_selected_function_sources_and_eligible_hosts_are_literal_and_complete(transition):
+        prepared, candidate, ids = authored()
+        context = {'planning_stage': 'Atomare und zusammengesetzte Funktionen',
+            'original_source': prepared['source_evidence']['source_text'], 'original_facts': prepared['facts'],
+            'current_candidate': candidate, 'function_fact_ids_for_this_stage': list(ids[:1]),
+&gt;           'selected_function_context': r._reference_function_stage_context(
+                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                prepared, candidate['devices'], ids[:1]),
+            'output_fields_for_this_stage': ['functions', 'functional_dependencies']}
+E       AttributeError: module 'backend.nis.agent.orchestration.local_reasoner' has no attribute '_reference_function_stage_context'. Did you mean: '_reference_port_function_context'?
+
+backend\tests\test_reference_function_stage.py:87: AttributeError</failure></testcase><testcase classname="tests.test_reference_function_stage" name="test_selected_function_sources_and_eligible_hosts_are_literal_and_complete[rebase]" time="1.708"><failure message="AttributeError: module 'backend.nis.agent.orchestration.local_reasoner' has no attribute '_reference_function_stage_context'. Did you mean: '_reference_port_function_context'?">transition = 'rebase'
+
+    @pytest.mark.parametrize('transition', ['fresh', 'append', 'rebase'])
+    def test_selected_function_sources_and_eligible_hosts_are_literal_and_complete(transition):
+        prepared, candidate, ids = authored()
+        context = {'planning_stage': 'Atomare und zusammengesetzte Funktionen',
+            'original_source': prepared['source_evidence']['source_text'], 'original_facts': prepared['facts'],
+            'current_candidate': candidate, 'function_fact_ids_for_this_stage': list(ids[:1]),
+&gt;           'selected_function_context': r._reference_function_stage_context(
+                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                prepared, candidate['devices'], ids[:1]),
+            'output_fields_for_this_stage': ['functions', 'functional_dependencies']}
+E       AttributeError: module 'backend.nis.agent.orchestration.local_reasoner' has no attribute '_reference_function_stage_context'. Did you mean: '_reference_port_function_context'?
+
+backend\tests\test_reference_function_stage.py:87: AttributeError</failure></testcase></testsuite></testsuites>

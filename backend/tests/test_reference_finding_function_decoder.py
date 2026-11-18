@@ -7,6 +7,7 @@ from jsonschema import Draft202012Validator, ValidationError
 from backend.nis.agent.orchestration import local_reasoner as reasoner
 from backend.nis.agent.orchestration import project_intake as intake
 from backend.tests.test_reference_design import fixture_request, fixture_design
+from backend.tests.test_reference_reasoner import native_function_choice
 
 
 def function_case():
@@ -15,9 +16,7 @@ def function_case():
     identities = [row['source_fact_id'] for row in design['functions']]
     schema = reasoner._reference_schema_for_stage(prepared, {'functions'}, function_ids=identities)
     body = intake.ReferenceDesignProposal().model_dump(mode='json')
-    body['functions_by_fact'] = {row['source_fact_id']: {
-        key: deepcopy(value) for key, value in row.items() if key != 'source_fact_id'
-    } for row in design['functions']}
+    body['functions_by_fact'] = {row['source_fact_id']: native_function_choice(row) for row in design['functions']}
     return prepared, design, schema, body, identities
 
 
@@ -33,7 +32,7 @@ def test_decoder_rejects_function_choices_already_forbidden_by_public_validator(
     design['functions'][0].update(change)
     with pytest.raises(ValueError):
         intake.validate_reference_design(design, prepared)
-    body['functions_by_fact'][identities[0]].update(change)
+    body['functions_by_fact'][identities[0]] = native_function_choice(design['functions'][0])
     with pytest.raises(ValidationError):
         Draft202012Validator(schema).validate(body)
 
@@ -44,8 +43,8 @@ def test_valid_atomic_and_composite_choices_preserve_source_bound_public_contrac
     before = deepcopy(intake.reference_design_schema(prepared))
     if composite:
         change = dict(realization='COMPOSITE', executor_device_ids=[], realized_by_fact_ids=identities[1:])
-        body['functions_by_fact'][identities[0]].update(change)
         design['functions'][0].update(change)
+        body['functions_by_fact'][identities[0]] = native_function_choice(design['functions'][0])
     Draft202012Validator(schema).validate(body)
     result = intake.validate_reference_design(design, prepared)
     assert result['canonical_writes'] is False
@@ -110,6 +109,7 @@ def test_cycle_is_retried_in_same_function_stage_before_downstream_planning(monk
             value = json.loads(body['message']['content'])
             keys = list(value['functions_by_fact'])
             for index in (0, 1):
+                value['functions_by_fact'][keys[index]].pop('executor_device_id', None)
                 value['functions_by_fact'][keys[index]].update(realization='COMPOSITE', executor_device_ids=[], realized_by_fact_ids=[keys[1-index]])
             bad_raw = json.dumps(value)
             return httpx.Response(200, json={**body, 'message': {'content': bad_raw}})

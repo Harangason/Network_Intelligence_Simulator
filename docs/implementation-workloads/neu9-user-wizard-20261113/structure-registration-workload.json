@@ -1,0 +1,113 @@
+{
+  "goal_id": "neu9-reference-test-canonical-structure-registration",
+  "kind": "repair",
+  "repository": "I:\\PycharmProjects\\My_first_Network_Simulator",
+  "modify_code": true,
+  "allow_repair": true,
+  "status": "VALIDATING",
+  "requested_change": "Register the new reference function-stage regression module through the existing canonical structure mapping reconciler; preserve all transition and wrapper coverage.",
+  "revision_before": {
+    "docs/migrations/structure_mapping.csv": "e60d1fab2a77744c6120b0521d27289054fd50f068b95da9e71967bf5af0e162"
+  },
+  "before": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\structure-registration-before.csv",
+      "sha256": "e60d1fab2a77744c6120b0521d27289054fd50f068b95da9e71967bf5af0e162"
+    }
+  ],
+  "required_outcomes": [
+    "new_module_canonically_registered",
+    "existing_transitions_preserved",
+    "full_gate_and_exact_delivery"
+  ],
+  "validation_requirements": [
+    "structure_architecture_and_completion",
+    "complete_release_gate"
+  ],
+  "outcomes": {
+    "new_module_canonically_registered": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\secondary-repair-targeted.xml",
+          "sha256": "d2a2caad8a64e3571de8caabfa198af18c9647006c86feb61ecaebc661fb8ef7"
+        }
+      ]
+    },
+    "existing_transitions_preserved": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\secondary-repair-targeted.xml",
+          "sha256": "d2a2caad8a64e3571de8caabfa198af18c9647006c86feb61ecaebc661fb8ef7"
+        }
+      ]
+    }
+  },
+  "validations": {
+    "structure_architecture_and_completion": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\secondary-repair-targeted.xml",
+          "sha256": "d2a2caad8a64e3571de8caabfa198af18c9647006c86feb61ecaebc661fb8ef7"
+        }
+      ]
+    }
+  },
+  "repair": {
+    "owner": "PROJECT_PRODUCT",
+    "finding_ids": [
+      "new-reference-stage-module-missing-structure-map"
+    ],
+    "root_cause": "The new backend/tests/test_reference_function_stage.py file is in canonical inventory but lacks a structure_mapping.csv row.",
+    "first_failing_layer": "Canonical structure registration metadata",
+    "reproduction": "Unchanged test_mapping_covers_current_application_and_every_transition fails, explicitly listing that one new module.",
+    "evidence": [
+      {
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\secondary-original-failures.xml",
+        "sha256": "52b8680ca28f59747185599ec3faa01425d2496fb89a7181af0caeb31b0bae5d"
+      },
+      {
+        "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-c9358d4ba00c\\873c4bbbbafc\\receipt.json",
+        "sha256": "2222069c72923f9db765cca0750f1ba291399e3b52a5d7df96564f97cc24e6d8"
+      }
+    ],
+    "required_fix": "Use scripts/migrations/structure_mapping.py reconcile; retain all existing source/target/action transitions and coverage assertions.",
+    "acceptance_criteria": [
+      "Current inventory is covered",
+      "Every original transition remains",
+      "No structure test assertion is weakened"
+    ],
+    "targeted_tests": [
+      "backend/tests/test_structure_architecture.py",
+      "backend/tests/test_structure_completion.py"
+    ],
+    "affected_files": [
+      "docs/migrations/structure_mapping.csv"
+    ],
+    "weaken_assertions_to_pass": false
+  },
+  "delivery": {
+    "decision": "YES",
+    "authorization": "Verified delivery standing rule and current Wizard repair request"
+  },
+  "remaining_findings": [
+    "Complete release gate and exact deployment remain pending."
+  ],
+  "files_changed": [
+    "docs/migrations/structure_mapping.csv"
+  ],
+  "after": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\structure-registration-workload-after\\docs\\migrations\\structure_mapping.csv",
+      "sha256": "ca0ca0e3651350ba35c1e56bab7acd8e6285b2f7ab7ce851180d3d4d44acbcd5"
+    }
+  ],
+  "diff": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\structure-registration-workload.diff",
+      "sha256": "b8d13e1ea0a961d87f21567229299767c4939da5cc0cb989d38882e7432976c6"
+    }
+  ]
+}

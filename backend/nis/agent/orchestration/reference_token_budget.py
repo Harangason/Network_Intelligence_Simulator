@@ -1,8 +1,8 @@
 """Optional verified native token counts; the conservative byte guard remains default.
 
-Text renderer contract: Ollama v0.33.1 model/renderers/qwen35.go and renderer.go.
-Only the verified text-only, think=false subset is supported. This is not a
-tokenizer implementation: token IDs always come from the actual loaded worker.
+Renderer contracts: Ollama v0.33.1 Qwen35 text renderer and the exact Llama31
+Go template through the provider's render-only API. Only verified text-only,
+think=false input is supported. Token IDs come from the actual loaded worker.
 """
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ import httpx
 
 
 CONTRACT = 'ollama-0.33.1-qwen35-text-nothink-v1'
+LLAMA_CONTRACT = 'ollama-0.33.1-llama31-native-render-text-v1'
+LLAMA_TEMPLATE_SHA256 = '948af2743fc78a328dcb3b0f5a31b3d75f415840fdb699e8b1235978392ecf85'
 _CONTRACT_SOURCE_HASH = hashlib.sha256(Path(__file__).read_bytes().replace(b'\r\n', b'\n')).hexdigest()
 HOST_SOURCE_HASH = hashlib.sha256(Path(__file__).with_name('host_tokenizer.py').read_bytes().replace(b'\r\n', b'\n')).hexdigest()
 GO_SPACE = '\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000'
@@ -61,22 +63,50 @@ def model_descriptor(model, version, tags, show):
     if not re.fullmatch('[0-9a-f]{64}', identity):
         raise ValueError('Missing immutable model digest')
     header = show.get('modelfile', '').split('\nLICENSE ', 1)[0]
-    if (show.get('template', '').strip() != '{{ .Prompt }}'
-            or re.findall(r'^RENDERER (.+)$', header, re.M) != ['qwen3.5']
-            or re.findall(r'^PARSER (.+)$', header, re.M) != ['qwen3.5']
-            or show.get('details', {}).get('family') != 'qwen35'
-            or show.get('model_info', {}).get('tokenizer.ggml.add_bos_token') is not False
+    qwen = (show.get('template', '').strip() == '{{ .Prompt }}'
+            and re.findall(r'^RENDERER (.+)$', header, re.M) == ['qwen3.5']
+            and re.findall(r'^PARSER (.+)$', header, re.M) == ['qwen3.5']
+            and show.get('details', {}).get('family') == 'qwen35'
+            and show.get('model_info', {}).get('tokenizer.ggml.add_bos_token') is False)
+    llama = (hashlib.sha256(show.get('template', '').encode('utf8')).hexdigest() == LLAMA_TEMPLATE_SHA256
+             and show.get('details', {}).get('family') == 'llama'
+             and not re.search(r'^(?:RENDERER|PARSER) ', header, re.M)
+             and not show.get('renderer') and not show.get('parser'))
+    if (not (qwen or llama)
             or show.get('system') or show.get('messages')
+            or show.get('remote_host') or show.get('remote_model')
             or re.search(r'^ADAPTER ', header, re.M)):
         raise ValueError('Unverified model/template configuration')
     sources = re.findall(r'^FROM (.+)$', header, re.M)
     if not sources or not re.search(r'sha256-[0-9a-f]{64}$', sources[0]):
         raise ValueError('Missing tokenizer model artifact')
     return {'model': model, 'model_digest': identity, 'provider_version': '0.33.1',
-            'template_sha256': digest(show['template']), 'renderer': CONTRACT,
+            'template_sha256': digest(show['template']), 'renderer': CONTRACT if qwen else LLAMA_CONTRACT,
             'model_blob_sha256': sources[0][-64:],
             'configuration_sha256': digest({k: show.get(k) for k in
                 ('template', 'parameters', 'system', 'messages', 'details')})}
+
+
+def native_render_request(model, messages, maximum):
+    # Validate the same text-only shape as the established count path. The
+    # returned value is not this renderer's output: Ollama renders its own
+    # immutable Go template with truncation explicitly disabled.
+    render_supported_chat(messages)
+    return {'model': model, 'messages': messages, 'think': False, 'stream': False,
+            '_debug_render_only': True, 'truncate': False, 'shift': False,
+            'options': {'num_ctx': maximum, 'num_predict': 1}}
+
+
+def native_rendered_prompt(body, model, messages):
+    info = body.get('_debug_info') or {}
+    prompt = info.get('rendered_template')
+    if (body.get('model') != model or not isinstance(prompt, str) or not prompt
+            or info.get('image_count', 0) != 0 or body.get('eval_count', 0) != 0
+            or (body.get('message') or {}).get('content')
+            or (body.get('message') or {}).get('tool_calls')
+            or any(row['content'] and row['content'] not in prompt for row in messages)):
+        raise ValueError('Native render-only response did not retain complete text-only input')
+    return prompt
 
 
 class _NeedsCount(Exception):
@@ -112,14 +142,27 @@ class ReferenceTokenBudget:
         if not self.available:
             return None
         try:
-            prompt = render_supported_chat(messages)
             descriptor = await self._descriptor()
+            if descriptor['renderer'] == LLAMA_CONTRACT:
+                loaded_response = await self.client.get(self.api_root + '/api/ps', timeout=15)
+                loaded_response.raise_for_status()
+                loaded = [row for row in loaded_response.json().get('models', [])
+                          if row.get('name') == self.model]
+                if (len(loaded) != 1 or loaded[0].get('digest', '').removeprefix('sha256:')
+                        != descriptor['model_digest'] or loaded[0].get('context_length') != self.maximum):
+                    return None  # Observation never deliberately loads another model.
+                rendered = await self.client.post(self.chat_url,
+                    json=native_render_request(self.model, messages, self.maximum), timeout=30)
+                rendered.raise_for_status()
+                prompt = native_rendered_prompt(rendered.json(), self.model, messages)
+            else:
+                prompt = render_supported_chat(messages)
             response = await self.client.post(self.bridge_url, json={
                 'model': self.model, 'messages': messages, 'think': False,
                 'descriptor': descriptor, 'contract_source_sha256': contract_source_hash()}, timeout=30)
             response.raise_for_status()
             proof = response.json()
-            if (proof.get('schema_version') != 1 or proof.get('contract') != CONTRACT
+            if (proof.get('schema_version') != 1 or proof.get('contract') != descriptor['renderer']
                     or proof.get('contract_source_sha256') != contract_source_hash()
                     or proof.get('host_source_sha256') != HOST_SOURCE_HASH
                     or proof.get('request_sha256') != digest(messages)

@@ -142,6 +142,46 @@ def test_canonical_aliases_preserve_unicode_source_and_transport_qualifiers():
     assert document_registered_transport_citation('wifi', 'Telemetrie über WLAN')
     assert not document_registered_transport_citation('uart', 'SpaceWire/CAN/UART-ähnliche interne Busse')
     assert document_registered_transport_citation('uart', 'UART-ähnlich diskutiert; Anschluss: UART')
+    assert document_registered_transport_citation('can_fd', 'Automotive Ethernet, CAN FD und weitere Pfade')
+    assert not document_registered_transport_citation('can', 'Automotive Ethernet, CAN FD und weitere Pfade')
+
+
+def test_sensor_layer_is_a_category_even_when_its_self_check_mentions_ecus():
+    from backend.nis.agent.orchestration.project_intake import document_component_policy
+
+    assert document_component_policy(
+        'Sensorik-Ebene: Radar, Mono- oder Stereokamera sowie Selbstüberwachung in den Sensorsteuergeräten.'
+    ) == {'kind': 'CATEGORY', 'role': 'SENSOR', 'quantity': None}
+
+
+def test_project_source_comparison_marks_compatible_identity_ambiguity_and_type_conflict():
+    from backend.nis.agent.orchestration.project_intake import compare_document_to_project
+    from backend.nis.agent.tools.model import ProjectContext
+
+    context = ProjectContext('project-source-match', {
+        'hardware': [
+            {'id': 's1', 'name': 'Drucksensor', 'device_type': 'SensorController'},
+            {'id': 'a1', 'name': 'Ventil A', 'device_type': 'ECU'},
+            {'id': 'e1', 'name': 'Steuerung C1', 'device_type': 'ECU'},
+            {'id': 'e2', 'name': 'Steuerung C1', 'device_type': 'ECU'},
+        ],
+        'functions': [{'id': 'f1', 'name': 'Druck prüfen'}],
+    })
+    specs = [('Gerätename: Drucksensor', 'INSTANCE', 'SENSOR', 1),
+             ('Ventil A', 'INSTANCE', 'ACTUATOR', 1),
+             ('Steuerung C1', 'INSTANCE', 'CONTROLLER', 1),
+             ('Druck prüfen', 'FUNCTION', 'OTHER', None),
+             ('Lüfter V1', 'INSTANCE', 'ACTUATOR', 1),
+             ('100 Sensoren', 'INSTANCE', 'SENSOR', 100)]
+    facts = [{'name': name, 'source_quote': name, 'kind': kind, 'role': role, 'quantity': quantity}
+             for name, kind, role, quantity in specs]
+    result = compare_document_to_project(facts, context)
+    assert result['project_id'] == context.project_id
+    assert result['model_revision'] == context.revision
+    assert [item['status'] for item in result['observations']] == [
+        'MATCH', 'CONFLICT', 'CONFLICT', 'MATCH', 'UNMATCHED',
+    ]
+    assert [item['id'] for item in result['observations'][2]['objects']] == ['e1', 'e2']
 
 
 def test_semantic_validation_rejects_wrong_compound_controller_role_and_alternative_instance():

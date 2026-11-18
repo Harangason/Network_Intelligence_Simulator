@@ -1,0 +1,22 @@
+{
+  "compose": {
+    "status": "PASSED",
+    "command": "docker compose -f docker-compose.networkis.yml config --quiet",
+    "scope": "read-only syntax/configuration validation; no container change"
+  },
+  "startup_scripts": {
+    "status": "PASSED",
+    "files": [
+      "start-networkis.ps1",
+      "scripts/dev/start-networkis.ps1"
+    ],
+    "scope": "PowerShell parser check, not runtime delivery evidence"
+  },
+  "browser_discovery": {
+    "status": "PASSED",
+    "command": "node node_modules/playwright/cli.js test --list --reporter=list",
+    "tests": 122,
+    "files": 20,
+    "scope": "collection only; no browser requests or successful E2E claim"
+  }
+}

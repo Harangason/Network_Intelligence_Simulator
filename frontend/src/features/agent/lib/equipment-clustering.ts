@@ -460,7 +460,8 @@ function controllerBranches(
       ? endpoint.configuration.functional_owner
       : "";
     const learned = learnedAssignments.find((suggestion) => compactKey(suggestion.endpoint_name) === compactKey(endpoint.hardware_name));
-    const sourceOwned = ['explicit_user_statement', 'source_scoped_function'].includes(String(endpoint.configuration?.functional_owner_source));
+    const reviewedPlan = isReferenceDesignChain(endpoint);
+    const sourceOwned = reviewedPlan || ['explicit_user_statement', 'source_scoped_function'].includes(String(endpoint.configuration?.functional_owner_source));
     const explicitOwnerName = sourceOwned
       ? configuredOwner : learned?.controller_name || configuredOwner || "";
     const explicitOwner = controllers.find((controller) => compactKey(controller.hardware_name) === compactKey(explicitOwnerName));
@@ -471,6 +472,7 @@ function controllerBranches(
         endpoint.configuration?.functional_owner_source === 'explicit_user_statement' ? 1 : sourceOwned ? 0.9 : learned?.confidence ?? 1,
         endpoint.configuration?.functional_owner_source === 'explicit_user_statement'
           ? "Vom Nutzer ausdrücklich diesem Controller zugeordnet."
+          : reviewedPlan ? 'Zuordnung aus dem geprüften Geräteplan; technische Nachweise bleiben getrennt.'
           : sourceOwned ? 'Aus den Aufgaben des eindeutig genannten Controllers abgeleitet; Quellenbezug und Funktionszuordnung prüfen.'
           : learned?.controller_name === explicitOwnerName ? learned.reason
             : "Vom Vollständigkeitsgenerator fachlich an diesen Controller gebunden.",
@@ -606,7 +608,7 @@ export function buildEquipmentClusters(
       const stem = ownershipStem(chain.hardware_name);
       const configuredOwner = typeof chain.configuration?.functional_owner === "string" ? chain.configuration.functional_owner : "";
       const learnedOwner = learnedAssignments.find((suggestion) => compactKey(suggestion.endpoint_name) === compactKey(chain.hardware_name))?.controller_name ?? "";
-      const ownerName = ['explicit_user_statement', 'source_scoped_function'].includes(String(chain.configuration?.functional_owner_source))
+      const ownerName = isReferenceDesignChain(chain) || ['explicit_user_statement', 'source_scoped_function'].includes(String(chain.configuration?.functional_owner_source))
         ? configuredOwner : learnedOwner || configuredOwner;
       const endpointGraph = graphMode ? graphClusterFor(chain, profile) : null;
       const matchingFamilyControllers = endpointGraph && !endpointGraph.key.startsWith('system:')

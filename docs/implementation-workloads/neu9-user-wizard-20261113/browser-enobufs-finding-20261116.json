@@ -1,0 +1,104 @@
+{
+  "finding_id": "browser68-native-transport-enobufs-20261116",
+  "owner": "ENVIRONMENT",
+  "first_failing_layer": "Chromium resource fetch for required JS chunk, before React hydration/history initialization",
+  "observed_cause": "net::ERR_NO_BUFFER_SPACE loading 0dkwengtgbz44.js at16:26:47Z; resource response status-1; all other JS chunks200; input retained but initial send gate/historyReady remains disabled.",
+  "underlying_allocator_cause": "UNKNOWN; current postfailure snapshot683dynamic connections,216TIME_WAIT of16384port range,freeRAMabout9.35GiB does not prove historical port exhaustion or identify another workload as cause.",
+  "product_repair_authorized_by_this_finding": false,
+  "forbidden_shortcuts": [
+    "No disabled history/readiness/review guard",
+    "No increased click/test budget to hide failed hydration",
+    "No manual PASS receipt",
+    "No global socket/registry/port changes or unrelated service restart"
+  ],
+  "native_transport_events": [
+    {
+      "type": "resource-snapshot",
+      "snapshot": {
+        "pageref": "page@ea24f9f2e9cdff568dba773f9cdc4d2c",
+        "startedDateTime": "2026-11-16T16:26:47.024Z",
+        "time": 58.86599999997998,
+        "request": {
+          "method": "GET",
+          "url": "http://127.0.0.1:61425/_next/static/chunks/0dkwengtgbz44.js",
+          "httpVersion": "HTTP/1.1",
+          "cookies": [],
+          "headers": [
+            {
+              "name": "Origin",
+              "value": "http://127.0.0.1:61425"
+            },
+            {
+              "name": "sec-ch-ua-platform",
+              "value": "\"Windows\""
+            },
+            {
+              "name": "Referer",
+              "value": "http://127.0.0.1:61425/studio/agent?project=20260915000000000-b024e892"
+            },
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/153.0.8010.12 Safari/537.36"
+            },
+            {
+              "name": "sec-ch-ua",
+              "value": "\"HeadlessChrome\";v=\"153\", \"Not_A Brand\";v=\"8\", \"Chromium\";v=\"153\""
+            },
+            {
+              "name": "Accept-Language",
+              "value": "en-US"
+            },
+            {
+              "name": "sec-ch-ua-mobile",
+              "value": "?0"
+            }
+          ],
+          "queryString": [],
+          "headersSize": -1,
+          "bodySize": 0
+        },
+        "response": {
+          "status": -1,
+          "statusText": "",
+          "httpVersion": "HTTP/1.1",
+          "cookies": [],
+          "headers": [],
+          "content": {
+            "size": -1,
+            "mimeType": "x-unknown"
+          },
+          "headersSize": -1,
+          "bodySize": -1,
+          "redirectURL": "",
+          "_transferSize": -1,
+          "_failureText": "net::ERR_NO_BUFFER_SPACE"
+        },
+        "cache": {},
+        "timings": {
+          "send": -1,
+          "wait": -1,
+          "receive": -1
+        },
+        "_frameref": "frame@7ef692d37bd2f403da43f88c41bd1bb1",
+        "_monotonicTime": 215373.181,
+        "_resourceType": "script"
+      }
+    }
+  ],
+  "evidence": [
+    {
+      "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-3d719bd6c0d5\\2702f3549ee5\\browser\\project-draft-conflicting--a252b-verwriting-it-project-draft\\trace.zip",
+      "sha256": "1af1bff5528912ae4f32b298da737f3282571d88fa14eb4c64bb9a69fb4f4525"
+    },
+    {
+      "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-3d719bd6c0d5\\2702f3549ee5\\browser\\project-draft-conflicting--a252b-verwriting-it-project-draft\\error-context.md",
+      "sha256": "b204fe7723d538cbc8774dbc675f5bdf5b68e113946f0eab34e53eb0b9be7aab"
+    },
+    {
+      "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-3d719bd6c0d5\\2702f3549ee5\\browser\\project-draft-conflicting--a252b-verwriting-it-project-draft\\test-failed-1.png",
+      "sha256": "3d96d8b1a52c974b8a024d5a30ae1e527d18c09af15a16889c7ed84faee8912e"
+    }
+  ],
+  "previous_large_failure_comparison": "Prior119timeout trace has no ERR_NO_BUFFER_SPACE; root cause must not be conflated.",
+  "current_round": "Known failed browser68; fullround still active, no app/test/release input mutation."
+}

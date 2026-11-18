@@ -185,11 +185,11 @@ def test_required_port_keys_reject_missing_foreign_and_immutable_wire_values():
 
 
 def test_selected_function_keys_preserve_each_original_fact_without_guessing_data():
+    from backend.tests.test_reference_reasoner import native_function_choice
     prepared = intake.prepare_reference_design(fixture_request())
     rows = fixture_design(prepared)['functions']
     identities = tuple(row['source_fact_id'] for row in rows)
-    values = {row['source_fact_id']: {key: deepcopy(value) for key, value in row.items()
-                                   if key != 'source_fact_id'} for row in rows}
+    values = {row['source_fact_id']: native_function_choice(row) for row in rows}
     before = deepcopy(values)
     schema = reasoner._reference_schema_for_stage(prepared, {'functions', 'functional_dependencies'},
         function_ids=identities)
@@ -204,11 +204,11 @@ def test_selected_function_keys_preserve_each_original_fact_without_guessing_dat
 
 @pytest.mark.parametrize('corruption', ['missing', 'foreign', 'source_fact_id'])
 def test_selected_function_keys_do_not_rewrite_or_drop_original_facts(corruption):
+    from backend.tests.test_reference_reasoner import native_function_choice
     prepared = intake.prepare_reference_design(fixture_request())
     rows = fixture_design(prepared)['functions']
     identities = tuple(row['source_fact_id'] for row in rows)
-    values = {row['source_fact_id']: {key: deepcopy(value) for key, value in row.items()
-                                   if key != 'source_fact_id'} for row in rows}
+    values = {row['source_fact_id']: native_function_choice(row) for row in rows}
     if corruption == 'missing':
         values.pop(identities[-1])
     elif corruption == 'foreign':

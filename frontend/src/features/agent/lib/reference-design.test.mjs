@@ -30,6 +30,16 @@ test('unreviewed or canonical-write response cannot be adopted through a source 
   assert.throws(() => referenceDesignMarker({ ...record(), canonical_writes: true }), /prüfen/);
 });
 
+test('source-derived plan uses the same reviewed authority without inventing example mode metadata', () => {
+  const source = { ...record(), request: { mode: 'REAL_PROJECT', prompt: 'Original requirements' } };
+  const metadata = JSON.parse(referenceDesignMarker(source).slice('- Dokument-Referenzentwurf: '.length));
+  assert.deepEqual(metadata.decision_evidence, source.decision_evidence);
+  assert.deepEqual(metadata.protected_fields, source.protected_fields);
+  assert.equal(metadata.status, 'ACCEPTED');
+  assert.equal(referenceDesignMarker(source).includes('EXAMPLE_PROJECT'), false);
+  assert.throws(() => referenceDesignMarker({ ...source, status: 'REVIEW_REQUIRED' }), /prüfen/);
+});
+
 test('native streaming reader keeps complete multi-byte reference data through chunk boundaries', async () => {
   const source = record();
   source.decision_evidence.push({ rationale: 'Größe, Wärme, Maß und geprüfte äußere Geräte' });

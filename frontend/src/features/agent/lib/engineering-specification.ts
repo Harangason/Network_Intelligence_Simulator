@@ -1,5 +1,5 @@
 import technologyProjection from '../../communication/lib/technology-projection.json' with { type: 'json' };
-import { documentDeviceQuestions, documentParticipantName, documentFactIdentity, documentSystemScope, readReviewedDocumentEquipment } from './document-clarification.ts';
+import { documentInventoryTotal, documentDeviceQuestions, documentParticipantName, documentFactIdentity, documentSystemScope, readReviewedDocumentEquipment } from './document-clarification.ts';
 import { industryTemplateLabel, industryTemplateProfile } from "./industry-templates/index.ts";
 import { conciseGeneratedName } from "../../engineering/lib/engineering-names.ts";
 import { automotiveFunctionOutputs } from "./industry-templates/automotive-functions.ts";
@@ -108,6 +108,7 @@ export type ExtractedEngineeringSpecification = {
   targetCounts: EngineeringTargetCounts;
   unresolvedInventoryGroups: string[];
   documentReviewRequired?: boolean;
+  sourcePlanningRequired?: boolean;
   reference_design?: Record<string, unknown>;
 };
 
@@ -2121,7 +2122,7 @@ export function extractEngineeringSpecification(
   overrides: Partial<EngineeringHardwareCounts> = {},
   domainOverride?: string,
   completenessFirst = false,
-  options: { preview?: boolean } = {},
+  options: { preview?: boolean; sourceOnly?: boolean } = {},
 ): ExtractedEngineeringSpecification {
   const reference = readDocumentReferenceDesign(text);
   if (reference) return extractReferenceDesignSpecification(text, reference, overrides, domainOverride);
@@ -2130,13 +2131,16 @@ export function extractEngineeringSpecification(
   const originalLines = text.split(/\r?\n/);
   text = withoutPlanningLimits(text).replace(/[\u2010\u2011\u2212]/g, '-').replace(/\u00ad/g, '');
   const explicitMode = text.match(/^- Generierungsmodus:\s*(REAL_PROJECT|EXAMPLE_PROJECT)\s*$/mi)?.[1]?.toUpperCase();
-  const legacyConfirmed = !explicitMode && /per Wizard-Uebernehmen bestaetigt/.test(text);
-  const exampleRequested = engineeringGenerationMode(text) === 'EXAMPLE_PROJECT';
+  const legacyConfirmed = !options.sourceOnly && !explicitMode && /per Wizard-Uebernehmen bestaetigt/.test(text);
+  // A source-review hint never authorizes generated example devices. Preserve
+  // ordinary literal extraction and reviewed quantities for other documents.
+  const sourceReviewRequired = engineeringGenerationMode(text) === 'EXAMPLE_PROJECT';
+  const exampleRequested = !options.sourceOnly && sourceReviewRequired;
   // A source document is not an approved instance inventory. In the wizard,
   // keep its stated scope separate until typed source facts have been reviewed.
   // Confirmed generation and short, explicit structured requests retain their
   // existing path; accepted reference designs were resolved above.
-  if (options.preview && exampleRequested && !documentEquipment?.facts
+  if (options.preview && sourceReviewRequired && !documentEquipment?.facts
       && originalLines.some(line => /^\s*(?:#{1,6}\s+|\d+(?:\.\d+)*[.)]\s+)\S/u.test(line))) {
     const domain = domainOverride || domainFrom(text);
     return {
@@ -2234,6 +2238,7 @@ export function extractEngineeringSpecification(
   };
   const documentIdentityPeers = [...(documentEquipment?.devices ?? []), ...(documentEquipment?.questions ?? [])];
   for (const item of reviewedParticipants) {
+    if (options.sourceOnly && documentInventoryTotal(item)) continue;
     const baseName = documentParticipantName(item, 'name' in item ? item.name : item.label, documentIdentityPeers).replace(/\s*\([A-Z][A-Z0-9_-]{1,15}\)\s*$/, '');
     for (let index = 0; index < item.quantity; index += 1) {
       const name = item.quantity === 1 ? baseName : `${baseName}${index + 1}`;
@@ -2418,7 +2423,15 @@ export function extractEngineeringSpecification(
     };
   });
 
+  const inventoryTotals = options.sourceOnly ? reviewedParticipants.filter(documentInventoryTotal) : [];
   const requestedTargets = documentEquipment?.facts ? { ...chainCounts(recognizedChains), explicit: true } : extractEngineeringTargetCounts(text);
+  const totalCounts = chainCounts([]);
+  for (const item of inventoryTotals) {
+    const key = ({ CONTROLLER: 'ecus', GATEWAY: 'gateways', SENSOR: 'sensors', ACTUATOR: 'actuators' } as const)[item.role];
+    totalCounts[key] += item.quantity;
+  }
+  for (const key of ['ecus', 'gateways', 'sensors', 'actuators'] as const)
+    requestedTargets[key] = Math.max(requestedTargets[key], totalCounts[key]);
   const expanded = expandArchitectureChains(
     recognizedChains,
     requestedTargets,
@@ -2441,6 +2454,7 @@ export function extractEngineeringSpecification(
     communicationSystemCounts,
     networkArchitecture,
     targetCounts: expanded.targets,
+    ...(inventoryTotals.length ? { sourcePlanningRequired: true } : {}),
     unresolvedInventoryGroups: [...new Map([
       ...(documentEquipment?.facts ? [] : documentDeviceQuestions(lines.join('\n'))),
       ...(documentEquipment?.questions ?? []),
@@ -2831,6 +2845,9 @@ function extractReferenceDesignSpecification(
       reference_device_id: device.id, reference_source_fact_ids: [...device.source_fact_ids],
       reference_source_contexts: contextFor(device), reference_device: structuredClone(device),
       reference_port_id: port?.id ?? null, reference_port: port ? structuredClone(port) : null,
+      source_scoped_functions: plan.functions.filter(item => item.realization === 'ATOMIC' && item.executor_device_ids.includes(device.id))
+        .map(item => ({ name: fact(item.source_fact_id).name, source_quote: fact(item.source_fact_id).source_quote,
+          source_context: fact(item.source_fact_id).source_context ?? [] })),
       design_evidence: 'REFERENCE_ASSUMPTION', processing_evidence: 'NONE', timing_evidence: 'NONE',
       ...(owner ? { functional_owner: owner.name, functional_owner_source: device.owner_device_id ? 'reference_assumption' : 'explicit_user_statement' } : {}),
       ...(measurement ? { sensor_measurement: measurement, measurement_source: measurements.has(device.id) ? 'reference_assumption' : 'explicit_user_statement' } : {}),

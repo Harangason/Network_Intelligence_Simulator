@@ -25,6 +25,19 @@ function questionIdentity(role: string, quote: string, label: string, context: s
 }
 export const DOCUMENT_EQUIPMENT_MARKER = '- Dokument-Geräte: ';
 
+/** A total is a source requirement, not the identity of each counted device. */
+export function documentInventoryTotal(item: { name?: string; label?: string; role: string; quantity: number }) {
+  const name = (item.name ?? item.label ?? '').replace(/[*_`]/g, '').trim()
+    .replace(/^\d+\s+/, '').replace(/\s*[:=]\s*\d+$/, '').trim();
+  const nouns: Record<string, RegExp> = {
+    CONTROLLER: /^(?:Funktions[- ]?)?(?:ECUs?|Controller|Steuergeräte|Steuergeraete)$/iu,
+    SENSOR: /^Sensor(?:en|s)?$/iu,
+    ACTUATOR: /^(?:Aktoren|Aktuatoren|Actuators?)$/iu,
+    GATEWAY: /^Gateways?$/iu,
+  };
+  return item.quantity > 1 && !!nouns[item.role]?.test(name);
+}
+
 /** Review selections do not change the original document submitted to Qwen. */
 export function documentReviewSource(source: string) {
   return source.replace(/^- (?:Sensor-Messgrößen|Aktor-Befehle|Geräteanschlüsse|Gerätezuordnungen|Geräte-Spezifikationen|Dokument-Geräte):[^\r\n]*(?:\r?\n|$)/gm, '').trim();

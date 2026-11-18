@@ -1,0 +1,141 @@
+{
+  "goal_id": "neu9-canonical-structure-registration-20261116",
+  "kind": "repair",
+  "repository": "I:\\PycharmProjects\\My_first_Network_Simulator",
+  "modify_code": true,
+  "allow_repair": true,
+  "status": "VALIDATING",
+  "revision_before": {
+    "docs/migrations/structure_mapping.csv": "ca0ca0e3651350ba35c1e56bab7acd8e6285b2f7ab7ce851180d3d4d44acbcd5"
+  },
+  "before": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\structure-registration-20261116-before.csv",
+      "sha256": "ca0ca0e3651350ba35c1e56bab7acd8e6285b2f7ab7ce851180d3d4d44acbcd5"
+    }
+  ],
+  "protected_foreign_documents": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\KONZEPT_PROJEKTWISSEN_RAG_2026-11-16.md",
+      "sha256": "1b6d0a0856d39eb993fad7f08925444a3b09557317df5ac157366a969bcd9567"
+    },
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\PRUEFANWEISUNG_HOMOLOGATION_WISSENSBASIS_NIS_EIP_2026-11-16.md",
+      "sha256": "aae30f27b72341266e09fb6fcd26293910c7baa786ca163da48a83b1265aca0f"
+    }
+  ],
+  "required_outcomes": [
+    "new_documents_registered",
+    "prior_transitions_and_foreign_documents_preserved",
+    "complete_gate_pass_and_exact_delivery"
+  ],
+  "validation_requirements": [
+    "canonical_generator",
+    "targeted_structure_suite",
+    "complete_release_gate"
+  ],
+  "repair": {
+    "owner": "PROJECT_PRODUCT",
+    "finding_ids": [
+      "missing-nov16-documents-in-canonical-structure-registry"
+    ],
+    "root_cause": "Two independently authored documentation files existed before the gate, but the canonical derived CSV was not reconciled. The full structure coverage guard correctly reports both missing paths. Application/native decoder tests passed.",
+    "first_failing_layer": "Canonical structure mapping metadata coverage",
+    "reproduction": "Complete frozen release gate terminal FAIL: sole failure test_structure_completion.py::test_mapping_covers_current_application_and_every_transition.22957PASS,56subtests,2skip. Read-only inventory difference returns exactly the two protected documents.",
+    "evidence": [
+      {
+        "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-4295a17f3b6f\\56374cec562e\\receipt.json",
+        "sha256": "571a1399cb645e47c91cfdf7dffe7196397b11d0201e246c1e563ab208a55e74"
+      },
+      {
+        "path": "F:\\CodexOrdner\\NIS-Archive\\release-gates\\delivery-4295a17f3b6f\\56374cec562e\\backend-tests.log",
+        "sha256": "5db149b0050d9308e89a3584cd710bda5cf2c0a7335a7efaf9c168a81b9775db"
+      }
+    ],
+    "affected_files": [
+      "docs/migrations/structure_mapping.csv"
+    ],
+    "affected_services": [
+      "Canonical structure inventory/migration registry"
+    ],
+    "required_fix": "Run existing scripts/migrations/structure_mapping.py after this gate is terminal; retain all existing transition tuples and protect document bytes. No assertion or inventory exclusion change.",
+    "acceptance_criteria": [
+      "Inventory subset covered by canonical CSV",
+      "All prior source/target/action tuples retained",
+      "Protected foreign documents unchanged",
+      "Full structure regression passes before another gate"
+    ],
+    "targeted_tests": [
+      "backend/tests/test_structure_completion.py",
+      "backend/tests/test_structure_architecture.py",
+      "backend/tests/test_structure_consolidation.py"
+    ],
+    "weaken_assertions_to_pass": false
+  },
+  "delivery": {
+    "decision": "YES",
+    "authorization": "Standing verified NIS delivery; no production change before full PASS"
+  },
+  "remaining_findings": [
+    "Actual neu9 all9workflow and ALLsimulation still open"
+  ],
+  "files_changed": [
+    "docs/migrations/structure_mapping.csv"
+  ],
+  "after": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\structure-registration-20261116-after.csv",
+      "sha256": "aaf10f0c617a2c6c440886a64dd2abe318ca8517ef6421380f3caf4b6b35f898"
+    }
+  ],
+  "diff": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\structure-registration-20261116.diff",
+      "sha256": "200d39653398bb3f18f29a4a2a426c6a8771263836dc3628fe689625f425ed8a"
+    }
+  ],
+  "validations": {
+    "canonical_generator": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\structure-registration-20261116-verification.json",
+          "sha256": "c6d69a74178689aa5e62b7448cd7c18ee3d05684b80aaf8ddd4db16e2ae30cb6"
+        },
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\structure-registration-20261116-after.csv",
+          "sha256": "aaf10f0c617a2c6c440886a64dd2abe318ca8517ef6421380f3caf4b6b35f898"
+        }
+      ]
+    },
+    "targeted_structure_suite": {
+      "evidence": [
+        {
+          "sha256": "6ec0c9acfbfeef69dfa71cb7670070c75a802e05fa36c52b810c240399e0ed46",
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\structure-registration-20261116-targeted.xml"
+        }
+      ],
+      "status": "PASSED"
+    }
+  },
+  "outcomes": {
+    "new_documents_registered": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\structure-registration-20261116-verification.json",
+          "sha256": "c6d69a74178689aa5e62b7448cd7c18ee3d05684b80aaf8ddd4db16e2ae30cb6"
+        }
+      ]
+    },
+    "prior_transitions_and_foreign_documents_preserved": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\neu9-user-wizard-20261113\\structure-registration-20261116-verification.json",
+          "sha256": "c6d69a74178689aa5e62b7448cd7c18ee3d05684b80aaf8ddd4db16e2ae30cb6"
+        }
+      ]
+    }
+  }
+}

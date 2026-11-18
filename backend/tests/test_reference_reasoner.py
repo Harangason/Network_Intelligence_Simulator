@@ -342,8 +342,7 @@ def reasoner_with_transport(monkeypatch, *, family='qwen3', truncate=False, capt
         if 'functions_by_fact' in payload['format']['properties']:
             rows = candidate.get('functions', [])
             if len({row['source_fact_id'] for row in rows}) == len(rows):
-                candidate['functions_by_fact'] = {row['source_fact_id']: {
-                    key: deepcopy(value) for key, value in row.items() if key != 'source_fact_id'} for row in rows}
+                candidate['functions_by_fact'] = {row['source_fact_id']: native_function_choice(row) for row in rows}
                 candidate['functions'] = []
         native_content = (' \n' if wire_padding else '') + json.dumps(candidate) + ('\n ' if wire_padding else '')
         return httpx.Response(200, json={'message': {'content': native_content}, 'done': True, 'done_reason': 'length' if truncate else 'stop',
@@ -352,6 +351,19 @@ def reasoner_with_transport(monkeypatch, *, family='qwen3', truncate=False, capt
     asyncio.run(instance.client.aclose())
     instance.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     return instance, prepared, observed
+
+
+def native_function_choice(row):
+    """Encode fixture decisions in the explicit private native selection contract."""
+    value = {key: deepcopy(item) for key, item in row.items() if key != 'source_fact_id'}
+    if value['realization'] == 'ATOMIC':
+        executors = value['executor_device_ids']
+        if len(executors) == 1:
+            value.update(realization='ATOMIC_SINGLE', executor_device_id=executors[0])
+            value.pop('executor_device_ids')
+        else:
+            value['realization'] = 'ATOMIC_DISTRIBUTED'
+    return value
 
 
 def test_local_request_ids_are_remapped_with_actual_communication_ids(monkeypatch):
@@ -425,11 +437,22 @@ def offered_new_inventory_id(schema, choice_kind):
     return identities[0]
 
 
-def test_stage_catalogs_preserve_originals_and_only_supply_selected_port_schemas(monkeypatch):
+@pytest.mark.parametrize('mode', ['EXAMPLE_PROJECT', 'REAL_PROJECT'])
+def test_stage_catalogs_preserve_originals_and_only_supply_selected_port_schemas(monkeypatch, mode):
     payloads = []
-    reasoner, prepared, observed = reasoner_with_transport(monkeypatch, capture=payloads)
+    reasoner, prepared, observed = reasoner_with_transport(monkeypatch, capture=payloads,
+        request={**fixture_request(), 'mode': mode})
     result = run_reference(reasoner, prepared)
     assert result['status'] == 'REVIEW_REQUIRED' and result['canonical_writes'] is False
+    assert result['mode'] == mode
+    assert payloads
+    for payload in payloads:
+        system = payload['messages'][0]['content']
+        if mode == 'REAL_PROJECT':
+            assert 'Originalanforderungen' in system and 'keine Beispielvorlage' in system
+            assert 'für ausdrücklich gewählte Beispielprojekte' not in system
+        else:
+            assert 'für ausdrücklich gewählte Beispielprojekte' in system
     assert len(result['proposal']['ports']) == 3
     assert all(row['parameters'] == {'bitrate_bps': 500000} for row in result['proposal']['ports'])
     parameter_stages = [row for row in observed if row['port_ids_for_this_stage']]
@@ -860,21 +883,31 @@ def test_existing_inventory_binding_survives_additional_selected_source():
     assert row['source_fact_ids'] != changed['source_fact_ids']
 
 
-def test_declared_controller_count_and_identities_are_compiled_without_native_choices():
-    prepared = intake.prepare_reference_design(fixture_request(controller_count=3))
+def test_literal_controller_identity_is_compiled_without_native_choices():
+    prepared = intake.prepare_reference_design(fixture_request())
     rows, events = _reference_declared_instances(prepared, prepared['facts'])
-    assert len(rows) == 3 and len({row['id'] for row in rows}) == 3
+    assert len(rows) == 1 and len({row['id'] for row in rows}) == 1
     source_id = next(key for key, fact in prepared['facts'].items() if fact['kind'] == 'INSTANCE')
     expected_names = {row['name'] for row in prepared['catalog']['source_devices']}
     assert {row['name'] for row in rows} == expected_names
     assert all(row['source_fact_ids'] == [source_id] and row['kind'] == 'CONTROLLER'
                and row['quantity'] == 1 and row['owner_device_id'] is None for row in rows)
-    assert events[0]['quantity'] == 3 and events[0]['native_model_call'] is False
+    assert events[0]['quantity'] == 1 and events[0]['native_model_call'] is False
     assert events[0]['hardware_evidence'] is False
     assert _reference_declared_instances(prepared, prepared['facts']) == (rows, events)
     findings = intake._validate_reference_inventory({'devices': rows}, prepared, [], partial=True)
     assert not any(row['target_ref'] == source_id for row in findings)
     assert findings  # Declared sensors/actors still need native planning; no review/approval.
+
+
+def test_bare_controller_quantity_does_not_compile_numbered_slots_as_literal_names():
+    prepared = intake.prepare_reference_design(fixture_request(controller_count=50))
+    fact_id = next(key for key, fact in prepared['facts'].items() if fact['role'] == 'CONTROLLER')
+    slots = prepared['catalog']['source_devices']
+    assert len(slots) == 50
+    assert all(row['name'] not in prepared['facts'][fact_id]['source_quote'] for row in slots)
+    assert intake.reference_inventory_source_names(prepared, fact_id) == []
+    assert _reference_declared_instances(prepared, prepared['facts']) == ([], [])
 
 
 def test_ambiguous_source_identity_is_not_invented_by_literal_compiler():
@@ -1303,6 +1336,25 @@ def test_reference_history_rebase_keeps_full_current_sources_and_catalogs():
     assert _reference_context_window(messages, 131072) == 131072
     with pytest.raises(ValueError, match='keine Quelle gekürzt'):
         _reference_context_messages(history, {}, {**current, 'original_source': 'x' * 131072}, 'system', 131072)
+
+
+def test_proposed_inventory_batch_exposes_already_bound_names_at_the_current_selection():
+    from backend.nis.agent.orchestration.local_reasoner import _reference_context_messages
+
+    current = {
+        'planning_stage': 'Physisches Quelleninventar',
+        'inventory_target_for_this_stage': {'fact_id': 'F_SENSOR', 'proposed_names': True, 'minimum_rows': 2},
+        'current_candidate': {'devices': [
+            {'id': 's1', 'name': 'Motorraum-Temperatursensor 1', 'source_fact_ids': ['F_SENSOR']},
+            {'id': 's2', 'name': 'Motoröldrucksensor 1', 'source_fact_ids': ['F_SENSOR']},
+            {'id': 'c1', 'name': 'Motorsteuergerät', 'source_fact_ids': ['F_ECU']},
+        ]},
+    }
+    messages, _, _ = _reference_context_messages([], None, current, 'system', 131072)
+    selection = json.loads(messages[-1]['content'])['nis_current_selection']
+    assert selection['already_bound_names'] == ['Motorraum-Temperatursensor 1', 'Motoröldrucksensor 1']
+    assert 'Wiederhole keinen' in selection['instruction']
+    assert effective_reference_context(messages) == current
 
 
 def test_reference_retry_keeps_exact_invalid_reply_and_same_current_context(monkeypatch):

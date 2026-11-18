@@ -1,0 +1,96 @@
+--- before/frontend/src/features/agent/ui/agent-chat-core.tsx
++++ after/frontend/src/features/agent/ui/agent-chat-core.tsx
+@@ -2323,17 +2323,23 @@
+   }
+ 
+   function referenceReview() {
+-    return <section className="agent-cluster-review" aria-label="Beispiel und Referenzannahmen">
++    return <section className="agent-cluster-review agent-reference-review" aria-label="Beispiel und Referenzannahmen">
+       <h3>Beispielprojekt mit Referenzentwurf</h3>
+       <label><input type="checkbox" disabled={effectiveBusy} checked={referenceExample} onChange={event => setReferenceExample(event.target.checked)} />
+         Fehlende Beispieldaten von NIS als prüfbare Referenzannahmen planen lassen</label>
+       {referenceExample && <>
++        <p>Originalquelle und Stückzahlen bleiben verbindlich. Ergänzungen bleiben Referenzannahmen.</p>
++        <details className="agent-reference-options">
++          <summary>Zusatzangaben{referenceClarification.trim() ? ' · Anforderung vorhanden' : ''}{referenceFiles.length ? ` · ${referenceFiles.length} Referenzdatei${referenceFiles.length === 1 ? '' : 'en'}` : ''}</summary>
++          <div className="agent-reference-options-fields">
+         <p>Die Originalquelle bleibt erhalten. Ergänzende Referenzen bestimmen keine neuen Stückzahlen. Neue Auslegungsdaten bleiben Referenzannahmen, auch nach ihrer Übernahme.</p>
+         <label>Ergänzende Nutzeranforderung<textarea aria-label="Ergänzende Nutzeranforderung" rows={3} disabled={effectiveBusy} value={referenceClarification} onChange={event => setReferenceClarification(event.target.value)} /></label>
+         <label>Ergänzende Referenzdatei<input aria-label="Ergänzende Referenzdatei" type="file" accept=".txt,.md,.json,.csv" multiple disabled={effectiveBusy}
+           onChange={event => { void handleTaskFiles(event.target.files, 'reference'); event.currentTarget.value = ''; }} /></label>
+-        <ul>{referenceFiles.map(file => <li key={file.name}>{file.name} · {file.content?.length.toLocaleString('de-DE')} Zeichen · nur Funktionszuordnung, Anschlüsse, Messdaten, Befehle und Kommunikation
+-          <button type="button" disabled={effectiveBusy} onClick={() => setTaskFiles(taskFiles.filter(item => item !== file))}>Referenz entfernen</button></li>)}</ul>
++        {referenceFiles.length > 0 && <ul>{referenceFiles.map(file => <li key={file.name}>{file.name} · {file.content?.length.toLocaleString('de-DE')} Zeichen · nur Funktionszuordnung, Anschlüsse, Messdaten, Befehle und Kommunikation
++          <button type="button" disabled={effectiveBusy} onClick={() => setTaskFiles(taskFiles.filter(item => item !== file))}>Referenz entfernen</button></li>)}</ul>}
++          </div>
++        </details>
+         <button type="button" className="button secondary" disabled={effectiveBusy || !activeDocumentEquipment} onClick={() => void referenceAction()}>NIS-Referenzentwurf erstellen</button>
+         {!activeDocumentEquipment && <p>Die vollständigen Dokumentbefunde zuerst prüfen und übernehmen.</p>}
+         {referenceBusy && <p role="status">{referenceProgress} <button className="button secondary tiny" type="button"
+--- before/frontend/src/app/globals.css
++++ after/frontend/src/app/globals.css
+@@ -6611,6 +6611,17 @@
+ }
+ .agent-cluster-review { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface-deep); }
+ .agent-cluster-review.selected { border-color: rgba(149, 241, 82, .32); }
++.agent-reference-review { gap: 8px; }
++.agent-reference-review > h3 { margin: 0; font-size: 14px; }
++.agent-reference-review > label { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; }
++.agent-reference-review > label input { flex: 0 0 auto; margin: 2px 0 0; }
++.agent-reference-review > p { margin: 0; font-size: 12px; }
++.agent-reference-options > summary { cursor: pointer; padding: 4px 0; font-size: 12px; }
++.agent-reference-options-fields { display: grid; gap: 8px; margin-top: 8px; min-width: 0; }
++.agent-reference-options-fields p { margin: 0; color: var(--muted); font-size: 12px; }
++.agent-reference-options-fields label { display: grid; gap: 4px; min-width: 0; font-size: 12px; }
++.agent-reference-options-fields textarea { box-sizing: border-box; width: 100%; min-height: 96px; max-height: 240px; padding: 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface-deep); color: var(--text); font: inherit; resize: vertical; }
++.agent-reference-options-fields input[type="file"] { max-width: 100%; font: inherit; }
+ .agent-device-connection { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+ .agent-device-connection > span { min-width: 160px; overflow-wrap: anywhere; }
+ .agent-device-choice { display: grid; gap: 6px; min-width: 180px; }
+--- before/frontend/e2e/document-intake.spec.ts
++++ after/frontend/e2e/document-intake.spec.ts
+@@ -8,7 +8,7 @@
+ test(`raw sample ${sourceName} retains the complete review UI without inventing devices @document-preview`, async ({ page }) => {
+   const requests: string[] = [];
+   page.on('request', request => {
+-    if (request.method() === 'POST' && /\/api\/engineering\/agent\/(?:chat|document-intake)(?:\?|$)/.test(request.url())) requests.push(request.url());
++    if (request.method() === 'POST' && /\/api\/engineering\/agent\/(?:chat|document-intake|document-reference-design)(?:\?|$)/.test(request.url())) requests.push(request.url());
+   });
+   await page.goto(`/studio/engineering?assistant=project&project=nis-e2e-source-preview-${randomUUID()}`);
+   const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
+@@ -29,7 +29,23 @@
+   await expect(dialog.getByRole('spinbutton', { name: 'Sensoren: verbindliche Anzahl', exact: true })).toHaveValue('100');
+   await expect(dialog.getByRole('table', { name: 'Kommunikationssysteme prüfen' })).toBeVisible();
+   await expect(dialog.getByRole('region', { name: 'Intelligente Systemcluster' })).toContainText('Noch keine konkreten Teilnehmer');
+-  await expect(dialog.getByRole('region', { name: 'Beispiel und Referenzannahmen' })).toBeVisible();
++  const reference = dialog.getByRole('region', { name: 'Beispiel und Referenzannahmen' });
++  await expect(reference).toBeVisible();
++  await reference.getByRole('checkbox').check();
++  const options = reference.locator('details.agent-reference-options');
++  const clarification = reference.getByLabel('Ergänzende Nutzeranforderung', { exact: true });
++  await expect(options).not.toHaveAttribute('open');
++  await expect(clarification).not.toBeVisible();
++  await expect(reference.getByRole('button', { name: 'NIS-Referenzentwurf erstellen', exact: true })).toBeVisible();
++  await options.locator(':scope > summary').click();
++  const additionalRequirement = 'Alle 19 Funktionsbereiche erhalten.\nVerbindlich: 25 LIN-Netze. Ergänzungen bleiben Annahmen.';
++  await clarification.fill(additionalRequirement);
++  await options.locator(':scope > summary').click();
++  await expect(clarification).not.toBeVisible();
++  await expect(options.locator(':scope > summary')).toContainText('Anforderung vorhanden');
++  await options.locator(':scope > summary').click();
++  await expect(clarification).toHaveValue(additionalRequirement);
++  await options.locator(':scope > summary').click();
+   await expect(dialog.getByRole('button', { name: 'Lokalen KI-Vorschlag erstellen', exact: true })).toBeVisible();
+   await expect(dialog.getByRole('region', { name: 'Offene Geräteangaben' })).toHaveCount(0);
+   await expect(dialog.getByLabel(/Funktion \[1\. Systemumfang\]: Anschluss/)).toHaveCount(0);
+@@ -48,6 +64,10 @@
+   await expect(dialog.getByText(/vollständig gelesen \(11\.578 Zeichen\)/)).toBeVisible();
+   expect(requests).toEqual([]);
+   await dialog.getByRole('button', { name: '4', exact: true }).click();
++  await expect(options).not.toHaveAttribute('open');
++  await options.locator(':scope > summary').click();
++  await expect(clarification).toHaveValue(additionalRequirement);
++  await options.locator(':scope > summary').click();
+   await page.screenshot({ path: test.info().outputPath('complete-equipment-review.png') });
+ });
+ }

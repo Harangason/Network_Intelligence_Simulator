@@ -216,6 +216,8 @@ def document_component_policy(text: str):
     if re.search(r'^\s*(?:[\w-]*REQ[-_]|Anforderungen\s*:|Requirements\s*:)|\b(?:muss|müssen|must|shall|soll|sollen|should)\b', text, re.I):
         return {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
     label = re.sub(r'^\s*(?:[-*]\s+)?\*{0,2}', '', text).strip().rstrip('*')
+    if re.match(r'^(?:Sichtbare Verbindung|Sichtbare Gruppierung|Unklar im Bild)\s*:', label, re.I):
+        return {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
     if (re.match(r'^(?:je|jede[rsnm]?|each|every)\b.*\b(?:erhält|erhalten|receives?|signals?|signale)\b', label, re.I)
             or re.match(r'^(?:Signal|Messgröße|Measurement|Einheit|Unit|Auflösung|Resolution)\s*:', label, re.I)
             or re.match(r'^[A-Za-z_]\w*\s*(?:[<>]=?|==?|!=)', label)
@@ -233,6 +235,9 @@ def document_component_policy(text: str):
         return {'kind': 'FUNCTION', 'role': 'OTHER', 'quantity': None}
     if re.fullmatch(r'(?:Body\s+)?Control Module', label, re.I):
         return {'kind': 'CATEGORY', 'role': 'CONTROLLER', 'quantity': None}
+    layer = re.match(r'^(Sensorik|Aktorik)(?:-Ebene)\s*:', label, re.I)
+    if layer:
+        return {'kind': 'CATEGORY', 'role': 'SENSOR' if layer[1].casefold() == 'sensorik' else 'ACTUATOR', 'quantity': None}
     if re.search(r'\b(?:Funktionen?|Functions?|Aufgaben|Responsibilities)\s*:|software|algorithm|logik|processing|fusion|regelung|planung|kontrolle|zeitprogramme|schnittstell|interface|fronthaul|backhaul', text, re.I):
         return {'kind': 'FUNCTION', 'role': 'OTHER', 'quantity': None}
     # Actions describe behavior even when their objects contain hardware words.
@@ -1147,20 +1152,74 @@ def validate_document_interpretation(value, source: str, *, context_aliases=None
     return result.model_dump(mode='json')
 
 
+def compare_document_to_project(components, context):
+    """Read-only identity comparison for source review at an exact model revision."""
+    from collections import defaultdict
+    from hashlib import sha256
+    from backend.nis.engineering.scope_rules import hardware_scope_category
+    from backend.nis.engineering.structure.structure_rules import normalize_hardware_name
+
+    def key(value):
+        return ' '.join(unicodedata.normalize('NFKC', value).casefold().split())
+
+    def hardware_label(value):
+        return normalize_hardware_name(re.sub(r'^Gerätename\s*:\s*', '', value, flags=re.I).strip(' "*'))
+
+    snapshot = context.snapshot()
+    hardware, functions = defaultdict(list), defaultdict(list)
+    for row in snapshot.get('hardware', []):
+        hardware[key(hardware_label(row['name']))].append(row)
+    for row in snapshot.get('functions', []):
+        functions[key(row['name'])].append(row)
+    if not hardware and not functions:
+        return None
+
+    expected_role = {'CONTROLLER': 'ecus', 'GATEWAY': 'gateways', 'SENSOR': 'sensors', 'ACTUATOR': 'actuators'}
+    observations = []
+    for fact in components:
+        kind = fact['kind']
+        label = fact['name']
+        if kind == 'INSTANCE' and fact.get('quantity') == 1 and fact['role'] in expected_role:
+            candidates = hardware[key(hardware_label(label))]
+            compatible = all(hardware_scope_category(row.get('device_type')) == expected_role[fact['role']]
+                             for row in candidates)
+        elif kind == 'FUNCTION':
+            candidates = functions[key(label)]
+            compatible = True
+        else:
+            continue
+        observations.append({
+            'name': label, 'kind': kind, 'fact_id': sha256(document_fact_identity(fact).encode()).hexdigest(),
+            'status': ('MATCH' if len(candidates) == 1 and compatible else 'CONFLICT'
+                       if candidates else 'UNMATCHED'),
+            'objects': [{'id': str(row['id']), 'name': row['name']} for row in candidates],
+        })
+    return {'project_id': context.project_id, 'model_revision': context.revision, 'observations': observations}
+
+
 def interpret_project_document(arguments):
     """Native MCP/HTTP entry point; inference creates review data, no model writes."""
     import asyncio
     from backend.nis.agent.orchestration.local_reasoner import LocalEngineeringReasoner
+    from backend.nis.engineering.projects.project_context import current_project_id
     request = DocumentIntakeRequest.model_validate({key: value for key, value in arguments.items() if not key.startswith('_')})
     async def run():
         reasoner = LocalEngineeringReasoner()
+        reasoner.reference_checkpoint_project = current_project_id()
         try:
             result = await reasoner.interpret_document(request.source, request.source_name)
             result['source_request_id'] = request.source_request_id
             return result
         finally:
             await reasoner.client.aclose()
-    return asyncio.run(run())
+    result = asyncio.run(run())
+    from backend.nis.agent.api.tool_contract import Permission
+    if Permission.READ_MODEL.value in arguments.get('_permissions', ()):
+        from backend.nis.agent.tools.model import ProjectRepository
+        result['project_comparison'] = compare_document_to_project(
+            result['interpretation']['components'], ProjectRepository().context(),
+        )
+    return result
 
 
 def is_project_request(prompt: str) -> bool:
@@ -1310,7 +1369,7 @@ class ReferenceSource(_ReferenceModel):
 
 
 class ReferenceDesignRequest(_ReferenceModel):
-    mode: Literal['EXAMPLE_PROJECT']
+    mode: Literal['EXAMPLE_PROJECT', 'REAL_PROJECT']
     prompt: str = Field(min_length=1, max_length=4 * DOCUMENT_SOURCE_MAX_CHARS + 100_000)
     reference_sources: list[ReferenceSource] = Field(default_factory=list, max_length=16)
     source_request_id: str | None = Field(default=None, min_length=8, max_length=120)
@@ -1655,6 +1714,32 @@ def validate_reference_design_profile(result: dict, prepared: dict, profile) -> 
     return _validate_reference_design(result, prepared, profile=tuple(profile))
 
 
+def reference_inventory_source_names(prepared: dict, fact_id: str) -> list[str]:
+    """Protect authored names, without promoting count expansion to source identity."""
+    fact = prepared['facts'][fact_id]
+    catalog = prepared['catalog']
+    names = [row['name'] for row in catalog.get('source_devices', [])
+             if (row.get('evidence') or {}).get('source_quote') == fact['source_quote']
+             and (row.get('evidence') or {}).get('source_context', []) == fact.get('source_context', [])]
+    if fact['kind'] != 'INSTANCE' or fact['quantity'] <= 1:
+        return names  # Preserve existing singleton aliases and uncertain declarations.
+    aliases = catalog.get('name_aliases', {})
+
+    def identity(name):
+        return aliases.get(name, name.casefold())
+
+    confirmed = {identity(name) for field in ('commands', 'measurements', 'connections', 'owners')
+                 for name in catalog.get('confirmed_' + field, {})}
+    assignments = {**catalog.get('source_function_assignments', {}),
+                   **prepared.get('source_evidence', {}).get('function_assignments', {})}
+    confirmed.update(identity(value) for value in assignments.values()
+                     if isinstance(value, str))
+    if any(identity(name) in confirmed or re.search(
+            r'(?<!\w)' + re.escape(name) + r'(?!\w)', fact['source_quote'], re.I) for name in names):
+        return names  # Mixed/ambiguous or explicitly confirmed names stay protected.
+    return []  # Only quantities are authored; these numbered catalog slots are derived.
+
+
 def reference_inventory_members(fact: dict) -> list[str]:
     """Literal type-list obligations, not new facts or confirmed quantities."""
     if fact['kind'] != 'CATEGORY' or fact['role'] not in {'SENSOR', 'ACTUATOR'}:
@@ -1673,6 +1758,69 @@ def reference_inventory_members(fact: dict) -> list[str]:
 def _validate_reference_inventory(result: dict, prepared: dict, profile, *, partial=False) -> list[dict]:
     """Internal prerequisite only: never returns approval or a review candidate."""
     return _validate_reference_design(result, prepared, profile=tuple(profile), inventory_only=True, partial_inventory=partial)
+
+
+def reference_function_host_choices(prepared: dict, devices: list[dict], fact_id: str) -> dict:
+    """Project the existing canonical executor policy, not inferred ownership."""
+    facts = prepared['facts']
+    if fact_id not in facts or facts[fact_id]['kind'] != 'FUNCTION':
+        raise ValueError('Funktionsrealisierung benötigt einen ursprünglichen Funktionsbefund.')
+    expected_scope = tuple(document_system_scope(facts[fact_id].get('source_context', [])))
+    catalog = prepared.get('catalog', {})
+    aliases = catalog.get('name_aliases', {})
+    assignments = {**catalog.get('source_function_assignments', {}),
+                   **prepared.get('source_evidence', {}).get('function_assignments', {})}
+    confirmed = assignments.get(prepared.get('fact_id_map', {}).get(fact_id, fact_id))
+    eligible = []
+    for device in devices:
+        if device['kind'] not in {'CONTROLLER', 'GATEWAY'}:
+            continue
+        sources = device.get('source_fact_ids') or []
+        if not sources or any(key not in facts for key in sources):
+            raise ValueError('Funktionsausführer benötigt ursprüngliche Gerätequellen.')
+        if any(tuple(document_system_scope(facts[key].get('source_context', []))) != expected_scope for key in sources):
+            continue
+        name = device['name']
+        if confirmed and aliases.get(name, name.casefold()) != aliases.get(confirmed, confirmed.casefold()):
+            continue
+        eligible.append(device['id'])
+    return {'executor_ids': eligible, 'confirmed': bool(confirmed),
+            'child_fact_ids': [key for key, fact in facts.items() if key != fact_id and fact['kind'] == 'FUNCTION'
+                and tuple(document_system_scope(fact.get('source_context', []))) == expected_scope]}
+
+
+def validate_reference_function_hosts(functions: list[dict], devices: list[dict], prepared: dict) -> None:
+    """Shared stage/final prerequisites; future composite decisions stay pending."""
+    by_device = {row['id']: row for row in devices}
+    if len(by_device) != len(devices):
+        raise ValueError('Teilnehmer benötigen eindeutige IDs.')
+    facts = prepared['facts']
+    for function in functions:
+        fact_id = function['source_fact_id']
+        choices = reference_function_host_choices(prepared, devices, fact_id)
+        executors, children = function['executor_device_ids'], function['realized_by_fact_ids']
+        if len(executors) != len(set(executors)) or len(children) != len(set(children)):
+            raise ValueError('Doppelte Funktionsrealisierung.')
+        if choices['confirmed'] and function['realization'] != 'ATOMIC':
+            raise ValueError('Bereits bestätigte atomare Funktionszuordnung darf nicht ersetzt werden.')
+        if function['realization'] == 'ATOMIC':
+            if not executors or children:
+                raise ValueError('Atomare Funktion benötigt Ausführer und keine zusammengesetzten Teilverweise.')
+            expected_scope = tuple(document_system_scope(facts[fact_id].get('source_context', [])))
+            for executor in executors:
+                if executor not in by_device or by_device[executor]['kind'] not in {'CONTROLLER', 'GATEWAY'}:
+                    raise ValueError('Funktionsausführer ist kein elektronischer Controller.')
+                if any(tuple(document_system_scope(facts[key].get('source_context', []))) != expected_scope
+                       for key in by_device[executor]['source_fact_ids']):
+                    raise ValueError('Funktionsausführer überschreitet die ursprüngliche Profilgrenze.')
+            if choices['confirmed'] and set(executors) != set(choices['executor_ids']):
+                raise ValueError('Bereits bestätigter Funktionsausführer darf nicht ersetzt werden.')
+        elif function['realization'] != 'COMPOSITE' or executors or not children or any(
+                key not in facts or facts[key]['kind'] != 'FUNCTION' for key in children):
+            raise ValueError('Zusammengesetzte Funktion benötigt gültige Teilfunktionen und keinen eigenen Ausführer.')
+        elif any(tuple(document_system_scope(facts[key].get('source_context', [])))
+                 != tuple(document_system_scope(facts[fact_id].get('source_context', []))) for key in children):
+            raise ValueError('Referenzentwurf überschreitet ursprüngliche System-/Profilgrenzen.')
 
 
 def _validate_reference_design(result: dict, prepared: dict, *, profile=None, inventory_only=False, partial_inventory=False) -> dict | list[dict]:
@@ -1709,6 +1857,8 @@ def _validate_reference_design(result: dict, prepared: dict, *, profile=None, in
     value = ReferenceDesignProposal.model_validate(result).model_dump(mode='json')
     _reference_digest(value)  # Reject non-JSON or nonfinite nested data as well.
     facts, sources = current['facts'], current['reference_sources']
+    source_names = {key: reference_inventory_source_names(current, key)
+                    for key, fact in facts.items() if fact['kind'] == 'INSTANCE'}
     devices = _reference_unique(value['devices'], 'id', 'Teilnehmer')
     functions = _reference_unique(value['functions'], 'source_fact_id', 'Funktionen')
     ports = _reference_unique(value['ports'], 'id', 'Anschlüsse')
@@ -1783,12 +1933,26 @@ def _validate_reference_design(result: dict, prepared: dict, *, profile=None, in
             if not named_type(member) and any(named_type(other) for other in members if other != member):
                 raise ValueError('Typenbindung widerspricht dem im Teilnehmernamen ausdrücklich genannten anderen ursprünglichen Gerätetyp.')
         device_fields = ['quantity', 'device_type']
+        if (any(facts[key]['kind'] == 'INSTANCE' and facts[key]['quantity'] > 1
+                and not source_names[key] for key in ids)
+                and not any(name_identity(device['name']) == name_identity(name)
+                            for key in ids for name in source_names.get(key, []))):
+            device_fields.append('name')
         if device['owner_device_id'] is not None:
             device_fields.append('function_hosts')
         stamp(device, device_fields, device_id, ids)
-    names = [name_identity(device['name']) for device in devices.values()]
-    if len(names) != len(set(names)):
-        raise ValueError('Referenzteilnehmer benötigen projektweit eindeutige Namen.')
+    by_name = {}
+    collisions = []
+    for device in devices.values():
+        label = device['name']
+        identity = name_identity(label)
+        if identity in by_name:
+            collisions.extend((by_name[identity], label))
+        else:
+            by_name[identity] = label
+    if collisions:
+        names = ', '.join(dict.fromkeys(collisions[:16]))
+        raise ValueError(f'Referenzteilnehmer benötigen projektweit eindeutige Namen. Kollisionen: {names}.')
     for device_id, device in devices.items():
         for child in device['contained_device_ids']:
             if child not in devices or scopes[child] != scopes[device_id]:
@@ -1821,9 +1985,7 @@ def _validate_reference_design(result: dict, prepared: dict, *, profile=None, in
                         'message': 'Explizite Quellmenge ist im internen Inventarzwischenstand noch nicht vollständig abgebildet.'})
                 else:
                     raise ValueError('Explizite ursprüngliche Instanzmenge darf nicht ersetzt werden.')
-            expected_names = {name_identity(row['name']) for row in current['catalog'].get('source_devices', [])
-                if (row.get('evidence') or {}).get('source_quote') == fact['source_quote']
-                and (row.get('evidence') or {}).get('source_context', []) == fact.get('source_context', [])}
+            expected_names = {name_identity(name) for name in reference_inventory_source_names(current, fact_id)}
             actual_names = {name_identity(devices[key]['name']) for key in represented}
             if expected_names and (not actual_names <= expected_names if partial_inventory else actual_names != expected_names):
                 raise ValueError('Explizite ursprüngliche Instanzidentität muss im bestehenden quellenbezogenen Namenspfad erhalten bleiben.')
@@ -1855,30 +2017,11 @@ def _validate_reference_design(result: dict, prepared: dict, *, profile=None, in
     if inventory_only:
         return findings
 
+    validate_reference_function_hosts(list(functions.values()), list(devices.values()), current)
     for fact_id, function in functions.items():
-        if fact_id not in facts or facts[fact_id]['kind'] != 'FUNCTION':
-            raise ValueError('Funktionsrealisierung benötigt einen ursprünglichen Funktionsbefund.')
-        executors, children = function['executor_device_ids'], function['realized_by_fact_ids']
-        confirmed_assignments = {**current['catalog'].get('source_function_assignments', {}),
-                                 **current['source_evidence']['function_assignments']}
-        confirmed = confirmed_assignments.get(current['fact_id_map'][fact_id])
-        if confirmed and function['realization'] != 'ATOMIC':
-            raise ValueError('Bereits bestätigte atomare Funktionszuordnung darf nicht ersetzt werden.')
-        if len(executors) != len(set(executors)) or len(children) != len(set(children)):
-            raise ValueError('Doppelte Funktionsrealisierung.')
-        if function['realization'] == 'ATOMIC':
-            if not executors or children:
-                raise ValueError('Atomare Funktion benötigt Ausführer und keine zusammengesetzten Teilverweise.')
-            for executor in executors:
-                if executor not in devices or devices[executor]['kind'] not in {'CONTROLLER', 'GATEWAY'}:
-                    raise ValueError('Funktionsausführer ist kein elektronischer Controller.')
-                if scopes[executor] != scope(fact_id):
-                    raise ValueError('Funktionsausführer überschreitet die ursprüngliche Profilgrenze.')
-            if confirmed and {name_identity(devices[key]['name']) for key in executors} != {name_identity(confirmed)}:
-                raise ValueError('Bereits bestätigter Funktionsausführer darf nicht ersetzt werden.')
-        elif executors or not children or any(child not in functions for child in children):
+        children = function['realized_by_fact_ids']
+        if function['realization'] == 'COMPOSITE' and any(child not in functions for child in children):
             raise ValueError('Zusammengesetzte Funktion benötigt gültige Teilfunktionen und keinen eigenen Ausführer.')
-        same_scope(children, scope(fact_id))
         stamp(function, ['function_hosts'], fact_id, [fact_id])
     _reference_acyclic({key: item['realized_by_fact_ids'] for key, item in functions.items()}, 'Funktionsabdeckung')
     for fact_id, fact in facts.items():
@@ -2070,7 +2213,7 @@ def _validate_reference_design(result: dict, prepared: dict, *, profile=None, in
                 owner_name = devices[devices[device_id]['owner_device_id']]['name']
                 if name_identity(owner_name) != name_identity(existing_choice):
                     raise ValueError('Vorher bestätigte Gerätezuordnung darf nicht ersetzt werden.')
-    return {'schema_version': 1, 'status': 'REVIEW_REQUIRED', 'mode': 'EXAMPLE_PROJECT',
+    return {'schema_version': 1, 'status': 'REVIEW_REQUIRED', 'mode': current['request']['mode'],
         'project_id': current['project_id'],
         'request_sha256': current['request_sha256'], 'source_sha256': current['source_sha256'],
         'source_evidence': full_source,

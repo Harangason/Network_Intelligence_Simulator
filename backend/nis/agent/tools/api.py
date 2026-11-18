@@ -120,6 +120,91 @@ def attachment_preview():
     return response
 
 
+@agent_api.post('/attachments/wizard-source')
+def wizard_source_attachment():
+    from hashlib import sha256
+    from pathlib import PurePosixPath
+    import httpx
+    from backend.nis.agent.tools.documents import MAX_FILE_BYTES, PdfScanRequired, extract_document, render_pdf_page
+    from backend.nis.infrastructure.storage.saved_storage import ProjectArtifactStore
+
+    if not _human_intent():
+        return jsonify({'error': 'Bitte die Quelldatei im Wizard auswählen.'}), 403
+    project = _project()
+    request.max_content_length = MAX_FILE_BYTES + 64 * 1024
+    upload = request.files.get('file')
+    if upload is None or not upload.filename:
+        return jsonify({'error': 'Bitte eine Datei auswählen.'}), 400
+    content = upload.stream.read(MAX_FILE_BYTES + 1)
+    suffix = PurePosixPath(upload.filename).suffix.lower()
+    image = suffix in {'.png', '.jpg', '.jpeg', '.webp'}
+
+    class VisionBusy(Exception):
+        pass
+
+    def visual_analysis(pages=None):
+        if not _slots.acquire(blocking=False):
+            raise VisionBusy()
+
+        async def run():
+            reasoner = LocalEngineeringReasoner()
+            try:
+                async with asyncio.timeout(175):
+                    if pages is None:
+                        return await reasoner.read_source_image(content)
+                    rendered = {}
+                    model = ''
+                    for page in pages:
+                        image_bytes = await asyncio.to_thread(render_pdf_page, content, page)
+                        rendered[page], model = await reasoner.read_source_image(image_bytes, ocr=True)
+                    return rendered, model
+            finally:
+                await reasoner.close()
+
+        try:
+            return asyncio.run(run())
+        finally:
+            _slots.release()
+
+    try:
+        if not image:
+            try:
+                result = extract_document(upload.filename, content, complete=True)
+            except PdfScanRequired as exc:
+                if len(exc.pages) > 8:
+                    raise ValueError('Mehr als acht PDF-Seiten benötigen Bildauswertung. Bitte das PDF aufteilen.') from exc
+                pages, model = visual_analysis(exc.pages)
+                result = extract_document(upload.filename, content, complete=True, scanned_pages=pages)
+                result['vision_model'] = model
+        else:
+            valid = (
+                (suffix == '.png' and content.startswith(b'\x89PNG\r\n\x1a\n'))
+                or (suffix in {'.jpg', '.jpeg'} and content.startswith(b'\xff\xd8\xff'))
+                or (suffix == '.webp' and content.startswith(b'RIFF') and content[8:12] == b'WEBP')
+            )
+            if not valid or len(content) > MAX_FILE_BYTES:
+                raise ValueError('Die Bilddatei ist ungültig oder überschreitet 5 MB.')
+            text, model = visual_analysis()
+            result = {'text': text, 'original_sha256': sha256(content).hexdigest(),
+                      'truncated': False, 'vision_model': model}
+        # Keep the original in the project's existing artifact store. The hash
+        # names data only; filenames and extracted text cannot choose paths.
+        store = ProjectArtifactStore(project)
+        original = store.write(f"wizard-sources/{result['original_sha256']}/original.bin", content)
+        result['original_artifact'] = original
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 422
+    except TimeoutError:
+        return jsonify({'error': 'Die lokale Bildauswertung hat das Zeitlimit erreicht. Bitte die Quelle aufteilen.'}), 503
+    except VisionBusy:
+        return jsonify({'error': 'Die lokale Analyse ist ausgelastet. Bitte erneut versuchen.'}), 429
+    except httpx.RequestError:
+        return jsonify({'error': 'Das lokale Bildmodell ist derzeit nicht erreichbar.'}), 503
+    response = jsonify({**result, 'project_id': project})
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
 @agent_api.get("/review-session")
 def review_session():
     token = secrets.token_urlsafe(32)
