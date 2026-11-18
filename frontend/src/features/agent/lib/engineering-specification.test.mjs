@@ -1,5 +1,6 @@
 import { documentSourceFunctionAssignments, documentEvidenceCounts, documentFactIdentity, documentDeviceQuestions, reviewDocumentEquipment, documentReviewSource, documentRequestSource, readReviewedDocumentEquipment } from './document-clarification.ts';
 import assert from "node:assert/strict";
+import { createHash } from 'node:crypto';
 test('device connection selection applies only to the named device', () => {
   const task = '2 Aktoren für Ventile, 4 Sensoren für Temperaturen, und ein RaspberryPi';
   const spec = extractEngineeringSpecification(task + '\n- Geräteanschlüsse: {"RaspberryPi":"I2C","Temperatursensor1":"I2C","Ventilaktor1":"GPIO"}', { gateways: 0, ecus: 1, sensors: 4, actuators: 2 }, 'custom', true);
@@ -1836,8 +1837,13 @@ test('reviewed declared controller retains only its own source duties and explic
 
 test('raw sample document preview keeps source scope without inventing concrete devices', () => {
   const source = readFileSync(new URL('../../../../e2e/fixtures/document-preview-example.txt', import.meta.url), 'utf8');
-  assert.equal(source.length, 11578);
-  for (const text of [source, '\n- Aufgaben-Anlage: neu 9.txt (text/plain, 11 KB)\n' + source]) {
+  // Git checkouts may use LF or CRLF; bind the full content independently of that choice.
+  const lfSource = source.replace(/\r\n/g, '\n');
+  assert.equal(lfSource.length, 10791);
+  assert.equal(createHash('sha256').update(lfSource).digest('hex'), '3ad240e0beb2634a09e802163bba27378fec03a55f01a3c2c6b1b27cd627ac4d');
+  const crlfSource = lfSource.replace(/\n/g, '\r\n');
+  assert.equal(crlfSource.length, 11578);
+  for (const text of [lfSource, crlfSource].flatMap(variant => [variant, '\n- Aufgaben-Anlage: neu 9.txt (text/plain, 11 KB)\n' + variant])) {
     const preview = extractEngineeringSpecification(text, {}, 'automotive', false, { preview: true });
     assert.equal(preview.documentReviewRequired, true);
     assert.deepEqual(preview.targetCounts, { sensors: 100, actuators: 100, ecus: 50, gateways: 1, explicit: true });
