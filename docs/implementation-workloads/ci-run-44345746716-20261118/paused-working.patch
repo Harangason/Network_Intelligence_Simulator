@@ -1,0 +1,119 @@
+diff --git a/.gitattributes b/.gitattributes
+index a9e04c2e..10b171e8 100644
+--- a/.gitattributes
++++ b/.gitattributes
+@@ -19,6 +19,7 @@
+ 
+ # Historical source fixture: backend checks bind its original bytes and SHA-256.
+ frontend/e2e/fixtures/document-preview-example.txt -text
++frontend/e2e/fixtures/document-intake-vehicle.txt -text
+ 
+ *.db binary
+ *.sqlite binary
+diff --git a/backend/tests/test_reference_inventory_codec.py b/backend/tests/test_reference_inventory_codec.py
+index 8dfd7ef5..21471527 100644
+--- a/backend/tests/test_reference_inventory_codec.py
++++ b/backend/tests/test_reference_inventory_codec.py
+@@ -109,7 +109,7 @@ def test_codec_does_not_change_unnamed_or_other_stage_schema():
+ 
+ def test_normal_planner_sends_only_open_decisions_and_preserves_complete_model(monkeypatch):
+     from backend.tests.test_reference_inventory_batch import (
+-        test_normal_planner_batches_seventeen_literal_sensors_without_scope_loss)
++        test_normal_planner_batches_seventeen_confirmed_sensor_names_without_scope_loss)
+     original = r._reference_stream_response
+     seen = []
+ 
+@@ -125,7 +125,7 @@ def test_normal_planner_sends_only_open_decisions_and_preserves_complete_model(m
+         return await original(client, url, payload, report)
+ 
+     monkeypatch.setattr(r, '_reference_stream_response', observe)
+-    test_normal_planner_batches_seventeen_literal_sensors_without_scope_loss(monkeypatch)
++    test_normal_planner_batches_seventeen_confirmed_sensor_names_without_scope_loss(monkeypatch)
+     assert seen == [8, 8]
+ 
+ 
+diff --git a/backend/tests/test_structure_completion.py b/backend/tests/test_structure_completion.py
+index 9dd934a7..bba674d7 100644
+--- a/backend/tests/test_structure_completion.py
++++ b/backend/tests/test_structure_completion.py
+@@ -50,6 +50,35 @@ def test_frontend_technology_data_is_exact_backend_projection():
+     assert actual == generator.technology_projection(ROOT)
+     assert {profile['id'] for profile in actual['technologies']} == {p['id'] for p in DEFAULT_TECHNOLOGY_REGISTRY.profiles()}
+ 
++@pytest.mark.parametrize('changed_source', ['profile.json', 'identity.json', 'review.json', 'planning-defaults.json'])
++def test_projection_hash_is_checkout_independent_and_tracks_all_sources(tmp_path, changed_source):
++    generator = load_script('scripts/build/project-vocabulary.py')
++    source_dir = tmp_path / 'backend/nis/communication/technologies/example'
++    planning = tmp_path / 'backend/nis/engineering/network/planning-defaults.json'
++    source_dir.mkdir(parents=True)
++    planning.parent.mkdir(parents=True)
++    sources = {
++        source_dir / 'profile.json': {'id': 'example', 'label': 'Example', 'max_payload_bytes': 8},
++        source_dir / 'identity.json': {'aliases': ['Example bus']},
++        source_dir / 'review.json': {'status': 'REVIEW_REQUIRED'},
++        planning: {'max_nodes': 8},
++    }
++    for path, value in sources.items():
++        path.write_bytes((json.dumps(value, indent=2) + '\n').encode('utf-8'))
++    expected = generator.technology_projection(tmp_path)
++    for path in sources:
++        path.write_bytes(path.read_bytes().replace(b'\n', b'\r\n'))
++    assert generator.technology_projection(tmp_path) == expected
++
++    changed = next(path for path in sources if path.name == changed_source)
++    value = {**sources[changed], 'revision_evidence': 'changed'}
++    changed.write_bytes((json.dumps(value, indent=2) + '\n').encode('utf-8'))
++    assert generator.technology_projection(tmp_path)['source_sha256'] != expected['source_sha256']
++    if changed_source == 'profile.json':
++        value['max_payload_bytes'] = 16
++        changed.write_bytes(json.dumps(value).encode('utf-8'))
++        assert generator.technology_projection(tmp_path)['technologies'][0]['max_payload_bytes'] == 16
++
+ def test_mapping_covers_current_application_and_every_transition():
+     mapping = load_script('scripts/migrations/structure_mapping.py')
+     rows = list(csv.DictReader((ROOT / 'docs/migrations/structure_mapping.csv').read_text(encoding='utf-8').splitlines()))
+diff --git a/frontend/src/features/communication/lib/technology-projection.json b/frontend/src/features/communication/lib/technology-projection.json
+index c68df618..82db5bbf 100644
+--- a/frontend/src/features/communication/lib/technology-projection.json
++++ b/frontend/src/features/communication/lib/technology-projection.json
+@@ -1,6 +1,6 @@
+ {
+   "schema_version": 1,
+-  "source_sha256": "1232aec186e5b04f7d1a2511abb62f26550be19efc620a61bdb6e3a6eb44eda0",
++  "source_sha256": "bc9bc5e6924addf3cb016dafe710a250a1140bdfdd7ed63dc9cf95b95e519367",
+   "technologies": [
+     {
+       "id": "5g",
+diff --git a/scripts/build/project-vocabulary.py b/scripts/build/project-vocabulary.py
+index 2dbd7421..67a2529e 100644
+--- a/scripts/build/project-vocabulary.py
++++ b/scripts/build/project-vocabulary.py
+@@ -5,6 +5,11 @@ import json
+ 
+ ROOT = Path(__file__).resolve().parents[2]
+ 
++def source_hash(path):
++    # Bind the Git-canonical LF text, independently of checkout line endings.
++    # This applies only to this generated JSON catalog, never document evidence.
++    return hashlib.sha256(path.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
++
+ def technology_projection(root=ROOT):
+     technology_root = root / 'backend/nis/communication/technologies'
+     technologies = []
+@@ -17,14 +22,14 @@ def technology_projection(root=ROOT):
+         proposal = profile.get('parameter_proposals') or {}
+         for path in [source, identity_path, review_path]:
+             if path.is_file():
+-                inputs[path.relative_to(root).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
++                inputs[path.relative_to(root).as_posix()] = source_hash(path)
+         technologies.append({'id': profile['id'], 'label': profile['label'],
+             'aliases': list(dict.fromkeys([*identity.get('aliases', []), profile['label'], *profile.get('aliases', [])])),
+             'max_payload_bytes': profile.get('max_payload_bytes'),
+             'rate_proposal_bps': proposal.get('default_bps') or proposal.get('candidate'),
+             'rate_proposal_status': 'REVIEW_REQUIRED', 'default_stack': profile.get('default_stack', [])})
+     planning = root / 'backend/nis/engineering/network/planning-defaults.json'
+-    inputs[planning.relative_to(root).as_posix()] = hashlib.sha256(planning.read_bytes()).hexdigest()
++    inputs[planning.relative_to(root).as_posix()] = source_hash(planning)
+     return {'schema_version': 1, 'source_sha256': hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest(),
+             'technologies': technologies, 'planning_limits': json.loads(planning.read_text())}
+ 

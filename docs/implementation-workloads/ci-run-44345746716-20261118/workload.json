@@ -1,0 +1,99 @@
+{
+  "repository": "I:\\PycharmProjects\\My_first_Network_Simulator",
+  "kind": "repair",
+  "modify_code": true,
+  "allow_repair": true,
+  "unresolved_decisions": [],
+  "revision_before": {
+    "frontend/src/features/agent/lib/engineering-specification.test.mjs": "ecab4e7f432e80e13b877dbe071ded70bee5b4ab9111cc072ddaa6ffcc8d5d36"
+  },
+  "required_outcomes": [
+    "portable_preview_test"
+  ],
+  "validation_requirements": [
+    "both_line_endings",
+    "frontend_regression"
+  ],
+  "repair": {
+    "owner": "TEST_DATA",
+    "root_cause": "Raw fixture length assumes CRLF checkout: 11578 versus LF 10791, exactly 787 CR characters. LF-normalized Git and working content hashes identical.",
+    "first_failing_layer": "Frontend test fixture precondition, before preview assertions",
+    "reproduction": "GitHub run44345746716 job134947529414 test215: 10791 !== 11578; 744 PASS/1 FAIL",
+    "evidence": [
+      {
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\ci-run-44345746716-20261118\\original-artifact.zip",
+        "sha256": "fc18fca645b5ad689cf1603b57766ed7bf9a3d0b727e0770d8b785de403205fc"
+      }
+    ],
+    "affected_files": [
+      "frontend/src/features/agent/lib/engineering-specification.test.mjs"
+    ],
+    "acceptance_criteria": "Preserve exact normalized fixture hash, assert both LF and CRLF previews with all source-scope and no-invention assertions. Do not alter original source or product code.",
+    "targeted_tests": [
+      "raw sample document preview",
+      "full frontend discovered suite"
+    ],
+    "weaken_assertions_to_pass": false
+  },
+  "files_changed": [
+    "frontend/src/features/agent/lib/engineering-specification.test.mjs"
+  ],
+  "before": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\ci-run-44345746716-20261118\\before.test.mjs",
+      "sha256": "ecab4e7f432e80e13b877dbe071ded70bee5b4ab9111cc072ddaa6ffcc8d5d36"
+    }
+  ],
+  "delivery": {
+    "decision": "NOT_APPLICABLE",
+    "reason": "Only frontend test harness changes; no runtime application source or production behavior changed. GitHub rerun requires publication of this test correction."
+  },
+  "after": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\ci-run-44345746716-20261118\\after.test.mjs",
+      "sha256": "b14b0634f43931a3ea7a17694524df11ac473acc8649125cbf3123d85c163000"
+    }
+  ],
+  "diff": [
+    {
+      "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\ci-run-44345746716-20261118\\change.diff",
+      "sha256": "ed13729c33b2ecc2f6eab39b206ecfb12a4eeec2c651008ba94d06cf3ab67e7c"
+    }
+  ],
+  "outcomes": {
+    "portable_preview_test": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\ci-run-44345746716-20261118\\REPORT.md",
+          "sha256": "7a56ffd1d17857b76566763f6fbe0946979feff7a9ef8fa2e940b82d9590c408"
+        },
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\ci-run-44345746716-20261118\\change.diff",
+          "sha256": "ed13729c33b2ecc2f6eab39b206ecfb12a4eeec2c651008ba94d06cf3ab67e7c"
+        }
+      ]
+    }
+  },
+  "validations": {
+    "both_line_endings": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\ci-run-44345746716-20261118\\targeted.log",
+          "sha256": "1aece6400a521d8ba515706ada823c4d78350b32aa09c3d3a75e5dcfe47f4b5f"
+        }
+      ]
+    },
+    "frontend_regression": {
+      "status": "PASSED",
+      "evidence": [
+        {
+          "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\ci-run-44345746716-20261118\\frontend-tests.log",
+          "sha256": "6384de95546038ff9475589bea154504de4589df51bb871ae87e09e63fe3720a"
+        }
+      ]
+    }
+  },
+  "completion_status": "LOCAL_TEST_REPAIR_VERIFIED_GITHUB_RERUN_PENDING"
+}

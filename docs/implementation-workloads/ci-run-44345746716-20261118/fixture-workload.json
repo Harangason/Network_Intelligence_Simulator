@@ -1,0 +1,41 @@
+{
+  "repository": "I:\\PycharmProjects\\My_first_Network_Simulator",
+  "kind": "repair",
+  "modify_code": true,
+  "allow_repair": true,
+  "unresolved_decisions": [],
+  "revision_before": {
+    ".gitattributes": "3cf986a7c45bd5bee4f9dd2e2ff564586f1224deee1c2fbc90d48f2b1fa0120c",
+    "frontend\\e2e\\fixtures\\document-preview-example.txt": "32c864c91ac85c2884ef0c3c9e62456e6ade59cc2a22cae384bdfe5a2e2eff60"
+  },
+  "repair": {
+    "owner": "TEST_DATA",
+    "root_cause": "text=auto normalizes byte-bound historical fixture on commit, violating documented preserved bytes and three backend hash assertions",
+    "first_failing_layer": "Git text normalization of test fixture",
+    "reproduction": {
+      "original_worktree_sha256": "32c864c91ac85c2884ef0c3c9e62456e6ade59cc2a22cae384bdfe5a2e2eff60",
+      "git_blob_sha256": "3ad240e0beb2634a09e802163bba27378fec03a55f01a3c2c6b1b27cd627ac4d",
+      "original_bytes": 11704,
+      "git_bytes": 10917,
+      "normalized_equal": true,
+      "contract": "docs/WIZARD_RELEASE_GATE.md requires byte-preserved historical source; backend tests enforce original SHA256",
+      "scope": "Only dedicated historical frontend fixture will use -text; no original user source or runtime code changes."
+    },
+    "evidence": [
+      {
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\ci-run-44345746716-20261118\\fixture-byte-proof.json",
+        "sha256": "f154ad92f7a5120afb5f1be615d57196a228d714f905858ec93198dbd0a995e6"
+      }
+    ],
+    "affected_files": [
+      ".gitattributes",
+      "frontend/e2e/fixtures/document-preview-example.txt"
+    ],
+    "acceptance_criteria": "Fresh Git blob and checkout preserve exact original 32c864 hash; LF and CRLF frontend coverage still PASS",
+    "targeted_tests": [
+      "exact Git blob and index checkout hash",
+      "portable preview test"
+    ],
+    "weaken_assertions_to_pass": false
+  }
+}

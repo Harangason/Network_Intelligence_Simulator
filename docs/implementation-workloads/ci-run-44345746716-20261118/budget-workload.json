@@ -1,0 +1,43 @@
+{
+  "repository": "I:\\PycharmProjects\\My_first_Network_Simulator",
+  "kind": "repair",
+  "modify_code": true,
+  "allow_repair": true,
+  "unresolved_decisions": [],
+  "revision_before": {
+    ".github/workflows/wizard-release-gate.yml": "afdfb862bb3496fa5c9fc74989e913c7ae5b03a73f4e59380120039111cb3a39"
+  },
+  "repair": {
+    "owner": "ENVIRONMENT",
+    "root_cause": "CI total job budget below observed duration of required complete successful suite",
+    "first_failing_layer": "CI job scheduling budget",
+    "reproduction": {
+      "workflow_timeout_minutes": 60,
+      "successful_gate": "backend/test-output/release-gates/delivery-9ea6aae0bd95/d2e7bba305b7/receipt.json",
+      "backend_pass_seconds": 4038.69,
+      "browser_pass_minutes": 59.0,
+      "minimum_observed_test_minutes": 126.3115,
+      "planned_job_budget_minutes": 240,
+      "individual_timeouts_unchanged": true
+    },
+    "evidence": [
+      {
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\ci-run-44345746716-20261118\\job-budget-proof.json",
+        "sha256": "17daa79ed5af59f9d9540448a85492e9f7ad7cea5997924d1b631cc18cc0d393"
+      },
+      {
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\backend\\test-output\\release-gates\\delivery-9ea6aae0bd95\\d2e7bba305b7\\receipt.json",
+        "sha256": "11f1876024aa4b1371721948aed8864f08ae4acecc0d4d4ed1af5a53852c841d"
+      }
+    ],
+    "affected_files": [
+      ".github/workflows/wizard-release-gate.yml"
+    ],
+    "acceptance_criteria": "Allow complete required suite on remote hosted runner; preserve every test and per-case timeout",
+    "targeted_tests": [
+      "workflow timeout inspection",
+      "full GitHub CI"
+    ],
+    "weaken_assertions_to_pass": false
+  }
+}

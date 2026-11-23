@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "status": "FAIL",
+  "gate_pid": 2788,
+  "checks": [
+    {
+      "name": "storage-tests",
+      "exit_code": 0
+    },
+    {
+      "name": "typecheck",
+      "exit_code": 0
+    },
+    {
+      "name": "frontend-tests",
+      "exit_code": 0
+    },
+    {
+      "name": "backend-tests",
+      "exit_code": 1
+    }
+  ],
+  "containers": {
+    "db": "nis-e2e-db-3035d4d5ddd7",
+    "app": "nis-e2e-app-3035d4d5ddd7",
+    "network": "nis-e2e-network-3035d4d5ddd7",
+    "runtime": "nis-e2e-runtime-3035d4d5ddd7"
+  },
+  "initial_source_sha256": "fefce99dc68397f2b0507beea220903e3848c5cef7aefac20bd659b4560c3145",
+  "initial_commit_id": "204aa2733260c6333c5d8cc9fc05dc59c049ce76",
+  "verification_sha256": "945ecc9aa5875ff083c2be689b40208c881ffc509dc4734176c08961a70be498",
+  "local_ai_model_environment": {},
+  "storage": {
+    "retention": "PROTECTED_PENDING_FEATURE_AUDIT",
+    "cache_policy": {
+      "scope": "dedicated NIS buildx builder only",
+      "max_used_space": "20GB",
+      "min_free_space": "10GB",
+      "keep_duration": "168h",
+      "automatic_cleanup": false
+    },
+    "builder": null,
+    "automatic_image_cleanup": false,
+    "disk_readiness": {
+      "ready": true,
+      "volumes": [
+        {
+          "path": "/home/runner/work/Network_Intelligence_Simulator/Network_Intelligence_Simulator",
+          "free_bytes": 82749353984,
+          "minimum_bytes": 21474836480,
+          "ready": true
+        }
+      ]
+    },
+    "image_budget": {
+      "ready": true,
+      "existing_image_count": 0,
+      "maximum_image_count": 100,
+      "action": "Review feature audit before scoped cleanup; never prune automatically"
+    }
+  },
+  "error": "backend-tests failed; see /home/runner/work/Network_Intelligence_Simulator/Network_Intelligence_Simulator/backend/test-output/release-gates/3035d4d5ddd7"
+}

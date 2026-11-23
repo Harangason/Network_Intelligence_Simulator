@@ -109,7 +109,7 @@ def test_codec_does_not_change_unnamed_or_other_stage_schema():
 
 def test_normal_planner_sends_only_open_decisions_and_preserves_complete_model(monkeypatch):
     from backend.tests.test_reference_inventory_batch import (
-        test_normal_planner_batches_seventeen_literal_sensors_without_scope_loss)
+        test_normal_planner_batches_seventeen_confirmed_sensor_names_without_scope_loss)
     original = r._reference_stream_response
     seen = []
 
@@ -125,7 +125,7 @@ def test_normal_planner_sends_only_open_decisions_and_preserves_complete_model(m
         return await original(client, url, payload, report)
 
     monkeypatch.setattr(r, '_reference_stream_response', observe)
-    test_normal_planner_batches_seventeen_literal_sensors_without_scope_loss(monkeypatch)
+    test_normal_planner_batches_seventeen_confirmed_sensor_names_without_scope_loss(monkeypatch)
     assert seen == [8, 8]
 
 

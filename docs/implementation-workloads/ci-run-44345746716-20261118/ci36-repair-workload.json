@@ -1,0 +1,42 @@
+{
+  "repository": "I:\\PycharmProjects\\My_first_Network_Simulator",
+  "kind": "repair",
+  "modify_code": true,
+  "allow_repair": true,
+  "unresolved_decisions": [],
+  "revision_before": {
+    ".gitattributes": "f6f5b5a133c3efeb5ba2324fdff20d31aa16247011a9cb24fe4cf1ad3625720c",
+    "backend/tests/test_reference_inventory_codec.py": "bc181e97ae33522227761b26c2d148f0ff1423a483a29783774bdd47063e0b49",
+    "scripts/build/project-vocabulary.py": "4acd7791ea1c0e5efb79c913e152485c2e65ec77348e80fa9c0ff29bd35ff454",
+    "backend/tests/test_structure_completion.py": "385687da2592b887141c4eb81560d51ee83ef8c1c656beec6c004102a3b7b089",
+    "frontend/src/features/communication/lib/technology-projection.json": "65329488343686e7172f020ea84efcbc1969456fcdde65c4285f6cc4a19052f9",
+    "frontend/e2e/fixtures/document-intake-vehicle.txt": "86865975c689643d9b07ea73e21d68fa6f4a3a8770402ffb537dba2d7ecdf4d7"
+  },
+  "repair": {
+    "owner": "PROJECT_PRODUCT",
+    "root_cause": "Checkout-dependent text bytes in historical fixture and build-only projection hash; stale renamed test helper import",
+    "first_failing_layer": "CI deterministic fixture and generated projection validation",
+    "reproduction": "CI36 six failures: three fixed previously; vehicle19088 vs18492 chars, nonexistent literal_sensors helper, projection raw-byte hash1232 vsbc9b with identical semantic data",
+    "evidence": [
+      {
+        "path": "I:\\PycharmProjects\\My_first_Network_Simulator\\docs\\implementation-workloads\\ci-run-44345746716-20261118\\ci36\\backend-tests.log",
+        "sha256": "d0c6fc06f7b015babe6204bc00c414bfd71fbcea93deda372f7df7e8ff8c2e7c"
+      }
+    ],
+    "affected_files": [
+      ".gitattributes",
+      "backend/tests/test_reference_inventory_codec.py",
+      "scripts/build/project-vocabulary.py",
+      "backend/tests/test_structure_completion.py",
+      "frontend/src/features/communication/lib/technology-projection.json",
+      "frontend/e2e/fixtures/document-intake-vehicle.txt"
+    ],
+    "acceptance_criteria": "Preserve historical fixture exact bytes; exercise unchanged planner assertions; projection identical across CRLF/LF but invalidate all real source changes",
+    "targeted_tests": [
+      "six failed backend tests",
+      "cross-platform projection positive and invalidation negatives",
+      "full GitHub CI"
+    ],
+    "weaken_assertions_to_pass": false
+  }
+}

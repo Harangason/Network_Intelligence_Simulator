@@ -50,6 +50,35 @@ def test_frontend_technology_data_is_exact_backend_projection():
     assert actual == generator.technology_projection(ROOT)
     assert {profile['id'] for profile in actual['technologies']} == {p['id'] for p in DEFAULT_TECHNOLOGY_REGISTRY.profiles()}
 
+@pytest.mark.parametrize('changed_source', ['profile.json', 'identity.json', 'review.json', 'planning-defaults.json'])
+def test_projection_hash_is_checkout_independent_and_tracks_all_sources(tmp_path, changed_source):
+    generator = load_script('scripts/build/project-vocabulary.py')
+    source_dir = tmp_path / 'backend/nis/communication/technologies/example'
+    planning = tmp_path / 'backend/nis/engineering/network/planning-defaults.json'
+    source_dir.mkdir(parents=True)
+    planning.parent.mkdir(parents=True)
+    sources = {
+        source_dir / 'profile.json': {'id': 'example', 'label': 'Example', 'max_payload_bytes': 8},
+        source_dir / 'identity.json': {'aliases': ['Example bus']},
+        source_dir / 'review.json': {'status': 'REVIEW_REQUIRED'},
+        planning: {'max_nodes': 8},
+    }
+    for path, value in sources.items():
+        path.write_bytes((json.dumps(value, indent=2) + '\n').encode('utf-8'))
+    expected = generator.technology_projection(tmp_path)
+    for path in sources:
+        path.write_bytes(path.read_bytes().replace(b'\n', b'\r\n'))
+    assert generator.technology_projection(tmp_path) == expected
+
+    changed = next(path for path in sources if path.name == changed_source)
+    value = {**sources[changed], 'revision_evidence': 'changed'}
+    changed.write_bytes((json.dumps(value, indent=2) + '\n').encode('utf-8'))
+    assert generator.technology_projection(tmp_path)['source_sha256'] != expected['source_sha256']
+    if changed_source == 'profile.json':
+        value['max_payload_bytes'] = 16
+        changed.write_bytes(json.dumps(value).encode('utf-8'))
+        assert generator.technology_projection(tmp_path)['technologies'][0]['max_payload_bytes'] == 16
+
 def test_mapping_covers_current_application_and_every_transition():
     mapping = load_script('scripts/migrations/structure_mapping.py')
     rows = list(csv.DictReader((ROOT / 'docs/migrations/structure_mapping.csv').read_text(encoding='utf-8').splitlines()))

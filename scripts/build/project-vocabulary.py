@@ -5,6 +5,11 @@ import json
 
 ROOT = Path(__file__).resolve().parents[2]
 
+def source_hash(path):
+    # Bind the Git-canonical LF text, independently of checkout line endings.
+    # This applies only to this generated JSON catalog, never document evidence.
+    return hashlib.sha256(path.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
+
 def technology_projection(root=ROOT):
     technology_root = root / 'backend/nis/communication/technologies'
     technologies = []
@@ -17,14 +22,14 @@ def technology_projection(root=ROOT):
         proposal = profile.get('parameter_proposals') or {}
         for path in [source, identity_path, review_path]:
             if path.is_file():
-                inputs[path.relative_to(root).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+                inputs[path.relative_to(root).as_posix()] = source_hash(path)
         technologies.append({'id': profile['id'], 'label': profile['label'],
             'aliases': list(dict.fromkeys([*identity.get('aliases', []), profile['label'], *profile.get('aliases', [])])),
             'max_payload_bytes': profile.get('max_payload_bytes'),
             'rate_proposal_bps': proposal.get('default_bps') or proposal.get('candidate'),
             'rate_proposal_status': 'REVIEW_REQUIRED', 'default_stack': profile.get('default_stack', [])})
     planning = root / 'backend/nis/engineering/network/planning-defaults.json'
-    inputs[planning.relative_to(root).as_posix()] = hashlib.sha256(planning.read_bytes()).hexdigest()
+    inputs[planning.relative_to(root).as_posix()] = source_hash(planning)
     return {'schema_version': 1, 'source_sha256': hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest(),
             'technologies': technologies, 'planning_limits': json.loads(planning.read_text())}
 
