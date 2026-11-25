@@ -1,0 +1,412 @@
+diff --git a/backend/nis/agent/tools/wizard_generation.py b/backend/nis/agent/tools/wizard_generation.py
+index 3a69db15..0f117fbc 100644
+--- a/backend/nis/agent/tools/wizard_generation.py
++++ b/backend/nis/agent/tools/wizard_generation.py
+@@ -1243,6 +1243,11 @@ def generate(arguments: dict, *, source_evidence: list[dict] | None = None) -> d
+         context = state.get("context") or {}
+         arguments = {**arguments, "prompt": with_project_limits(arguments["prompt"], context)}
+     spec = extract_specification(arguments['prompt'])
++    if spec.get('unresolvedCommunication'):
++        # Explicit source messages/signals may not be replaced with a generated
++        # device Status payload. Resolve them through the existing reviewed plan.
++        raise ValueError('Kommunikationsangaben aus der Quelle sind noch nicht vollständig geprüft: '
++                         + ' '.join(spec['unresolvedCommunication']))
+     if reference:
+         from backend.nis.domain.vocabulary import INTERFACE_TYPES
+         for chain in spec['chains']:
+diff --git a/frontend/e2e/support/wizard-intake.ts b/frontend/e2e/support/wizard-intake.ts
+index b9bdaeae..3e83d139 100644
+--- a/frontend/e2e/support/wizard-intake.ts
++++ b/frontend/e2e/support/wizard-intake.ts
+@@ -7,7 +7,13 @@ export async function expectPrestartOverview(dialog: Locator) {
+   await expect(review.getByLabel('Geplanter Geräteumfang', { exact: true })).toBeVisible();
+   const counts = review.getByLabel('Geplanter Geräteumfang', { exact: true }).locator(':scope > span');
+   await expect(counts).toHaveCount(10);
+-  await expect(review.locator('[title="Wird erst nach dem Start ermittelt"] b')).toHaveText(Array(6).fill('–'));
++  await expect(review.locator('[title="Wird erst nach dem Start ermittelt"]')).toHaveCount(0);
++  for (const value of await counts.locator('b').all()) await expect(value).toHaveText(/^(?:\d+|offen)$/);
++  const communication = review.getByRole('region', { name: 'Funktionen Nachrichten und Signale im Entwurf', exact: true });
++  await expect(communication).toBeVisible();
++  await expect(communication.getByText(/Diese Angaben bestätigen keine gespeicherten Modellobjekte/)).toBeVisible();
++  for (const label of ['Funktionen', 'Nachrichten', 'Signale'])
++    await expect(communication.locator('summary').filter({ hasText: new RegExp('^' + label + ' · \\d+') }).first()).toBeVisible();
+   await expect(review.getByLabel('Erkannte Geräte im Entwurf', { exact: true }).locator('details')).toHaveCount(4);
+   await expect(review.getByLabel('Eckdaten des Entwurfs', { exact: true }).locator('dt')).toHaveText([
+     'Projektname', 'Industrie', 'Technologien', 'Netzarchitektur', 'Geplante Netzverbindungen',
+diff --git a/frontend/scripts/extract-wizard-specification.mjs b/frontend/scripts/extract-wizard-specification.mjs
+index 658aa75f..b2e07c37 100644
+--- a/frontend/scripts/extract-wizard-specification.mjs
++++ b/frontend/scripts/extract-wizard-specification.mjs
+@@ -1,6 +1,6 @@
+ // Pure data adapter: reuse the wizard's domain catalogs without any HTTP or writes.
+-import { applyIndustryGenerationPath, applyConfirmedClusterGraph, extractEngineeringSpecification, expandEngineeringSignalModel, packEngineeringChains, reconcileConfirmedGraphDevices, explicitDeviceConnections, explicitDeviceOwners, normalizeHardwareName } from '../src/features/agent/lib/engineering-specification.ts';
+-import { completeFunctionalDeviceDesign, usesFunctionalDeviceDesign, OBJECT_LIST_SCHEMA } from '../src/features/agent/lib/functional-device-design.ts';
++import { extractEngineeringSpecification, explicitDeviceConnections, explicitDeviceOwners, normalizeHardwareName } from '../src/features/agent/lib/engineering-specification.ts';
++import { prepareEngineeringSpecification, OBJECT_LIST_SCHEMA } from '../src/features/agent/lib/functional-device-design.ts';
+ import { SENSOR_MEASUREMENTS, sensorMeasurementSelections } from '../src/features/agent/lib/sensor-measurements.ts';
+ import { ACTUATOR_COMMANDS, actuatorCommands } from '../src/features/agent/lib/actuator-commands.ts';
+ import { documentSourceFunctionAssignments, readReviewedDocumentEquipment } from '../src/features/agent/lib/document-clarification.ts';
+@@ -39,10 +39,5 @@ if (operation === 'reference-catalog') {
+   process.stdout.write(JSON.stringify(specification));
+ } else {
+ if (operation !== undefined) throw new Error('Unknown wizard adapter operation');
+-const imported = !usesFunctionalDeviceDesign(prompt);
+-const expanded = expandEngineeringSignalModel(completeFunctionalDeviceDesign(applyConfirmedClusterGraph(reconcileConfirmedGraphDevices(specification, prompt), prompt), prompt, false), imported);
+-specification.chains = imported
+-  ? applyIndustryGenerationPath(packEngineeringChains(expanded, undefined, prompt), specification.domain, prompt)
+-  : packEngineeringChains(applyIndustryGenerationPath(completeFunctionalDeviceDesign(expanded, prompt), specification.domain, prompt), undefined, prompt);
+-process.stdout.write(JSON.stringify(specification));
++process.stdout.write(JSON.stringify(prepareEngineeringSpecification(specification, prompt)));
+ }
+diff --git a/frontend/src/features/agent/lib/engineering-specification.ts b/frontend/src/features/agent/lib/engineering-specification.ts
+index 4fc4a264..baef227c 100644
+--- a/frontend/src/features/agent/lib/engineering-specification.ts
++++ b/frontend/src/features/agent/lib/engineering-specification.ts
+@@ -5,6 +5,7 @@ import { conciseGeneratedName } from "../../engineering/lib/engineering-names.ts
+ import { automotiveFunctionOutputs } from "./industry-templates/automotive-functions.ts";
+ import { SENSOR_MEASUREMENTS, sensorMeasurementSelections } from './sensor-measurements.ts';
+ import inventoryVocabulary from './inventory-vocabulary.json' with { type: 'json' };
++import { sourceCommunicationDeclarations } from './engineering-draft.ts';
+ 
+ export function addAutomotiveFunctionOutputs(chains: ExtractedEngineeringChain[], domain: string, includeFunctionalDependencies = true): ExtractedEngineeringChain[] {
+   if (chains.some(isReferenceDesignChain)) return chains;
+@@ -109,6 +110,7 @@ export type ExtractedEngineeringSpecification = {
+   unresolvedInventoryGroups: string[];
+   documentReviewRequired?: boolean;
+   sourcePlanningRequired?: boolean;
++  unresolvedCommunication?: string[];
+   reference_design?: Record<string, unknown>;
+ };
+ 
+@@ -407,6 +409,8 @@ function messageGroupKey(chain: ExtractedEngineeringChain) {
+ }
+ 
+ function packedMessageName(chain: ExtractedEngineeringChain, index: number) {
++  const declared = chain.configuration?.source_message_name;
++  if (typeof declared === 'string' && declared) return index === 0 ? declared : `${declared} Teil ${index + 1}`;
+   const name = conciseGeneratedName('Message', `${identifier(chain.function_name || chain.hardware_name)}Data`);
+   return index === 0 ? name : `${name} Teil ${index + 1}`;
+ }
+@@ -1589,19 +1593,19 @@ function explicitFunctionalOwner(name: string, controllers: string[], text: stri
+  * of industry or controller name. Interfaces and requirements are separate. */
+ function sourceScopedDuties(lines: string[], originalLines: string[]) {
+   let active = false;
+-  const duties: Array<{ name: string; source_quote: string }> = [];
++  const duties: Array<{ name: string; source_quote: string }> = sourceCommunicationDeclarations(lines)
++    .filter(row => row.kind === 'FUNCTION').map(({ name, source_quote }) => ({ name, source_quote }));
+   const sourceKey = (line: string) => line.trim().replace(/[\u2010\u2011\u2212]/g, '-').replace(/\u00ad/g, '');
+   for (const line of lines) {
+     const text = line.trim();
+-    if (/^(?:Aufgaben|Tasks|Responsibilities|Funktionen|Functions)\s*:\s*$/iu.test(text)) { active = true; continue; }
+-    if (/^(?:Schnittstellen|Interfaces|Anschlüsse|Anforderungen|Requirements|Plattform|Platform)\s*:\s*$/iu.test(text)) { active = false; continue; }
+-    const explicit = text.match(/^(?:Funktion|Function)\s*:\s*(.+)$/iu);
+-    if (!text || (!active && !explicit)) continue;
+-    const name = (explicit?.[1] ?? text).replace(/^[-*]\s+/, '');
++    if (/^(?:Aufgaben|Tasks|Responsibilities)\s*:\s*$/iu.test(text)) { active = true; continue; }
++    if (/^(?:Funktion(?:en)?|Functions?|Nachricht(?:en)?|Messages?|Signale?|Signals?|Schnittstellen|Interfaces|Anschlüsse|Anforderungen|Requirements|Plattform|Platform)\s*:/iu.test(text)) { active = false; continue; }
++    if (!text || !active) continue;
++    const name = text.replace(/^[-*]\s+/, '');
+     const original = originalLines.filter(candidate => sourceKey(candidate) === sourceKey(line));
+     if (name && name.length <= 120 && original.length) duties.push({ name, source_quote: original[0].trim() });
+   }
+-  return duties;
++  return [...new Map(duties.map(row => [row.name, row])).values()];
+ }
+ 
+ function sourceScopedOwner(name: string, deviceType: string,
+@@ -2192,7 +2196,7 @@ export function extractEngineeringSpecification(
+       && !lines[index - 1]?.trim()
+       && (/^\s*(?:#{1,6}\s*)?\d+(?:\.\d+)*[.)]?\s+/.test(line)
+         || (/^\s*(?:#{1,6}\s+)?[^-*].*:\s*$/.test(line)
+-          && !/^\s*(?:Aufgaben|Tasks|Schnittstellen|Interfaces|Anforderungen|Requirements|Plattform|Platform)\s*:/i.test(line))));
++          && !/^\s*(?:Aufgaben|Tasks|Responsibilities|Funktion(?:en)?|Functions?|Nachricht(?:en)?|Messages?|Signale?|Signals?|Schnittstellen|Interfaces|Anforderungen|Requirements|Plattform|Platform)\s*:/i.test(line))));
+     const inlineList = /\([^)]*,[^)]*\)/.test(lines[occurrence.index]);
+     const scope = sourceScopes[occurrence.index];
+     const profileBoundary = lines.findIndex((_, index) => index > occurrence.index
+@@ -2290,6 +2294,10 @@ export function extractEngineeringSpecification(
+     .map(entry => [normalizeHardwareName(entry.name), sourceScopedDuties(entry.lines, originalLines)]));
+   const recognizedChains = [...contexts.values()].map((entry, index): ExtractedEngineeringChain => {
+     const hardwareName = normalizeHardwareName(entry.name);
++    const declarations = sourceCommunicationDeclarations(entry.lines);
++    const declaredSignals = declarations.filter(row => row.kind === 'SIGNAL');
++    const declaredMessages = declarations.filter(row => row.kind === 'MESSAGE');
++    const declaredFunctions = declarations.filter(row => row.kind === 'FUNCTION');
+     const context = [deviceSpecifications[hardwareName], ...entry.lines.map((line) => cleanLabel(line))].filter(Boolean).join("; ");
+     const declaredType = entry.declaredType ?? deviceType(entry.name);
+     const selectedOwner = deviceOwners[hardwareName.toLocaleLowerCase('de')];
+@@ -2312,7 +2320,7 @@ export function extractEngineeringSpecification(
+     const modeledMeasurement = measurement && (!('dataComplexity' in measurement) || complexMeasurement) ? measurement : undefined;
+     const measurementDefinesIdentity = Boolean(modeledMeasurement
+       && (explicitMeasurementId || modeledMeasurement.id === 'safety_state' || 'dataComplexity' in modeledMeasurement));
+-    const signal = measurementDefinesIdentity ? `${modeledMeasurement!.label}_${identifier(hardwareName)}` : countedTemperature ? `Temperatur${countedTemperature[1]}`
++    const signal = declaredSignals.length === 1 ? declaredSignals[0].name : measurementDefinesIdentity ? `${modeledMeasurement!.label}_${identifier(hardwareName)}` : countedTemperature ? `Temperatur${countedTemperature[1]}`
+       : declaredType === 'ActuatorController' && safetyEndpoint ? 'SafetyCommand'
+         : hardwareName === 'RaspberryPi' ? 'RaspberryPiStatus' : derivedSignal;
+     const defaults = generatedPhysicalDefaults(modeledMeasurement?.label ?? signal);
+@@ -2377,12 +2385,12 @@ export function extractEngineeringSpecification(
+       device_type: declaredType,
+       ...(complexMeasurement ? { data_complexity: complexMeasurement.dataComplexity,
+         payload_element_type: complexMeasurement.elementType } : {}),
+-      function_name: modeledMeasurement && (explicitMeasurementId || modeledMeasurement.id === 'safety_state')
++      function_name: declaredFunctions.length === 1 ? `${hardwareName}_${declaredFunctions[0].name}` : modeledMeasurement && (explicitMeasurementId || modeledMeasurement.id === 'safety_state')
+         ? `${hardwareId}_${modeledMeasurement.label}Erfassung` : functionName(hardwareName, entry.lines, entry.name),
+       function_description: `Aus Nutzerspezifikation abgeleitete Funktion. ${context}`.slice(0, 1000),
+       interface_name: `${hardwareId}_${chainInterfaceType}`,
+       interface_type: chainInterfaceType,
+-      message_name: `${hardwareId}Data`,
++      message_name: declaredMessages.length === 1 ? declaredMessages[0].name : `${hardwareId}Data`,
+       message_id_hex: `0x${(0x180 + index).toString(16).toUpperCase()}`,
+       direction: "tx",
+       cycle_ms: cycleMs,
+@@ -2416,6 +2424,8 @@ export function extractEngineeringSpecification(
+         ...(entry.sourceContext ? { source_context: entry.sourceContext, source_context_status: 'unreviewed_raw_preview' } : {}),
+         ...(explicitConnection ? { connection_source: 'explicit_device_connection' } : {}),
+         ...(scopedDuties.get(hardwareName)?.length ? { source_scoped_functions: scopedDuties.get(hardwareName) } : {}),
++        ...(declarations.length ? { source_communication_declarations: declarations } : {}),
++        ...(declaredMessages.length === 1 ? { source_message_name: declaredMessages[0].name } : {}),
+         ...(functionalOwner ? { functional_owner: functionalOwner,
+           functional_owner_source: textualOwner ? 'explicit_user_statement' : 'source_scoped_function',
+           ...(scopedOwner ? { functional_owner_evidence: scopedOwner.evidence } : {}) } : {}) },
+@@ -2454,6 +2464,10 @@ export function extractEngineeringSpecification(
+     communicationSystemCounts,
+     networkArchitecture,
+     targetCounts: expanded.targets,
++    unresolvedCommunication: recognizedChains.filter(chain =>
++      (chain.configuration?.source_communication_declarations as Array<{ kind: string }> | undefined)?.some(row => row.kind !== 'FUNCTION')
++      || ((chain.configuration?.source_scoped_functions as unknown[] | undefined)?.length ?? 0) > 1)
++      .map(chain => `${chain.hardware_name}: Die Quellenfunktionen, Nachrichten und Signale vollständig im Geräteplan ausarbeiten und prüfen; Ein-/Ausgänge, Kodierung sowie Sender-/Empfängerbindung sind noch offen.`),
+     ...(inventoryTotals.length ? { sourcePlanningRequired: true } : {}),
+     unresolvedInventoryGroups: [...new Map([
+       ...(documentEquipment?.facts ? [] : documentDeviceQuestions(lines.join('\n'))),
+@@ -2846,7 +2860,7 @@ function extractReferenceDesignSpecification(
+       reference_source_contexts: contextFor(device), reference_device: structuredClone(device),
+       reference_port_id: port?.id ?? null, reference_port: port ? structuredClone(port) : null,
+       source_scoped_functions: plan.functions.filter(item => item.realization === 'ATOMIC' && item.executor_device_ids.includes(device.id))
+-        .map(item => ({ name: fact(item.source_fact_id).name, source_quote: fact(item.source_fact_id).source_quote,
++        .map(item => ({ name: fact(item.source_fact_id).name, source_fact_id: item.source_fact_id, source_quote: fact(item.source_fact_id).source_quote,
+           source_context: fact(item.source_fact_id).source_context ?? [] })),
+       design_evidence: 'REFERENCE_ASSUMPTION', processing_evidence: 'NONE', timing_evidence: 'NONE',
+       ...(owner ? { functional_owner: owner.name, functional_owner_source: device.owner_device_id ? 'reference_assumption' : 'explicit_user_statement' } : {}),
+@@ -2952,7 +2966,7 @@ function extractReferenceDesignSpecification(
+   for (const port of ports.values()) networks.set(port.technology, new Set([...(networks.get(port.technology) ?? []), port.network_scope]));
+   return { ...base, chains, interfaceType: plan.ports[0]?.technology ?? 'Other',
+     communicationSystems: [...networks.keys()], communicationSystemCounts: Object.fromEntries([...networks].map(([id, values]) => [id, values.size])),
+-    targetCounts: counts, unresolvedInventoryGroups: plan.unresolved.map(item => item.message),
++    targetCounts: counts, unresolvedInventoryGroups: plan.unresolved.map(item => item.message), unresolvedCommunication: [],
+     reference_design: { ...structuredClone(selection), original_facts: structuredClone(source.facts),
+       processing_evidence: 'NONE', timing_evidence: 'NONE' },
+   };
+diff --git a/frontend/src/features/agent/lib/equipment-clustering.ts b/frontend/src/features/agent/lib/equipment-clustering.ts
+index 033a74fb..b229d0d1 100644
+--- a/frontend/src/features/agent/lib/equipment-clustering.ts
++++ b/frontend/src/features/agent/lib/equipment-clustering.ts
+@@ -1,6 +1,6 @@
+-import { addAutomotiveFunctionOutputs, isEngineeringControllerDevice, isReferenceDesignChain, normalizeHardwareName, type ExtractedEngineeringChain } from "./engineering-specification.ts";
+-import { completeFunctionalDeviceDesign, perceptionConsumer } from './functional-device-design.ts';
+-import { conciseGeneratedName } from '../../engineering/lib/engineering-names.ts';
++import { isEngineeringControllerDevice, isReferenceDesignChain, normalizeHardwareName, type ExtractedEngineeringChain } from "./engineering-specification.ts";
++import { prepareEngineeringChains, perceptionConsumer } from './functional-device-design.ts';
++import { engineeringDraftFunctions } from './engineering-draft.ts';
+ import type { EquipmentAssignmentLearningSuggestion, FunctionalPartnerSuggestion } from "../../../shared/api/engineering-api.ts";
+ import {
+   compareTopologyClusterKeys,
+@@ -589,10 +589,12 @@ export function buildEquipmentClusters(
+   industry?: string,
+   learnedAssignments: EquipmentAssignmentLearningSuggestion[] = [],
+   functionalHistory: FunctionalPartnerSuggestion[] = [],
++  prepared = false,
+ ): EquipmentCluster[] {
+-  if (!chains.some(isReferenceDesignChain)) {
+-    chains = completeFunctionalDeviceDesign(addAutomotiveFunctionOutputs(chains, chains[0]?.domain || industry || ""));
+-  }
++  // Legacy callers use the same preparation as the backend adapter. The wizard
++  // supplies an already prepared draft, so its tree adds no hidden objects.
++  if (!prepared) chains = prepareEngineeringChains(chains, chains[0]?.domain || industry || '');
++  const draftFunctions = engineeringDraftFunctions(chains);
+   const profile = resolveTopologyClusterProfile(industry || chains[0]?.domain);
+   const graphMode = Boolean(industry);
+   const buckets = new Map<string, { label: string; clusterKey: string; recommendation: string; preferredNetworks: string[]; devices: ExtractedEngineeringChain[] }>();
+@@ -643,13 +645,7 @@ export function buildEquipmentClusters(
+       const network = recommendedNetwork(networkOptions, preferences);
+       const ownership = controllerBranches(sortedDevices, profile, learnedAssignments);
+       for (const branch of ownership.branches as EquipmentEcuBranch[]) {
+-        const functions = new Map<string, string[]>();
+-        const duties = sortedDevices.find(item => item.hardware_name === branch.name)?.configuration?.source_scoped_functions as Array<{ name: string }> | undefined;
+-        for (const duty of duties ?? []) functions.set(conciseGeneratedName('Function', `${branch.name}_${duty.name}`), []);
+-        for (const chain of chains.filter(item => item.hardware_name === branch.name && item.configuration?.functional_output_template)) {
+-          functions.set(chain.function_name, [...new Set([...(functions.get(chain.function_name) ?? []), chain.signal_name])]);
+-        }
+-        branch.functions = [...functions].map(([name, signals]) => ({ name, signals }));
++        branch.functions = draftFunctions.filter(row => row.hardware === branch.name);
+       }
+       return {
+         id,
+diff --git a/frontend/src/features/agent/lib/functional-device-design.ts b/frontend/src/features/agent/lib/functional-device-design.ts
+index 1eecefc7..81eab93c 100644
+--- a/frontend/src/features/agent/lib/functional-device-design.ts
++++ b/frontend/src/features/agent/lib/functional-device-design.ts
+@@ -1,6 +1,29 @@
+-import type { ExtractedEngineeringChain } from './engineering-specification.ts';
++import { applyIndustryGenerationPath, applyConfirmedClusterGraph, expandEngineeringSignalModel,
++  packEngineeringChains, reconcileConfirmedGraphDevices, type ExtractedEngineeringChain,
++  type ExtractedEngineeringSpecification } from './engineering-specification.ts';
+ import { SENSOR_MEASUREMENTS, sensorMeasurement, sensorMeasurementSelections, sensorMeasurementContract } from './sensor-measurements.ts';
+ 
++/** Shared derived design for wizard views and the backend adapter. Source-bound
++ * declarations are never expanded into unrequested template/status traffic. */
++export function prepareEngineeringChains(chains: ExtractedEngineeringChain[], domain: string, prompt = '') {
++  if (chains.some(chain => chain.configuration?.reference_design_id)) return chains;
++  const sourceBound = chains.some(chain => chain.configuration?.document_equipment_evidence
++    || (chain.configuration?.source_communication_declarations as unknown[] | undefined)?.length
++    || (chain.configuration?.source_scoped_functions as unknown[] | undefined)?.length);
++  if (sourceBound) return chains;
++  const imported = !usesFunctionalDeviceDesign(prompt);
++  const expanded = expandEngineeringSignalModel(completeFunctionalDeviceDesign(chains, prompt, false), imported);
++  return imported
++    ? applyIndustryGenerationPath(packEngineeringChains(expanded, undefined, prompt), domain, prompt)
++    : packEngineeringChains(applyIndustryGenerationPath(completeFunctionalDeviceDesign(expanded, prompt), domain, prompt), undefined, prompt);
++}
++
++export function prepareEngineeringSpecification(specification: ExtractedEngineeringSpecification, prompt: string) {
++  if (specification.reference_design || specification.documentReviewRequired || specification.sourcePlanningRequired) return specification;
++  return { ...specification, chains: prepareEngineeringChains(
++    applyConfirmedClusterGraph(reconcileConfirmedGraphDevices(specification, prompt), prompt), specification.domain, prompt) };
++}
++
+ /** Functional roles are independent of industry, device class and transport. */
+ export function perceptionRole(name: string) {
+   if (/kamera|camera|vision|bildverarbeitung/i.test(name)) return 'image_frame';
+diff --git a/frontend/src/features/agent/ui/agent-chat-core.tsx b/frontend/src/features/agent/ui/agent-chat-core.tsx
+index c39dda16..ecb320ce 100644
+--- a/frontend/src/features/agent/ui/agent-chat-core.tsx
++++ b/frontend/src/features/agent/ui/agent-chat-core.tsx
+@@ -41,6 +41,8 @@ import { agentBuildProgressPercent, agentRunHasDurableOutcome, agentRunIsActive,
+ import { requestWizardCancellation } from "@/features/agent/lib/wizard-cancellation";
+ import { parameterProgressTarget, parametersAreWorking, symbolicProgressAt, wizardAnalysisHeading } from "@/features/agent/lib/wizard-progress";
+ import { canonicalCommunicationSystem, engineeringDomainEvidence, extractEngineeringSpecification, extractNetworkArchitectureMode, isEngineeringControllerDevice, type EngineeringHardwareCounts } from "@/features/agent/lib/engineering-specification";
++import { engineeringDraftContents } from '@/features/agent/lib/engineering-draft';
++import { prepareEngineeringSpecification } from '@/features/agent/lib/functional-device-design';
+ import { SENSOR_MEASUREMENTS, sensorMeasurement, selectSensorMeasurement, selectSensorMeasurements } from '@/features/agent/lib/sensor-measurements';
+ import { actuatorCommands, actuatorCommandChoice, proposedActuatorCommand, resolvedActuatorCommands, selectActuatorCommand, unresolvedActuatorCommands } from '@/features/agent/lib/actuator-commands';
+ import { proposedDeviceConnection, selectDeviceConnectionInTask } from '@/features/agent/lib/device-connections';
+@@ -1360,9 +1362,15 @@ export function EngineeringAgentWizard({
+     setNetworkArchitecture(extractNetworkArchitectureMode(taskSource));
+   }, [taskSource]);
+   const plannedEquipment = useMemo(
+-    () => extractEngineeringSpecification(taskSource, equipmentCounts, previewDomain, false, { preview: true, sourceOnly: true }),
++    () => prepareEngineeringSpecification(extractEngineeringSpecification(taskSource, equipmentCounts, previewDomain, false, { preview: true, sourceOnly: true }), taskSource),
+     [equipmentCounts.actuators, equipmentCounts.ecus, equipmentCounts.gateways, equipmentCounts.sensors, previewDomain, taskSource],
+   );
++  const plannedDraft = useMemo(() => engineeringDraftContents(plannedEquipment, activeDocumentEquipment), [plannedEquipment, activeDocumentEquipment]);
++  const plannedDraftIndex = useMemo(() => ({
++    functions: new Map(plannedDraft.functions.map(row => [row.id, row])),
++    messages: new Map(plannedDraft.messages.map(row => [row.id, row])),
++    signals: new Map(plannedDraft.signals.map(row => [row.id, row])),
++  }), [plannedDraft]);
+   const documentFunctionHostChains = plannedEquipment.chains.filter(chain => isEngineeringControllerDevice(chain.device_type) || chain.device_type === 'Gateway');
+   const documentFunctionHosts = [...new Set(documentFunctionHostChains.map(chain => chain.hardware_name))];
+   const documentFunctionFacts = activeDocumentEquipment?.facts?.filter(fact => fact.kind === 'FUNCTION') ?? [];
+@@ -2118,7 +2126,7 @@ export function EngineeringAgentWizard({
+     plannedEquipment.chains,
+     communicationSystemCounts.map((item) => ({ id: item.id, label: item.label, count: item.count })),
+     previewDomain,
+-    learnedEquipmentAssignments, functionalHistory,
++    learnedEquipmentAssignments, functionalHistory, true,
+   ), [communicationSystemCounts, learnedEquipmentAssignments, plannedEquipment.chains, previewDomain, functionalHistory]);
+   const ecuOwnerOptions = useMemo(() => [...new Map(
+     plannedEquipment.chains
+@@ -3187,6 +3195,7 @@ export function EngineeringAgentWizard({
+     </div>;
+   };
+   const startBlockers = [
++    ...(plannedEquipment.unresolvedCommunication ?? []).map(text => ({ step: 'equipment', text })),
+     ...(plannedEquipment.documentReviewRequired ? [{ step: 'project', text: 'Die angegebene Quelle vollständig auswerten und die erkannten Geräte und Funktionen prüfen und übernehmen.' }] : []),
+     ...(referenceExample && !acceptedReference ? [{ step: 'project', text: 'Die aktuellen Referenzannahmen vollständig prüfen und übernehmen.' }] : []),
+     ...(unresolvedDocumentFunctions.length ? [{ step: 'equipment', text: `Ausführenden Controller für ${unresolvedDocumentFunctions.length} Funktionsbefunde festlegen und übernehmen.` }] : []),
+@@ -3394,22 +3403,22 @@ export function EngineeringAgentWizard({
+     })),
+     {
+       label: "Funktionen",
+-      value: Number(engineeringCounts.functions ?? 0) || proposalCount("Function"),
++      value: Number(engineeringCounts.functions ?? proposalCount("Function")),
+       detail: "Soll nach Class-Modell nur fuer Class 3/4 automatisch entstehen. Basic/Passive Sensoren und Aktoren bleiben ohne kuenstliche Function.",
+     },
+     {
+       label: "Interfaces",
+-      value: Number(engineeringCounts.interfaces ?? 0) || proposalCount("Interface"),
++      value: Number(engineeringCounts.interfaces ?? proposalCount("Interface")),
+       detail: "Logische Interfaces werden je Teilnehmer oder Subsystem erzeugt. Direkte Hardware-Interfaces zaehlen separat im Hardware-Interface-Modell.",
+     },
+     {
+       label: "Nachrichten",
+-      value: Number(engineeringCounts.messages ?? 0) || proposalCount("Message"),
++      value: Number(engineeringCounts.messages ?? proposalCount("Message")),
+       detail: "Gepackte Kommunikationsobjekte. Mehrere Signale koennen eine Nachricht teilen, wenn Bus, Zyklus und Producer passen.",
+     },
+     {
+       label: "Signale",
+-      value: Number(engineeringCounts.signals ?? 0) || proposalCount("Signal"),
++      value: Number(engineeringCounts.signals ?? proposalCount("Signal")),
+       detail: "Einzelne Werte, Statuscodes, Commands oder Datenindikatoren innerhalb der Nachrichten.",
+     },
+     {
+@@ -4128,8 +4137,15 @@ export function EngineeringAgentWizard({
+                 {EQUIPMENT_CATEGORIES.map(({ key, label }) => (
+                   <span key={key}><small>{label}</small><b>{Number.isFinite(equipmentCounts[key]) ? equipmentCounts[key] : '–'}</b></span>
+                 ))}
+-                {analysisCounts.slice(EQUIPMENT_CATEGORIES.length).map(({ label }) => (
+-                  <span key={label} title="Wird erst nach dem Start ermittelt"><small>{label}</small><b>–</b></span>
++                {[
++                  { label: 'Funktionen', value: plannedDraft.functions.length },
++                  { label: 'Interfaces', value: plannedDraft.interfaceCount },
++                  { label: 'Nachrichten', value: plannedDraft.messages.length },
++                  { label: 'Signale', value: plannedDraft.signals.filter(row => !row.local).length },
++                  { label: 'Netzverbindungen', value: plannedNetworkConnections },
++                  { label: 'Routen', value: equipmentClusterAssignments.reduce((count, cluster) => count + (cluster.hmi_routes?.length ?? 0) + (cluster.functional_routes?.length ?? 0), 0) },
++                ].map(({ label, value }) => (
++                  <span key={label} title="Aktueller Entwurf; noch keine gespeicherten Modellobjekte oder Ausführung"><small>{label}</small><b>{plannedEquipment.documentReviewRequired && value === 0 ? 'offen' : value}</b></span>
+                 ))}
+               </div>
+               <div className="agent-equipment-list" aria-label="Erkannte Geräte im Entwurf">
+@@ -4149,6 +4165,41 @@ export function EngineeringAgentWizard({
+               <progress aria-label="Gesamtfortschritt 0 Prozent" max="100" value={0} />
+             </div>
+           </div>
++          <section className="agent-cluster-review" aria-label="Funktionen Nachrichten und Signale im Entwurf">
++            <h3>Funktionen und Kommunikation prüfen</h3>
++            <p>Erkannt: Angabe aus der Quelle. Entwurf: vorgeschlagene Auslegung. Übernommen: geprüfter Geräteplan.
++              Diese Angaben bestätigen keine gespeicherten Modellobjekte, Ausführung oder Simulation.</p>
++            {plannedEquipment.documentReviewRequired && <p>Die Quellenprüfung ist noch offen. Fehlende Einträge sind keine bestätigte Nullmenge.</p>}
++            <details><summary>Funktionen · {plannedDraft.functions.length}</summary>
++              {plannedDraft.functions.length ? <ul>{plannedDraft.functions.map(fn => <li key={fn.id}>
++                <strong>{fn.name}</strong> · {fn.hardware || 'Ausführender Teilnehmer offen'} · {{ SOURCE: 'erkannt', PROPOSED: 'Entwurf', REVIEWED: 'übernommen' }[fn.state]}
++                {fn.realization === 'COMPOSITE' && ' · zusammengesetzte Quellenfunktion'}
++                <p>Eingänge: {fn.inputs.map(id => plannedDraftIndex.signals.get(id)?.name).join(' · ') || 'nicht gebunden'}
++                  {' — '}Ausgänge: {fn.outputs.map(id => plannedDraftIndex.signals.get(id)?.name).join(' · ') || 'nicht gebunden'}</p>
++                {fn.source && <blockquote>{fn.source}</blockquote>}
++              </li>)}</ul> : <p>Noch keine Funktionen im aktuellen Entwurf verfügbar.</p>}
++            </details>
++            <details><summary>Nachrichten · {plannedDraft.messages.length}</summary>
++              {plannedDraft.messages.length ? <ul>{plannedDraft.messages.map(message => <li key={message.id}>
++                <strong>{message.name}</strong> · {message.hardware} · {{ SOURCE: 'erkannt · Auslegung offen', PROPOSED: 'Entwurf', REVIEWED: 'übernommen' }[message.state]}
++                <p>Funktion: {(message.functionId && plannedDraftIndex.functions.get(message.functionId)?.name) || 'keine bestätigte Funktionsbindung'}
++                  {' · '}Empfänger: {message.consumers.join(' · ') || 'offen'}{' · '}Anschluss: {message.interfaceName || 'offen'}</p>
++                <p>Signale: {message.signals.map(id => plannedDraftIndex.signals.get(id)?.name).join(' · ') || 'noch nicht gebunden'}</p>
++                {message.source && <blockquote>{message.source}</blockquote>}
++              </li>)}</ul> : <p>Noch keine Nachrichten im aktuellen Entwurf verfügbar.</p>}
++            </details>
++            <details><summary>Signale · {plannedDraft.signals.filter(row => !row.local).length} · lokale Daten · {plannedDraft.localDataCount}</summary>
++              {plannedDraft.signals.length ? <ul>{plannedDraft.signals.map(signal => <li key={signal.id}>
++                <strong>{signal.name}</strong> · {signal.hardware} · {signal.local ? 'lokaler Datenaustausch ohne Busnachricht' : 'Transportdaten'}
++                {' · '}{{ SOURCE: 'erkannt · Auslegung offen', PROPOSED: 'Entwurf', REVIEWED: 'übernommen' }[signal.state]}
++                <p>Nachricht: {signal.local ? 'nicht erforderlich' : (signal.messageId && plannedDraftIndex.messages.get(signal.messageId)?.name) || 'offen'}</p>
++                {signal.encoding ? <details><summary>Kodierung aus dem aktuellen Entwurf</summary><pre>{JSON.stringify(signal.encoding, null, 2)}</pre></details>
++                  : <p>Kodierung und Datenvertrag noch offen.</p>}
++                {signal.source && <blockquote>{signal.source}</blockquote>}
++              </li>)}</ul> : <p>Noch keine Signale im aktuellen Entwurf verfügbar.</p>}
++            </details>
++            {plannedDraft.findings.length > 0 && <ul>{plannedDraft.findings.map(finding => <li key={finding}>{finding}</li>)}</ul>}
++          </section>
+           <dl className="agent-wizard-context" aria-label="Eckdaten des Entwurfs">
+             <div><dt>Projektname</dt><dd>{projectName || 'Projektname fehlt'}</dd></div>
+             <div><dt>Industrie</dt><dd>{domains.find((domain) => domain.id === selectedIndustry)?.label ?? selectedIndustry}</dd></div>

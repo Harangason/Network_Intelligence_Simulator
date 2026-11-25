@@ -14,7 +14,6 @@ $GpuComposeFile = if ($Config.docker.gpu_compose_file) { Join-Path $Root $Config
 $Docker = [string]$Config.paths.docker_cli
 $Compose = [string]$Config.paths.docker_compose
 $DockerDesktop = [string]$Config.paths.docker_desktop
-$Ollama = [string]$Config.paths.ollama_cli
 $FrontendPort = [int]$Config.docker.frontend_port
 $BackendPort = [int]$Config.docker.backend_port
 $HostMetricsPort = if ($Config.docker.host_metrics_port) { [int]$Config.docker.host_metrics_port } else { 13502 }
@@ -28,17 +27,6 @@ function Test-ReadablePath($Path) {
   }
 }
 
-function Test-OllamaListener {
-  $OllamaSocket = [System.Net.Sockets.TcpClient]::new()
-  try {
-    $OllamaConnect = $OllamaSocket.ConnectAsync("127.0.0.1", 11434)
-    return $OllamaConnect.Wait(1000) -and $OllamaSocket.Connected
-  } catch {
-    return $false
-  } finally {
-    $OllamaSocket.Dispose()
-  }
-}
 
 if (-not (Test-ReadablePath $Docker)) {
   $Docker = (Get-Command docker -ErrorAction SilentlyContinue).Source
@@ -63,6 +51,7 @@ if (-not (Test-ReadablePath $Compose)) {
 
 $env:AI_PROVIDER = [string]$Config.ai.active_provider
 $env:LOCAL_AI_BASE_URL = [string]$Config.ai.providers.ollama.base_url_docker
+$env:OLLAMA_OWNERSHIP_MODE = [string]$Config.ai.providers.ollama.ownership_mode
 $env:LOCAL_AI_MODEL = [string]$Config.ai.providers.ollama.model
 $env:LOCAL_AI_FAST_MODEL = [string]$Config.ai.providers.ollama.fast_model
 $env:LOCAL_AI_API_KEY = [string]$Config.ai.providers.ollama.api_key
@@ -157,23 +146,23 @@ if (-not $HostMetricsReady) {
 $env:NETWORKIS_HOST_METRICS_URL = "http://host.docker.internal:$HostMetricsPort/metrics"
 Write-Host "Windows-Hosttelemetrie ist bereit."
 
-if (Test-ReadablePath $Ollama) {
-  try {
-    Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:11434/api/tags" -TimeoutSec 2 | Out-Null
-  } catch {
-    # Failed metadata is not proof that the shared provider has stopped.
-    if (Test-OllamaListener) {
-      Write-Warning "Ollama ist erreichbar; Metadaten fehlen. Der bestehende Dienst bleibt unverändert."
-    } else {
-      Write-Host "Ollama wird gestartet..."
-      if ([string]::IsNullOrWhiteSpace($env:OLLAMA_KV_CACHE_TYPE)) { $env:OLLAMA_KV_CACHE_TYPE = "q8_0" }
-      if ([string]::IsNullOrWhiteSpace($env:OLLAMA_FLASH_ATTENTION)) { $env:OLLAMA_FLASH_ATTENTION = "1" }
-      Start-Process -FilePath $Ollama -ArgumentList "serve" -WindowStyle Hidden
-      Start-Sleep -Seconds 3
-    }
-  }
-  # Do not enqueue optional inference during startup: it can evict active Qwen state.
-}
+$OllamaOwnershipMode = [string]$Config.ai.providers.ollama.ownership_mode
+if ($OllamaOwnershipMode -cne "shared_external") { throw "NIS Ollama muss als shared_external konfiguriert sein." }
+if ([string]$Config.ai.providers.ollama.base_url_windows -cne 'http://127.0.0.1:11436/v1' -or [string]$Config.ai.providers.ollama.base_url_docker -cne 'http://host.docker.internal:11436/v1') { throw 'NIS Ollama-Endpunkte muessen auf Port 11436 zeigen.' }
+$OllamaDualPortScript = [string]$Config.paths.ollama_dual_port_script
+if (-not (Test-Path -LiteralPath $OllamaDualPortScript -PathType Leaf)) { throw "EIP Ollama Dual-Port Startskript fehlt: $OllamaDualPortScript" }
+$AdapterHost = (Get-Command pwsh.exe -ErrorAction SilentlyContinue).Source
+if (-not $AdapterHost) { throw 'PowerShell 7 fuer den EIP Ollama Dual-Port Adapter fehlt.' }
+Write-Host "Pruefe EIP Ollama Dual-Port Adapter..."
+$AdapterOutput = @(& $AdapterHost -NoProfile -ExecutionPolicy Bypass -File $OllamaDualPortScript -Action Ensure)
+$AdapterExitCode = $LASTEXITCODE
+if ($AdapterExitCode -ne 0) { throw "EIP Ollama Dual-Port Adapter schlug fehl (Exit $AdapterExitCode)." }
+if ($AdapterOutput.Count -ne 1) { throw 'EIP Ollama Dual-Port Adapter lieferte keine eindeutige Statuszeile.' }
+$AdapterStatus = [string]$AdapterOutput[0] | ConvertFrom-Json
+$RequiredAdapterListeners = @('127.0.0.1:11435','127.0.0.1:11436')
+if ($AdapterStatus.schema -cne 'EIP_OLLAMA_DUAL_PORT_STATUS_V1' -or $AdapterStatus.healthy -ne $true -or $AdapterStatus.upstream -cne '127.0.0.1:11434' -or [int]$AdapterStatus.processId -lt 1 -or @($RequiredAdapterListeners | Where-Object { $_ -notin @($AdapterStatus.listeners) }).Count -gt 0) { throw 'EIP Ollama Dual-Port Adapter ist nicht nachweislich bereit.' }
+Write-Host "EIP Ollama Adapter ist fuer NIS bereit."
+
 
 $networkisRunning = (& $Docker ps --filter "name=^/NetworkIS$" --format "{{.Names}}") -contains "NetworkIS"
 if (-not $networkisRunning) {

@@ -461,7 +461,7 @@ def _ensure_engineering_database(environment: dict[str, str]) -> None:
     endpoint_available = _tcp_endpoint_available(host, port)
 
     compose_file = ROOT / "docker-compose.engineering-db.yml"
-    if not compose_file.is_file():
+    if not endpoint_available and not compose_file.is_file():
         raise RuntimeError(f"Engineering-Datenbank ist nicht erreichbar und {compose_file.name} fehlt.")
 
     docker_probe = _docker_probe(timeout_s=2)
@@ -499,6 +499,8 @@ def _ensure_engineering_database(environment: dict[str, str]) -> None:
     wrong_project = container_root is not None and container_root.resolve() != ROOT.resolve()
     if endpoint_available and not wrong_project:
         return
+    if not compose_file.is_file():
+        raise RuntimeError(f"Engineering-Datenbank kann nicht gestartet oder neu erstellt werden und {compose_file.name} fehlt.")
 
     compose_command = [docker, "compose", "-f", str(compose_file), "up", "-d"]
     if wrong_project:
@@ -585,6 +587,11 @@ def _frontend_command(frontend: Path, port: int = FRONTEND_PORT) -> list[str]:
 def _frontend_dev_command(frontend: Path, port: int = FRONTEND_PORT) -> list[str]:
     """Backward-compatible entry point used by launcher integrations."""
     return _frontend_command(frontend, port)
+
+
+def _is_docker_container() -> bool:
+    """Use the same Docker marker as canonical NIS storage routing."""
+    return Path("/.dockerenv").exists()
 
 
 def _ollama_api_root(environment: dict[str, str]) -> str:
@@ -704,6 +711,11 @@ def _ensure_local_ai(
                 "Ollama ist erreichbar, aber die Modell-Metadaten sind vorübergehend "
                 "nicht verfügbar. Der bestehende Dienst bleibt unverändert."
             )
+        if environment.get("OLLAMA_OWNERSHIP_MODE", "").strip().lower() == "shared_external":
+            raise RuntimeError(
+                "Der gemeinsam genutzte Ollama-Adapter ist nicht erreichbar; "
+                "ein lokaler Ersatzstart ist gesperrt."
+            )
         if host not in {"localhost", "127.0.0.1", "::1"}:
             raise RuntimeError("Der externe Ollama-Dienst ist nicht erreichbar; kein lokaler Ersatzstart.")
         executable = _ollama_executable()
@@ -780,7 +792,8 @@ def _runtime_environment() -> dict[str, str]:
     nvidia = _config_section(providers, "nvidia")
     resources = _config_section(config, "resources")
     paths = _config_section(config, "paths")
-    environment = os.environ.copy()
+    process_environment = os.environ.copy()
+    environment = process_environment.copy()
     _load_runtime_env_file(environment, ROOT / ".env.local")
     shared_env_file = Path(
         environment.get("NETWORKIS_SHARED_ENV_FILE", str(ROOT.parent / ".env"))
@@ -792,7 +805,23 @@ def _runtime_environment() -> dict[str, str]:
         environment["OPENAI_API_KEY"] = shared_openai_key
     logical_cores = max(1, os.cpu_count() or 1)
     environment.setdefault("AI_PROVIDER", _config_text(ai_config, "active_provider", "hybrid-demand"))
-    environment.setdefault("LOCAL_AI_BASE_URL", _config_text(ollama, "base_url_windows", DEFAULT_LOCAL_AI_URL))
+    configured_ollama_mode = _config_text(ollama, "ownership_mode", "managed_local").strip().lower()
+    if configured_ollama_mode == "shared_external":
+        # Shared provider ownership and endpoint come from canonical config, not stale shell/.env values.
+        environment["OLLAMA_OWNERSHIP_MODE"] = configured_ollama_mode
+        endpoint_key = "base_url_docker" if _is_docker_container() else "base_url_windows"
+        if "LOCAL_AI_BASE_URL" not in process_environment:
+            environment["LOCAL_AI_BASE_URL"] = _config_text(ollama, endpoint_key, DEFAULT_LOCAL_AI_URL)
+        if "CLOUD_ESCALATION" not in process_environment:
+            environment["CLOUD_ESCALATION"] = _config_text(ai_config, "cloud_escalation", "never")
+        if _local_ai_enabled(environment):
+            if "LOCAL_AI_MODEL" not in process_environment:
+                environment["LOCAL_AI_MODEL"] = _config_text(ollama, "model", DEFAULT_LOCAL_AI_MODEL)
+            if "LOCAL_AI_FAST_MODEL" not in process_environment:
+                environment["LOCAL_AI_FAST_MODEL"] = _config_text(ollama, "fast_model", DEFAULT_LOCAL_AI_FAST_MODEL)
+    else:
+        environment.setdefault("LOCAL_AI_BASE_URL", _config_text(ollama, "base_url_windows", DEFAULT_LOCAL_AI_URL))
+        environment.setdefault("OLLAMA_OWNERSHIP_MODE", configured_ollama_mode)
     environment.setdefault("LOCAL_AI_MODEL", _config_text(ollama, "model", DEFAULT_LOCAL_AI_MODEL))
     environment.setdefault("LOCAL_AI_FAST_MODEL", _config_text(ollama, "fast_model", DEFAULT_LOCAL_AI_FAST_MODEL))
     environment.setdefault("LOCAL_AI_API_KEY", _config_text(ollama, "api_key", "ollama"))

@@ -1,5 +1,28 @@
-import type { ExtractedEngineeringChain } from './engineering-specification.ts';
+import { applyIndustryGenerationPath, applyConfirmedClusterGraph, expandEngineeringSignalModel,
+  packEngineeringChains, reconcileConfirmedGraphDevices, type ExtractedEngineeringChain,
+  type ExtractedEngineeringSpecification } from './engineering-specification.ts';
 import { SENSOR_MEASUREMENTS, sensorMeasurement, sensorMeasurementSelections, sensorMeasurementContract } from './sensor-measurements.ts';
+
+/** Shared derived design for wizard views and the backend adapter. Source-bound
+ * declarations are never expanded into unrequested template/status traffic. */
+export function prepareEngineeringChains(chains: ExtractedEngineeringChain[], domain: string, prompt = '') {
+  if (chains.some(chain => chain.configuration?.reference_design_id)) return chains;
+  const sourceBound = chains.some(chain => chain.configuration?.document_equipment_evidence
+    || (chain.configuration?.source_communication_declarations as unknown[] | undefined)?.length
+    || (chain.configuration?.source_scoped_functions as unknown[] | undefined)?.length);
+  if (sourceBound) return chains;
+  const imported = !usesFunctionalDeviceDesign(prompt);
+  const expanded = expandEngineeringSignalModel(completeFunctionalDeviceDesign(chains, prompt, false), imported);
+  return imported
+    ? applyIndustryGenerationPath(packEngineeringChains(expanded, undefined, prompt), domain, prompt)
+    : packEngineeringChains(applyIndustryGenerationPath(completeFunctionalDeviceDesign(expanded, prompt), domain, prompt), undefined, prompt);
+}
+
+export function prepareEngineeringSpecification(specification: ExtractedEngineeringSpecification, prompt: string) {
+  if (specification.reference_design || specification.documentReviewRequired || specification.sourcePlanningRequired) return specification;
+  return { ...specification, chains: prepareEngineeringChains(
+    applyConfirmedClusterGraph(reconcileConfirmedGraphDevices(specification, prompt), prompt), specification.domain, prompt) };
+}
 
 /** Functional roles are independent of industry, device class and transport. */
 export function perceptionRole(name: string) {

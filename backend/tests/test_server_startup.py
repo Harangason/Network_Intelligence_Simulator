@@ -457,8 +457,25 @@ def test_runtime_environment_loads_shared_parent_env_as_fallback(
         encoding="utf-8",
     )
     monkeypatch.setattr(LAUNCHER, "ROOT", project_root)
-    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
-    monkeypatch.delenv("LOCAL_AI_MODEL", raising=False)
+    monkeypatch.setattr(
+        LAUNCHER,
+        "_load_simulator_resource_config",
+        lambda: {
+            "ai": {
+                "active_provider": "hybrid-demand",
+                "cloud_escalation": "never",
+                "providers": {
+                    "ollama": {
+                        "ownership_mode": "managed_local",
+                        "model": "configured-model",
+                        "fast_model": "configured-fast-model",
+                    }
+                },
+            }
+        },
+    )
+    for name in ("AI_PROVIDER", "OLLAMA_OWNERSHIP_MODE", "NVIDIA_API_KEY", "LOCAL_AI_MODEL"):
+        monkeypatch.delenv(name, raising=False)
 
     environment = LAUNCHER._runtime_environment()
 
@@ -505,6 +522,123 @@ def test_hybrid_demand_checks_local_ollama_model(
 
     assert owned_process is None
     assert LAUNCHER._service_restart_limit({}) == 5
+
+
+def test_shared_external_ollama_never_starts_a_local_replacement(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(LAUNCHER, "_ollama_models", lambda _environment: None)
+    monkeypatch.setattr(LAUNCHER, "_ollama_listener_available", lambda _environment: False)
+    monkeypatch.setattr(LAUNCHER, "_ollama_executable", lambda: pytest.fail("shared external mode must not start Ollama"))
+
+    with pytest.raises(RuntimeError, match="gemeinsam genutzte Ollama-Adapter"):
+        LAUNCHER._ensure_local_ai(
+            {
+                "AI_PROVIDER": "local",
+                "OLLAMA_OWNERSHIP_MODE": "shared_external",
+                "LOCAL_AI_BASE_URL": "http://127.0.0.1:11436/v1",
+                "LOCAL_AI_MODEL": "qwen3.5:9b",
+            },
+            None,
+        )
+
+
+def test_nis_config_uses_shared_external_adapter_without_changing_models() -> None:
+    config = json.loads((ROOT / "config/networkis.resources.json").read_text(encoding="utf-8"))
+    ollama = config["ai"]["providers"]["ollama"]
+
+    assert config["ai"]["active_provider"] == "local"
+    assert config["ai"]["cloud_escalation"] == "never"
+    assert ollama["ownership_mode"] == "shared_external"
+    assert ollama["base_url_windows"] == "http://127.0.0.1:11436/v1"
+    assert ollama["base_url_docker"] == "http://host.docker.internal:11436/v1"
+    assert ollama["model"] == "qwen3.5:9b"
+    assert ollama["fast_model"] == "llama3.1:8b"
+
+
+def test_shared_external_runtime_normalizes_stale_dotenv_values_for_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    def load_stale_environment(environment, _path) -> None:
+        stale = {
+            "OLLAMA_OWNERSHIP_MODE": "managed_local",
+            "LOCAL_AI_BASE_URL": "http://127.0.0.1:11434/v1",
+            "CLOUD_ESCALATION": "on_failure",
+            "LOCAL_AI_MODEL": "stale-model",
+            "LOCAL_AI_FAST_MODEL": "stale-fast-model",
+        }
+        for name, value in stale.items():
+            environment.setdefault(name, value)
+
+    monkeypatch.setattr(LAUNCHER, "_load_runtime_env_file", load_stale_environment)
+    monkeypatch.setattr(LAUNCHER, "_is_docker_container", lambda: False)
+    monkeypatch.setenv("AI_PROVIDER", "local")
+    for name in ("OLLAMA_OWNERSHIP_MODE", "LOCAL_AI_BASE_URL", "CLOUD_ESCALATION", "LOCAL_AI_MODEL", "LOCAL_AI_FAST_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+
+    environment = LAUNCHER._runtime_environment()
+
+    assert environment["AI_PROVIDER"] == "local"
+    assert environment["OLLAMA_OWNERSHIP_MODE"] == "shared_external"
+    assert environment["LOCAL_AI_BASE_URL"] == "http://127.0.0.1:11436/v1"
+    assert environment["CLOUD_ESCALATION"] == "never"
+    assert environment["LOCAL_AI_MODEL"] == "qwen3.5:9b"
+    assert environment["LOCAL_AI_FAST_MODEL"] == "llama3.1:8b"
+
+
+def test_shared_external_runtime_uses_docker_endpoint_when_container_marker_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    def load_stale_environment(environment, _path) -> None:
+        stale = {
+            "OLLAMA_OWNERSHIP_MODE": "managed_local",
+            "LOCAL_AI_BASE_URL": "http://127.0.0.1:11434/v1",
+            "CLOUD_ESCALATION": "on_failure",
+            "LOCAL_AI_MODEL": "stale-model",
+            "LOCAL_AI_FAST_MODEL": "stale-fast-model",
+        }
+        for name, value in stale.items():
+            environment.setdefault(name, value)
+
+    monkeypatch.setattr(LAUNCHER, "_load_runtime_env_file", load_stale_environment)
+    monkeypatch.setattr(LAUNCHER, "_is_docker_container", lambda: True)
+    monkeypatch.setenv("AI_PROVIDER", "local")
+    for name in ("OLLAMA_OWNERSHIP_MODE", "LOCAL_AI_BASE_URL", "CLOUD_ESCALATION", "LOCAL_AI_MODEL", "LOCAL_AI_FAST_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+
+    environment = LAUNCHER._runtime_environment()
+
+    assert environment["AI_PROVIDER"] == "local"
+    assert environment["OLLAMA_OWNERSHIP_MODE"] == "shared_external"
+    assert environment["LOCAL_AI_BASE_URL"] == "http://host.docker.internal:11436/v1"
+    assert environment["CLOUD_ESCALATION"] == "never"
+    assert environment["LOCAL_AI_MODEL"] == "qwen3.5:9b"
+    assert environment["LOCAL_AI_FAST_MODEL"] == "llama3.1:8b"
+
+
+def test_shared_external_runtime_preserves_explicit_release_gate_endpoint_and_model_roles(monkeypatch: pytest.MonkeyPatch) -> None:
+    def load_stale_environment(environment, _path) -> None:
+        stale = {
+            "OLLAMA_OWNERSHIP_MODE": "managed_local",
+            "LOCAL_AI_BASE_URL": "http://127.0.0.1:11434/v1",
+            "CLOUD_ESCALATION": "on_failure",
+            "LOCAL_AI_MODEL": "stale-model",
+            "LOCAL_AI_FAST_MODEL": "stale-fast-model",
+        }
+        for name, value in stale.items():
+            environment.setdefault(name, value)
+
+    monkeypatch.setattr(LAUNCHER, "_load_runtime_env_file", load_stale_environment)
+    monkeypatch.setattr(LAUNCHER, "_is_docker_container", lambda: True)
+    monkeypatch.setenv("AI_PROVIDER", "hybrid-demand")
+    monkeypatch.setenv("OLLAMA_OWNERSHIP_MODE", "managed_local")
+    monkeypatch.setenv("LOCAL_AI_BASE_URL", "http://127.0.0.1:1/v1")
+    monkeypatch.setenv("CLOUD_ESCALATION", "never")
+    monkeypatch.setenv("LOCAL_AI_MODEL", "release-main-model")
+    monkeypatch.setenv("LOCAL_AI_FAST_MODEL", "release-fast-model")
+
+    environment = LAUNCHER._runtime_environment()
+
+    assert environment["AI_PROVIDER"] == "hybrid-demand"
+    assert environment["OLLAMA_OWNERSHIP_MODE"] == "shared_external"
+    assert environment["LOCAL_AI_BASE_URL"] == "http://127.0.0.1:1/v1"
+    assert environment["CLOUD_ESCALATION"] == "never"
+    assert environment["LOCAL_AI_MODEL"] == "release-main-model"
+    assert environment["LOCAL_AI_FAST_MODEL"] == "release-fast-model"
 
 
 def test_missing_fast_model_falls_back_to_deep_model(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -633,47 +767,94 @@ def test_strict_local_start_still_rejects_missing_requested_model(monkeypatch):
         LAUNCHER._ensure_local_ai({"AI_PROVIDER": "local", "LOCAL_AI_MODEL": "qwen3.8:27b"}, None)
 
 
-@pytest.mark.parametrize("metadata_ready,listening", [(True, True), (False, True), (False, False)])
-def test_powershell_startup_preserves_provider_and_does_not_generate(metadata_ready, listening):
+@pytest.mark.parametrize(
+    ("adapter_status", "expected_ready"),
+    [
+        ({"schema": "EIP_OLLAMA_DUAL_PORT_STATUS_V1", "healthy": True, "upstream": "127.0.0.1:11434", "processId": 19396, "listeners": ["127.0.0.1:11435", "127.0.0.1:11436"]}, True),
+        ({"schema": "EIP_OLLAMA_DUAL_PORT_STATUS_V1", "healthy": False, "upstream": "127.0.0.1:11434", "processId": 19396, "listeners": ["127.0.0.1:11435", "127.0.0.1:11436"]}, False),
+        ({"schema": "EIP_OLLAMA_DUAL_PORT_STATUS_V1", "healthy": True, "upstream": "127.0.0.1:11434", "processId": 19396, "listeners": ["127.0.0.1:11435"]}, False),
+    ],
+)
+def test_powershell_startup_preserves_provider_and_does_not_generate(adapter_status, expected_ready):
     shell = shutil.which("pwsh") or shutil.which("powershell")
     if shell is None:
         pytest.skip("PowerShell unavailable")
-    # Execute the actual startup clause with isolated command doubles. Never
-    # execute the rest of the launcher or contact a real provider/container.
+    # Parse and execute only the real provider assignments and contiguous adapter admission block.
+    # Docker startup, host telemetry, HTTP and process boundaries remain outside the test.
     script = r'''
 $ErrorActionPreference = 'Stop'
 $source = '__SOURCE__'
 $errors = $null; $tokens = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($source, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw 'PowerShell syntax error' }
-$block = $ast.Find({param($node)
-  $node -is [System.Management.Automation.Language.IfStatementAst] -and
-  $node.Clauses[0].Item1.Extent.Text -eq 'Test-ReadablePath $Ollama'
-}, $true)
-if (-not $block) { throw 'Startup clause missing' }
-$script:starts = 0; $script:gets = 0; $script:posts = 0
-$Ollama = 'fake-ollama'
-function Test-ReadablePath { return $true }
-function Test-OllamaListener { return __LISTENING__ }
-function Invoke-WebRequest {
-  $script:gets++
-  if (-not __READY__) { throw 'Transient metadata outage' }
+$providerVariables = @('$env:AI_PROVIDER', '$env:LOCAL_AI_BASE_URL', '$env:OLLAMA_OWNERSHIP_MODE', '$env:LOCAL_AI_MODEL', '$env:LOCAL_AI_FAST_MODEL', '$env:LOCAL_AI_API_KEY', '$env:CLOUD_ESCALATION')
+$providerStatements = @(); $statements = @($ast.EndBlock.Statements)
+$adapterStart = -1; $adapterEnd = -1
+for ($i = 0; $i -lt $statements.Count; $i++) {
+  $node = $statements[$i]
+  if ($node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -in $providerVariables) {
+    $providerStatements += $node
+  }
+  if ($node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -eq '$OllamaOwnershipMode') {
+    $adapterStart = $i
+  }
+  if ($node -is [System.Management.Automation.Language.IfStatementAst]) {
+    $predicate = $node.Clauses[0].Item1
+    $schemaCheck = $predicate.Find({param($part)
+      $part -is [System.Management.Automation.Language.MemberExpressionAst] -and
+      $part.Member.Extent.Text -eq 'schema' -and
+      $part.Expression.Extent.Text -eq '$AdapterStatus'
+    }, $true)
+    if ($schemaCheck) { $adapterEnd = $i; break }
+  }
 }
+if ($providerStatements.Count -ne $providerVariables.Count -or $adapterStart -lt 0 -or $adapterEnd -lt $adapterStart) { throw 'Provider assignments or adapter admission AST missing' }
+$adapterNodes = @($statements[$adapterStart..$adapterEnd])
+if ($adapterNodes | Where-Object { $_.Extent.Text -match 'Wait-DockerEngine|HostMetrics|Invoke-RestMethod|Invoke-WebRequest|Start-Process' }) { throw 'Unrelated startup or provider I/O entered adapter AST selection' }
+$providerText = (@($providerStatements | ForEach-Object { $_.Extent.Text }) -join "`n")
+$adapterFirst = $statements[$adapterStart]; $adapterLast = $statements[$adapterEnd]
+$adapterText = $ast.Extent.Text.Substring($adapterFirst.Extent.StartOffset, $adapterLast.Extent.EndOffset - $adapterFirst.Extent.StartOffset)
+$selected = $providerText + "`n" + $adapterText
+$Config = [pscustomobject]@{
+  ai = [pscustomobject]@{
+    active_provider = 'local'; cloud_escalation = 'never'
+    providers = [pscustomobject]@{
+      ollama = [pscustomobject]@{ base_url_windows = 'http://127.0.0.1:11436/v1'; base_url_docker = 'http://host.docker.internal:11436/v1'; ownership_mode = 'shared_external'; model = 'qwen3.5:9b'; fast_model = 'llama3.1:8b'; api_key = 'ollama' }
+      nvidia = [pscustomobject]@{ model = 'nvidia/test-model' }
+    }
+  }
+  paths = [pscustomobject]@{ ollama_models = 'isolated-model-path'; ollama_dual_port_script = 'fake-ollama-dual-port.ps1' }
+}
+$script:adapterCalls = 0; $script:gets = 0; $script:posts = 0; $script:starts = 0
+$adapterJson = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__ADAPTER_JSON__'))
+function Test-Path {
+  param($LiteralPath, $PathType)
+  if ($LiteralPath -ne 'fake-ollama-dual-port.ps1' -or $PathType -ne 'Leaf') { throw 'Unexpected path check' }
+  return $true
+}
+function Get-Command { param($Name, $ErrorAction); return [pscustomobject]@{ Source = 'Test-AdapterHost' } }
+function Test-AdapterHost {
+  param([switch]$NoProfile, [string]$ExecutionPolicy, [string]$File, [string]$Action)
+  if (-not $NoProfile -or $ExecutionPolicy -ne 'Bypass' -or $File -ne $OllamaDualPortScript -or $Action -ne 'Ensure') { throw 'Unexpected adapter command' }
+  $script:adapterCalls++
+  $global:LASTEXITCODE = 0
+  return $adapterJson
+}
+function Invoke-WebRequest { $script:gets++; throw 'Unexpected provider GET' }
 function Invoke-RestMethod { $script:posts++; throw 'Unsolicited model generation' }
-function Start-Process {
-  param($FilePath, $ArgumentList, $WindowStyle)
-  if ($FilePath -ne 'fake-ollama' -or $ArgumentList -ne 'serve' -or $WindowStyle -ne 'Hidden') { throw 'Unexpected process' }
-  $script:starts++
-}
-function Start-Sleep {}
-& ([scriptblock]::Create($block.Extent.Text))
-if ($script:gets -ne 1 -or $script:starts -ne __STARTS__ -or $script:posts -ne 0) { throw 'Provider ownership violated' }
+function Start-Process { $script:starts++; throw 'Unexpected local process start' }
+$env:AI_PROVIDER = 'unexpected-provider'
+$actualReady = $false
+try { & ([scriptblock]::Create($selected)); $actualReady = $true } catch { $failure = $_.Exception.Message }
+if ($actualReady -ne __EXPECTED_READY__) { throw "Unexpected adapter admission result: $failure" }
+if ($script:adapterCalls -ne 1 -or $script:gets -ne 0 -or $script:posts -ne 0 -or $script:starts -ne 0) { throw 'Provider ownership or no-generation contract violated' }
+if ($env:AI_PROVIDER -cne 'local' -or $env:OLLAMA_OWNERSHIP_MODE -cne 'shared_external' -or $env:LOCAL_AI_BASE_URL -cne 'http://host.docker.internal:11436/v1' -or $env:CLOUD_ESCALATION -cne 'never' -or $env:LOCAL_AI_MODEL -cne 'qwen3.5:9b' -or $env:LOCAL_AI_FAST_MODEL -cne 'llama3.1:8b') { throw 'Configured provider or model roles changed' }
 'PASS'
 '''
+    payload = __import__('base64').b64encode(json.dumps(adapter_status, separators=(",", ":")).encode()).decode()
     script = (script.replace("__SOURCE__", str(ROOT / "scripts/dev/start-networkis.ps1").replace("'", "''"))
-              .replace("__LISTENING__", "$true" if listening else "$false")
-              .replace("__READY__", "$true" if metadata_ready else "$false")
-              .replace("__STARTS__", "0" if metadata_ready or listening else "1"))
+              .replace("__ADAPTER_JSON__", payload)
+              .replace("__EXPECTED_READY__", "$true" if expected_ready else "$false"))
     result = subprocess.run(
         [shell, "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.b64encode(script.encode("utf-16-le")).decode("ascii")],
         capture_output=True, text=True, timeout=20,
@@ -795,6 +976,147 @@ def test_engineering_database_start_reports_docker_inference_blocker(
 
     with pytest.raises(RuntimeError, match="dockerInference"):
         LAUNCHER._ensure_engineering_database({"DATABASE_URL": LAUNCHER.DEFAULT_DATABASE_URL})
+
+
+def test_engineering_database_accepts_reachable_endpoint_without_compose_when_docker_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(LAUNCHER, "ROOT", tmp_path)
+    monkeypatch.setattr(LAUNCHER, "_tcp_endpoint_available", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(
+        LAUNCHER,
+        "_docker_probe",
+        lambda **_kwargs: LAUNCHER.DockerProbe(False, "docker", "Docker unavailable"),
+    )
+    monkeypatch.setattr(
+        LAUNCHER,
+        "_try_start_docker_desktop",
+        lambda: pytest.fail("A reachable external database must not start Docker Desktop."),
+    )
+    monkeypatch.setattr(
+        LAUNCHER,
+        "_wait_for_docker",
+        lambda **_kwargs: pytest.fail("A reachable external database must not wait for Docker."),
+    )
+    monkeypatch.setattr(
+        LAUNCHER,
+        "_run_command",
+        lambda *_args, **_kwargs: pytest.fail("A reachable external database must not invoke Compose."),
+    )
+
+    LAUNCHER._ensure_engineering_database({"DATABASE_URL": LAUNCHER.DEFAULT_DATABASE_URL})
+
+
+def test_engineering_database_unreachable_without_compose_fails_before_docker_start(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(LAUNCHER, "ROOT", tmp_path)
+    monkeypatch.setattr(LAUNCHER, "_tcp_endpoint_available", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(
+        LAUNCHER,
+        "_try_start_docker_desktop",
+        lambda: pytest.fail("Missing Compose must fail closed without starting Docker Desktop."),
+    )
+    monkeypatch.setattr(
+        LAUNCHER,
+        "_run_command",
+        lambda *_args, **_kwargs: pytest.fail("Missing Compose must fail closed without a Compose command."),
+    )
+
+    with pytest.raises(RuntimeError, match="ist nicht erreichbar und docker-compose.engineering-db.yml fehlt"):
+        LAUNCHER._ensure_engineering_database({"DATABASE_URL": LAUNCHER.DEFAULT_DATABASE_URL})
+
+
+def test_engineering_database_recreates_wrong_project_even_when_endpoint_is_reachable(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "docker-compose.engineering-db.yml").write_text("services: {}\n", encoding="utf-8")
+    monkeypatch.setattr(LAUNCHER, "ROOT", tmp_path)
+    monkeypatch.setattr(LAUNCHER, "_tcp_endpoint_available", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(LAUNCHER, "_docker_probe", lambda **_kwargs: LAUNCHER.DockerProbe(True, "docker", ""))
+    monkeypatch.setattr(LAUNCHER, "_configured_docker_executable", lambda: "docker-test")
+    calls = []
+
+    def run_command(arguments, **_kwargs):
+        calls.append(arguments)
+        if arguments[1] == "inspect":
+            return LAUNCHER.subprocess.CompletedProcess(arguments, 0, str(tmp_path / "foreign-project"))
+        return LAUNCHER.subprocess.CompletedProcess(arguments, 0, "ready")
+
+    monkeypatch.setattr(LAUNCHER, "_run_command", run_command)
+
+    LAUNCHER._ensure_engineering_database({"DATABASE_URL": LAUNCHER.DEFAULT_DATABASE_URL})
+
+    compose_calls = [call for call in calls if len(call) > 1 and call[1] == "compose"]
+    assert len(compose_calls) == 1
+    assert compose_calls[0][-1] == "--force-recreate"
+
+
+def test_engineering_database_accepts_reachable_endpoint_with_matching_compose_origin_without_compose_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(LAUNCHER, "ROOT", tmp_path)
+    monkeypatch.setattr(LAUNCHER, "_tcp_endpoint_available", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(LAUNCHER, "_docker_probe", lambda **_kwargs: LAUNCHER.DockerProbe(True, "docker", ""))
+    monkeypatch.setattr(LAUNCHER, "_configured_docker_executable", lambda: "docker-test")
+    calls = []
+
+    def run_command(arguments, **_kwargs):
+        calls.append(arguments)
+        return LAUNCHER.subprocess.CompletedProcess(arguments, 0, str(tmp_path))
+
+    monkeypatch.setattr(LAUNCHER, "_run_command", run_command)
+
+    LAUNCHER._ensure_engineering_database({"DATABASE_URL": LAUNCHER.DEFAULT_DATABASE_URL})
+
+    assert len(calls) == 1
+    assert calls[0][1] == "inspect"
+
+
+def test_engineering_database_rejects_wrong_compose_origin_without_compose_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    compose_file = tmp_path / "docker-compose.engineering-db.yml"
+    assert not compose_file.exists()
+    monkeypatch.setattr(LAUNCHER, "ROOT", tmp_path)
+    monkeypatch.setattr(LAUNCHER, "_tcp_endpoint_available", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(LAUNCHER, "_docker_probe", lambda **_kwargs: LAUNCHER.DockerProbe(True, "docker", ""))
+    monkeypatch.setattr(LAUNCHER, "_configured_docker_executable", lambda: "docker-test")
+    calls = []
+
+    def run_command(arguments, **_kwargs):
+        calls.append(arguments)
+        return LAUNCHER.subprocess.CompletedProcess(arguments, 0, str(tmp_path / "foreign-project"))
+
+    monkeypatch.setattr(LAUNCHER, "_run_command", run_command)
+
+    with pytest.raises(RuntimeError, match="kann nicht gestartet oder neu erstellt werden und docker-compose.engineering-db.yml fehlt"):
+        LAUNCHER._ensure_engineering_database({"DATABASE_URL": LAUNCHER.DEFAULT_DATABASE_URL})
+
+    assert len(calls) == 1
+    assert calls[0][1] == "inspect"
+
+def test_engineering_database_rejects_invalid_database_port_before_startup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        LAUNCHER,
+        "_tcp_endpoint_available",
+        lambda *_args, **_kwargs: pytest.fail("Invalid DSN must be rejected before endpoint probing."),
+    )
+    monkeypatch.setattr(
+        LAUNCHER,
+        "_docker_probe",
+        lambda **_kwargs: pytest.fail("Invalid DSN must be rejected before Docker probing."),
+    )
+
+    with pytest.raises(ValueError, match="Port could not be cast"):
+        LAUNCHER._ensure_engineering_database({"DATABASE_URL": "postgresql://db.invalid:not-a-port/eip"})
 
 
 def test_dependency_doctor_surfaces_docker_failure_without_starting_services(

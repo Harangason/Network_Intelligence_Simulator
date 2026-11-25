@@ -230,6 +230,46 @@ def test_canonical_direct_signal_persists_without_transport_unit():
     assert result.success, result.findings
 
 
+def test_saved_v28_model_proposal_cannot_bypass_new_source_communication_block(monkeypatch):
+    prompt = 'Explicit source message and signal requiring review.'
+    project_id = 'legacy-proposal-project'
+    state = {'context': {'wizard_request': {
+        'prompt': prompt, 'run_id': 'run-legacy-v28', 'revision': 1, 'target': 'model'}}}
+    monkeypatch.setattr(wizard_generation, 'current_project_id', lambda: project_id)
+    kinds = ('HardwareNode', 'Function', 'HardwareNetworkInterface', 'Interface', 'Message', 'Signal')
+    existing = {kind: [] for kind in kinds}
+    old_version = 'wizard-model-v28-reviewed-reference-design'
+    old_identity = wizard_generation._proposal_identity('engineering_model', prompt, existing, state, old_version)
+    stored_proposal = {
+        'proposal_type': 'WIZARD_ENGINEERING_MODEL',
+        'proposal_id': 'saved-v28-proposal',
+        'evidence': [old_identity],
+        'engineering_contract': {'status': 'PROPOSED'},
+    }
+
+    class Workflow:
+        def __init__(self, requested_project):
+            assert requested_project == project_id
+
+        def get(self):
+            return state
+
+    monkeypatch.setattr(wizard_generation, 'WorkflowStatusService', Workflow)
+    monkeypatch.setattr(wizard_generation.model, 'objects', lambda _kind: [])
+    monkeypatch.setattr(wizard_generation.proposal_store, 'list_proposals', lambda limit: [stored_proposal])
+    from backend.nis.agent.orchestration import project_intake
+    from backend.nis.agent.tools import project_draft
+    monkeypatch.setattr(project_intake, 'reviewed_document_evidence', lambda _prompt: None)
+    monkeypatch.setattr(project_draft, 'reference_design_for_prompt', lambda _prompt: None)
+    monkeypatch.setattr(wizard_generation, 'extract_specification', lambda _prompt: {
+        'unresolvedCommunication': ['Signal source binding requires review']})
+    monkeypatch.setattr(wizard_generation.proposal_service, 'envelope',
+                        lambda _proposal: pytest.fail('A saved v28 proposal must not be reused.'))
+
+    assert wizard_generation.MODEL_GENERATOR_VERSION != old_version
+    with pytest.raises(ValueError, match='Kommunikationsangaben aus der Quelle sind noch nicht vollständig geprüft'):
+        wizard_generation.generate({'prompt': prompt})
+
 def test_repeat_reuses_named_hardware_port_when_only_network_reference_changed():
     authority = ToolAuthority(f'pytest-repeat-port-reuse-{uuid4()}')
     original = '''- Industrie: Custom

@@ -5,6 +5,7 @@ import { conciseGeneratedName } from "../../engineering/lib/engineering-names.ts
 import { automotiveFunctionOutputs } from "./industry-templates/automotive-functions.ts";
 import { SENSOR_MEASUREMENTS, sensorMeasurementSelections } from './sensor-measurements.ts';
 import inventoryVocabulary from './inventory-vocabulary.json' with { type: 'json' };
+import { sourceCommunicationDeclarations } from './engineering-draft.ts';
 
 export function addAutomotiveFunctionOutputs(chains: ExtractedEngineeringChain[], domain: string, includeFunctionalDependencies = true): ExtractedEngineeringChain[] {
   if (chains.some(isReferenceDesignChain)) return chains;
@@ -109,6 +110,7 @@ export type ExtractedEngineeringSpecification = {
   unresolvedInventoryGroups: string[];
   documentReviewRequired?: boolean;
   sourcePlanningRequired?: boolean;
+  unresolvedCommunication?: string[];
   reference_design?: Record<string, unknown>;
 };
 
@@ -407,6 +409,8 @@ function messageGroupKey(chain: ExtractedEngineeringChain) {
 }
 
 function packedMessageName(chain: ExtractedEngineeringChain, index: number) {
+  const declared = chain.configuration?.source_message_name;
+  if (typeof declared === 'string' && declared) return index === 0 ? declared : `${declared} Teil ${index + 1}`;
   const name = conciseGeneratedName('Message', `${identifier(chain.function_name || chain.hardware_name)}Data`);
   return index === 0 ? name : `${name} Teil ${index + 1}`;
 }
@@ -1589,19 +1593,19 @@ function explicitFunctionalOwner(name: string, controllers: string[], text: stri
  * of industry or controller name. Interfaces and requirements are separate. */
 function sourceScopedDuties(lines: string[], originalLines: string[]) {
   let active = false;
-  const duties: Array<{ name: string; source_quote: string }> = [];
+  const duties: Array<{ name: string; source_quote: string }> = sourceCommunicationDeclarations(lines)
+    .filter(row => row.kind === 'FUNCTION').map(({ name, source_quote }) => ({ name, source_quote }));
   const sourceKey = (line: string) => line.trim().replace(/[\u2010\u2011\u2212]/g, '-').replace(/\u00ad/g, '');
   for (const line of lines) {
     const text = line.trim();
-    if (/^(?:Aufgaben|Tasks|Responsibilities|Funktionen|Functions)\s*:\s*$/iu.test(text)) { active = true; continue; }
-    if (/^(?:Schnittstellen|Interfaces|Anschlüsse|Anforderungen|Requirements|Plattform|Platform)\s*:\s*$/iu.test(text)) { active = false; continue; }
-    const explicit = text.match(/^(?:Funktion|Function)\s*:\s*(.+)$/iu);
-    if (!text || (!active && !explicit)) continue;
-    const name = (explicit?.[1] ?? text).replace(/^[-*]\s+/, '');
+    if (/^(?:Aufgaben|Tasks|Responsibilities)\s*:\s*$/iu.test(text)) { active = true; continue; }
+    if (/^(?:Funktion(?:en)?|Functions?|Nachricht(?:en)?|Messages?|Signale?|Signals?|Schnittstellen|Interfaces|Anschlüsse|Anforderungen|Requirements|Plattform|Platform)\s*:/iu.test(text)) { active = false; continue; }
+    if (!text || !active) continue;
+    const name = text.replace(/^[-*]\s+/, '');
     const original = originalLines.filter(candidate => sourceKey(candidate) === sourceKey(line));
     if (name && name.length <= 120 && original.length) duties.push({ name, source_quote: original[0].trim() });
   }
-  return duties;
+  return [...new Map(duties.map(row => [row.name, row])).values()];
 }
 
 function sourceScopedOwner(name: string, deviceType: string,
@@ -2192,7 +2196,7 @@ export function extractEngineeringSpecification(
       && !lines[index - 1]?.trim()
       && (/^\s*(?:#{1,6}\s*)?\d+(?:\.\d+)*[.)]?\s+/.test(line)
         || (/^\s*(?:#{1,6}\s+)?[^-*].*:\s*$/.test(line)
-          && !/^\s*(?:Aufgaben|Tasks|Schnittstellen|Interfaces|Anforderungen|Requirements|Plattform|Platform)\s*:/i.test(line))));
+          && !/^\s*(?:Aufgaben|Tasks|Responsibilities|Funktion(?:en)?|Functions?|Nachricht(?:en)?|Messages?|Signale?|Signals?|Schnittstellen|Interfaces|Anforderungen|Requirements|Plattform|Platform)\s*:/i.test(line))));
     const inlineList = /\([^)]*,[^)]*\)/.test(lines[occurrence.index]);
     const scope = sourceScopes[occurrence.index];
     const profileBoundary = lines.findIndex((_, index) => index > occurrence.index
@@ -2290,6 +2294,10 @@ export function extractEngineeringSpecification(
     .map(entry => [normalizeHardwareName(entry.name), sourceScopedDuties(entry.lines, originalLines)]));
   const recognizedChains = [...contexts.values()].map((entry, index): ExtractedEngineeringChain => {
     const hardwareName = normalizeHardwareName(entry.name);
+    const declarations = sourceCommunicationDeclarations(entry.lines);
+    const declaredSignals = declarations.filter(row => row.kind === 'SIGNAL');
+    const declaredMessages = declarations.filter(row => row.kind === 'MESSAGE');
+    const declaredFunctions = declarations.filter(row => row.kind === 'FUNCTION');
     const context = [deviceSpecifications[hardwareName], ...entry.lines.map((line) => cleanLabel(line))].filter(Boolean).join("; ");
     const declaredType = entry.declaredType ?? deviceType(entry.name);
     const selectedOwner = deviceOwners[hardwareName.toLocaleLowerCase('de')];
@@ -2312,7 +2320,7 @@ export function extractEngineeringSpecification(
     const modeledMeasurement = measurement && (!('dataComplexity' in measurement) || complexMeasurement) ? measurement : undefined;
     const measurementDefinesIdentity = Boolean(modeledMeasurement
       && (explicitMeasurementId || modeledMeasurement.id === 'safety_state' || 'dataComplexity' in modeledMeasurement));
-    const signal = measurementDefinesIdentity ? `${modeledMeasurement!.label}_${identifier(hardwareName)}` : countedTemperature ? `Temperatur${countedTemperature[1]}`
+    const signal = declaredSignals.length === 1 ? declaredSignals[0].name : measurementDefinesIdentity ? `${modeledMeasurement!.label}_${identifier(hardwareName)}` : countedTemperature ? `Temperatur${countedTemperature[1]}`
       : declaredType === 'ActuatorController' && safetyEndpoint ? 'SafetyCommand'
         : hardwareName === 'RaspberryPi' ? 'RaspberryPiStatus' : derivedSignal;
     const defaults = generatedPhysicalDefaults(modeledMeasurement?.label ?? signal);
@@ -2377,12 +2385,12 @@ export function extractEngineeringSpecification(
       device_type: declaredType,
       ...(complexMeasurement ? { data_complexity: complexMeasurement.dataComplexity,
         payload_element_type: complexMeasurement.elementType } : {}),
-      function_name: modeledMeasurement && (explicitMeasurementId || modeledMeasurement.id === 'safety_state')
+      function_name: declaredFunctions.length === 1 ? `${hardwareName}_${declaredFunctions[0].name}` : modeledMeasurement && (explicitMeasurementId || modeledMeasurement.id === 'safety_state')
         ? `${hardwareId}_${modeledMeasurement.label}Erfassung` : functionName(hardwareName, entry.lines, entry.name),
       function_description: `Aus Nutzerspezifikation abgeleitete Funktion. ${context}`.slice(0, 1000),
       interface_name: `${hardwareId}_${chainInterfaceType}`,
       interface_type: chainInterfaceType,
-      message_name: `${hardwareId}Data`,
+      message_name: declaredMessages.length === 1 ? declaredMessages[0].name : `${hardwareId}Data`,
       message_id_hex: `0x${(0x180 + index).toString(16).toUpperCase()}`,
       direction: "tx",
       cycle_ms: cycleMs,
@@ -2416,6 +2424,8 @@ export function extractEngineeringSpecification(
         ...(entry.sourceContext ? { source_context: entry.sourceContext, source_context_status: 'unreviewed_raw_preview' } : {}),
         ...(explicitConnection ? { connection_source: 'explicit_device_connection' } : {}),
         ...(scopedDuties.get(hardwareName)?.length ? { source_scoped_functions: scopedDuties.get(hardwareName) } : {}),
+        ...(declarations.length ? { source_communication_declarations: declarations } : {}),
+        ...(declaredMessages.length === 1 ? { source_message_name: declaredMessages[0].name } : {}),
         ...(functionalOwner ? { functional_owner: functionalOwner,
           functional_owner_source: textualOwner ? 'explicit_user_statement' : 'source_scoped_function',
           ...(scopedOwner ? { functional_owner_evidence: scopedOwner.evidence } : {}) } : {}) },
@@ -2454,6 +2464,10 @@ export function extractEngineeringSpecification(
     communicationSystemCounts,
     networkArchitecture,
     targetCounts: expanded.targets,
+    unresolvedCommunication: recognizedChains.filter(chain =>
+      (chain.configuration?.source_communication_declarations as Array<{ kind: string }> | undefined)?.some(row => row.kind !== 'FUNCTION')
+      || ((chain.configuration?.source_scoped_functions as unknown[] | undefined)?.length ?? 0) > 1)
+      .map(chain => `${chain.hardware_name}: Die Quellenfunktionen, Nachrichten und Signale vollständig im Geräteplan ausarbeiten und prüfen; Ein-/Ausgänge, Kodierung sowie Sender-/Empfängerbindung sind noch offen.`),
     ...(inventoryTotals.length ? { sourcePlanningRequired: true } : {}),
     unresolvedInventoryGroups: [...new Map([
       ...(documentEquipment?.facts ? [] : documentDeviceQuestions(lines.join('\n'))),
@@ -2846,7 +2860,7 @@ function extractReferenceDesignSpecification(
       reference_source_contexts: contextFor(device), reference_device: structuredClone(device),
       reference_port_id: port?.id ?? null, reference_port: port ? structuredClone(port) : null,
       source_scoped_functions: plan.functions.filter(item => item.realization === 'ATOMIC' && item.executor_device_ids.includes(device.id))
-        .map(item => ({ name: fact(item.source_fact_id).name, source_quote: fact(item.source_fact_id).source_quote,
+        .map(item => ({ name: fact(item.source_fact_id).name, source_fact_id: item.source_fact_id, source_quote: fact(item.source_fact_id).source_quote,
           source_context: fact(item.source_fact_id).source_context ?? [] })),
       design_evidence: 'REFERENCE_ASSUMPTION', processing_evidence: 'NONE', timing_evidence: 'NONE',
       ...(owner ? { functional_owner: owner.name, functional_owner_source: device.owner_device_id ? 'reference_assumption' : 'explicit_user_statement' } : {}),
@@ -2952,7 +2966,7 @@ function extractReferenceDesignSpecification(
   for (const port of ports.values()) networks.set(port.technology, new Set([...(networks.get(port.technology) ?? []), port.network_scope]));
   return { ...base, chains, interfaceType: plan.ports[0]?.technology ?? 'Other',
     communicationSystems: [...networks.keys()], communicationSystemCounts: Object.fromEntries([...networks].map(([id, values]) => [id, values.size])),
-    targetCounts: counts, unresolvedInventoryGroups: plan.unresolved.map(item => item.message),
+    targetCounts: counts, unresolvedInventoryGroups: plan.unresolved.map(item => item.message), unresolvedCommunication: [],
     reference_design: { ...structuredClone(selection), original_facts: structuredClone(source.facts),
       processing_evidence: 'NONE', timing_evidence: 'NONE' },
   };

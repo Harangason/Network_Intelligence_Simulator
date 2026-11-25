@@ -7,7 +7,13 @@ export async function expectPrestartOverview(dialog: Locator) {
   await expect(review.getByLabel('Geplanter Geräteumfang', { exact: true })).toBeVisible();
   const counts = review.getByLabel('Geplanter Geräteumfang', { exact: true }).locator(':scope > span');
   await expect(counts).toHaveCount(10);
-  await expect(review.locator('[title="Wird erst nach dem Start ermittelt"] b')).toHaveText(Array(6).fill('–'));
+  await expect(review.locator('[title="Wird erst nach dem Start ermittelt"]')).toHaveCount(0);
+  for (const value of await counts.locator('b').all()) await expect(value).toHaveText(/^(?:\d+|offen)$/);
+  const communication = review.getByRole('region', { name: 'Funktionen Nachrichten und Signale im Entwurf', exact: true });
+  await expect(communication).toBeVisible();
+  await expect(communication.getByText(/Diese Angaben bestätigen keine gespeicherten Modellobjekte/)).toBeVisible();
+  for (const label of ['Funktionen', 'Nachrichten', 'Signale'])
+    await expect(communication.locator('summary').filter({ hasText: new RegExp('^' + label + ' · \\d+') }).first()).toBeVisible();
   await expect(review.getByLabel('Erkannte Geräte im Entwurf', { exact: true }).locator('details')).toHaveCount(4);
   await expect(review.getByLabel('Eckdaten des Entwurfs', { exact: true }).locator('dt')).toHaveText([
     'Projektname', 'Industrie', 'Technologien', 'Netzarchitektur', 'Geplante Netzverbindungen',

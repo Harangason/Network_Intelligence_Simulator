@@ -24,7 +24,7 @@ try {
 
 $services = @(
     @{ Name = 'Docker Engine'; Kind = 'docker' }
-    @{ Name = 'KI-Dienst (Ollama)'; Kind = 'http'; Target = 'http://127.0.0.1:11434/api/tags'; Optional = $true }
+    @{ Name = 'KI-Dienst (Ollama)'; Kind = 'http'; Target = 'http://127.0.0.1:11436/api/tags'; Optional = $true }
     @{ Name = 'Host-Metriken'; Kind = 'http'; Target = "http://127.0.0.1:$metricsPort/health"; Optional = $true }
     # Das Backend meldet sich erst bereit, wenn auch die Datenbank erreichbar ist.
     @{ Name = 'Datenbank (PostgreSQL)'; Kind = 'http'; Target = "http://127.0.0.1:$backendPort/api/ready" }
@@ -56,7 +56,7 @@ $buttonTop = $detailTop + 48
 $form = [System.Windows.Forms.Form]::new()
 $form.Text = 'NIS'
 $form.FormBorderStyle = 'FixedDialog'; $form.MaximizeBox = $false; $form.MinimizeBox = $true
-$form.StartPosition = 'CenterScreen'; $form.ClientSize = [System.Drawing.Size]::new(440, $buttonTop + 44)
+$form.StartPosition = 'CenterScreen'; $form.ClientSize = [System.Drawing.Size]::new(440, $buttonTop + 66)
 $form.BackColor = [System.Drawing.Color]::White; $form.Font = $font
 try { $form.Icon = [System.Drawing.Icon]::new((Join-Path $PSScriptRoot 'nis.ico')) } catch { }
 
@@ -90,6 +90,12 @@ $closeButton = [System.Windows.Forms.Button]::new(); $closeButton.Text = 'Schlie
 $logButton = [System.Windows.Forms.Button]::new(); $logButton.Text = 'Protokoll öffnen'; $logButton.SetBounds(20, $buttonTop, 130, 30); $logButton.Visible = $false
 $form.Controls.AddRange(@($openButton, $closeButton, $logButton))
 
+# Version und Update-Stand (scripts\app_update.py, siehe AGENTS.md „Versionierung und Updates“)
+$versionLabel = [System.Windows.Forms.Label]::new(); $versionLabel.SetBounds(20, $buttonTop + 40, 400, 20)
+$versionLabel.ForeColor = $muted; $versionLabel.Font = [System.Drawing.Font]::new('Segoe UI', 8.5); $versionLabel.AutoEllipsis = $true
+$form.Controls.Add($versionLabel)
+. (Join-Path $PSScriptRoot 'app-update.ps1')
+
 $frontendUrl = "http://localhost:$frontendPort"
 function Open-NisWindow {
     # Wie ein eigenes Programm: NIS im Anwendungsfenster von Edge bzw. Chrome (ohne Adressleiste und Tabs).
@@ -116,20 +122,27 @@ function Set-Row([int]$index, [string]$state) {
 }
 for ($i = 0; $i -lt $services.Count; $i++) { Set-Row $i 'wait' }
 
-# --- Start unsichtbar im Hintergrund ---
+# --- Start unsichtbar im Hintergrund (nach der Update-Pruefung) ---
 $pwsh = (Get-Process -Id $PID).Path
-Remove-Item -LiteralPath $OutLog, $ErrLog -ErrorAction SilentlyContinue
-$startScript = (Join-Path $Root 'start-networkis.ps1').Replace("'", "''")
-$command = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; `$ErrorActionPreference='Continue'; " +
-    "try { & '$startScript' *> '$($OutLog.Replace("'", "''"))'; exit `$LASTEXITCODE } " +
-    "catch { `$_.Exception.Message | Set-Content -Encoding utf8 -LiteralPath '$($ErrLog.Replace("'", "''"))'; exit 1 }"
-$start = Start-Process -FilePath $pwsh -WorkingDirectory $Root -WindowStyle Hidden -PassThru `
-    -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $command)
-$null = $start.Handle  # Prozess-Handle halten, damit der Exitcode spaeter lesbar ist
-$startedAt = Get-Date
+$script:start = $null
+$script:startedAt = Get-Date
 $script:exitedAt = $null
 $script:openedBrowser = $false
 $graceSeconds = 180   # so lange nach Ende des Startskripts auf Container warten
+
+function Start-NisMain {
+    Remove-Item -LiteralPath $OutLog, $ErrLog -ErrorAction SilentlyContinue
+    $startScript = (Join-Path $Root 'start-networkis.ps1').Replace("'", "''")
+    $command = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; `$ErrorActionPreference='Continue'; " +
+        "try { & '$startScript' *> '$($OutLog.Replace("'", "''"))'; exit `$LASTEXITCODE } " +
+        "catch { `$_.Exception.Message | Set-Content -Encoding utf8 -LiteralPath '$($ErrLog.Replace("'", "''"))'; exit 1 }"
+    $script:start = Start-Process -FilePath $pwsh -WorkingDirectory $Root -WindowStyle Hidden -PassThru `
+        -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $command)
+    $null = $script:start.Handle  # Prozess-Handle halten, damit der Exitcode spaeter lesbar ist
+    $script:startedAt = Get-Date
+    $status.Text = 'Wird gestartet …'
+    $timer.Start()
+}
 
 function Get-ReadableError {
     # Letzte verstaendliche Fehlermeldung aus dem Protokoll, ohne JSON-, Pfad- oder Stack-Zeilen.
@@ -146,6 +159,7 @@ function Get-ReadableError {
 
 $timer = [System.Windows.Forms.Timer]::new(); $timer.Interval = 1000
 $timer.Add_Tick({
+    $start = $script:start; $startedAt = $script:startedAt
     if ($start.HasExited -and -not $script:exitedAt) { $script:exitedAt = Get-Date }
     $failed = $start.HasExited -and $start.ExitCode -ne 0
     $timedOut = $script:exitedAt -and ((Get-Date) - $script:exitedAt).TotalSeconds -gt $graceSeconds
@@ -182,6 +196,10 @@ $timer.Add_Tick({
     }
     $status.Text = "Dienste werden gestartet … $readyCount von $($services.Count) bereit · $elapsed s"
 })
-$form.Add_Shown({ $timer.Start() })
-$form.Add_FormClosing({ $timer.Stop() })
+# Erst Version pruefen und ggf. Update einspielen (Release-Gate und Bereitstellung wie in AGENTS.md), dann starten.
+$form.Add_Shown({
+    Start-AppUpdatePhase -Root $Root -VersionLabel $versionLabel -StatusLabel $status -OnDone { Start-NisMain } `
+        -DeployArgs @('"scripts\release-and-deploy.py"') -DeployLabel 'Update wird geprüft und bereitgestellt (Release-Gate)'
+})
+$form.Add_FormClosing({ $timer.Stop(); if ($script:AppUpdateTimer) { $script:AppUpdateTimer.Stop() } })
 [void]$form.ShowDialog()

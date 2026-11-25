@@ -1,5 +1,19 @@
 # Aufgabenbezogenes Regelregister
 
+## Wizard Schritt 5 — Analyse vom 23.11.2026
+
+Fortschreibung 25.11.: [Implementierungsstand ohne Testausführung](implementation-workloads/wizard-step5-coding-20261125/REPORT.md).
+Code und Regressionstestdefinitionen ergänzt; keine Tests, Builds oder Lieferung.
+Status CODED_UNTESTED. Die ursprünglichen Nachweisgrenzen bleiben bestehen.
+
+[Historischer Befund und Nachweisgrenzen](implementation-workloads/wizard-step5-analysis-20261123/REPORT.md),
+[notwendige Arbeiten und Abnahmekriterien](implementation-workloads/wizard-step5-analysis-20261123/WORKPLAN.md).
+W5-01 bis W5-05 betreffen Vorstartanzeige, selektive Funktions-/Signalprojektion,
+begrenzte Textauswertung, unterschiedliche Ergänzungspfade und fachliche Testabdeckung.
+Nur analysiert und dokumentiert; keine Reparaturen oder Tests ausgeführt.
+Die konkrete frühere funktionierende Version und der aktuelle gespeicherte Fehlerfall
+sind noch nicht gebunden. Der Eintrag ergänzt keine Verträge oder Ausführungsfreigabe.
+
 ## Prüfung der Strukturmigration — 03.10.2026
 
 [Prüfbericht mit Soll/Ist, Quellbelegen und Abnahmestatus](project-scanner/migration-review-20261003/analysis.md).

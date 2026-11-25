@@ -1,6 +1,6 @@
-import { addAutomotiveFunctionOutputs, isEngineeringControllerDevice, isReferenceDesignChain, normalizeHardwareName, type ExtractedEngineeringChain } from "./engineering-specification.ts";
-import { completeFunctionalDeviceDesign, perceptionConsumer } from './functional-device-design.ts';
-import { conciseGeneratedName } from '../../engineering/lib/engineering-names.ts';
+import { isEngineeringControllerDevice, isReferenceDesignChain, normalizeHardwareName, type ExtractedEngineeringChain } from "./engineering-specification.ts";
+import { prepareEngineeringChains, perceptionConsumer, perceptionRole } from './functional-device-design.ts';
+import { engineeringDraftFunctions } from './engineering-draft.ts';
 import type { EquipmentAssignmentLearningSuggestion, FunctionalPartnerSuggestion } from "../../../shared/api/engineering-api.ts";
 import {
   compareTopologyClusterKeys,
@@ -589,10 +589,12 @@ export function buildEquipmentClusters(
   industry?: string,
   learnedAssignments: EquipmentAssignmentLearningSuggestion[] = [],
   functionalHistory: FunctionalPartnerSuggestion[] = [],
+  prepared = false,
 ): EquipmentCluster[] {
-  if (!chains.some(isReferenceDesignChain)) {
-    chains = completeFunctionalDeviceDesign(addAutomotiveFunctionOutputs(chains, chains[0]?.domain || industry || ""));
-  }
+  // Legacy callers use the same preparation as the backend adapter. The wizard
+  // supplies an already prepared draft, so its tree adds no hidden objects.
+  if (!prepared) chains = prepareEngineeringChains(chains, chains[0]?.domain || industry || '');
+  const draftFunctions = engineeringDraftFunctions(chains);
   const profile = resolveTopologyClusterProfile(industry || chains[0]?.domain);
   const graphMode = Boolean(industry);
   const buckets = new Map<string, { label: string; clusterKey: string; recommendation: string; preferredNetworks: string[]; devices: ExtractedEngineeringChain[] }>();
@@ -643,13 +645,7 @@ export function buildEquipmentClusters(
       const network = recommendedNetwork(networkOptions, preferences);
       const ownership = controllerBranches(sortedDevices, profile, learnedAssignments);
       for (const branch of ownership.branches as EquipmentEcuBranch[]) {
-        const functions = new Map<string, string[]>();
-        const duties = sortedDevices.find(item => item.hardware_name === branch.name)?.configuration?.source_scoped_functions as Array<{ name: string }> | undefined;
-        for (const duty of duties ?? []) functions.set(conciseGeneratedName('Function', `${branch.name}_${duty.name}`), []);
-        for (const chain of chains.filter(item => item.hardware_name === branch.name && item.configuration?.functional_output_template)) {
-          functions.set(chain.function_name, [...new Set([...(functions.get(chain.function_name) ?? []), chain.signal_name])]);
-        }
-        branch.functions = [...functions].map(([name, signals]) => ({ name, signals }));
+        branch.functions = draftFunctions.filter(row => row.hardware === branch.name);
       }
       return {
         id,
@@ -692,7 +688,20 @@ export function buildEquipmentClusters(
     for (const source of cluster.controllers) {
       const outputs = chains.filter(chain => chain.hardware_name === source.name
         && (chain.configuration?.functional_device_contract as { role?: string } | undefined)?.role === 'PERCEPTION');
-      if (!outputs.length) continue;
+      if (!outputs.length) {
+        // Source-bound prompts intentionally skip generated transport outputs.
+        // Keep the local function review visible without inventing a signal or route.
+        const sourceFunctions = chains.filter(chain => chain.hardware_name === source.name)
+          .flatMap(chain => (chain.configuration?.source_scoped_functions as Array<{ name: string }> | undefined) ?? []);
+        const hasDeclaredPerception = sourceFunctions.some(duty => perceptionRole(duty.name));
+        const localConsumers = sourceFunctions.filter(duty => /\bplanning\b|\bcontrol\b|planung|regelung|führung/i.test(duty.name));
+        if (source.sensors.length && hasDeclaredPerception) {
+          cluster.functionalIssues.push(localConsumers.length
+            ? `${source.name}: Empfänger der Objektdaten innerhalb desselben Controllers prüfen (${localConsumers.map(duty => duty.name).join('; ')}). Ein-/Ausgangszuordnung und lokalen Datenaustausch bestätigen; daraus folgt kein externer Bus-Empfänger.`
+            : `${source.name}: Empfänger der verarbeiteten Objektdaten fachlich festlegen.`);
+        }
+        continue;
+      }
       const consumers = clusters.flatMap(item => item.controllers).filter(target => target.name !== source.name && perceptionConsumer(target.name));
       if (!consumers.length) {
         const localDuties = chains.find(chain => chain.hardware_name === source.name)?.configuration?.source_scoped_functions as Array<{ name: string }> | undefined;

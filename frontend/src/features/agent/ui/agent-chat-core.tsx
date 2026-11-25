@@ -41,6 +41,8 @@ import { agentBuildProgressPercent, agentRunHasDurableOutcome, agentRunIsActive,
 import { requestWizardCancellation } from "@/features/agent/lib/wizard-cancellation";
 import { parameterProgressTarget, parametersAreWorking, symbolicProgressAt, wizardAnalysisHeading } from "@/features/agent/lib/wizard-progress";
 import { canonicalCommunicationSystem, engineeringDomainEvidence, extractEngineeringSpecification, extractNetworkArchitectureMode, isEngineeringControllerDevice, type EngineeringHardwareCounts } from "@/features/agent/lib/engineering-specification";
+import { engineeringDraftContents } from '@/features/agent/lib/engineering-draft';
+import { prepareEngineeringSpecification } from '@/features/agent/lib/functional-device-design';
 import { SENSOR_MEASUREMENTS, sensorMeasurement, selectSensorMeasurement, selectSensorMeasurements } from '@/features/agent/lib/sensor-measurements';
 import { actuatorCommands, actuatorCommandChoice, proposedActuatorCommand, resolvedActuatorCommands, selectActuatorCommand, unresolvedActuatorCommands } from '@/features/agent/lib/actuator-commands';
 import { proposedDeviceConnection, selectDeviceConnectionInTask } from '@/features/agent/lib/device-connections';
@@ -1360,9 +1362,15 @@ export function EngineeringAgentWizard({
     setNetworkArchitecture(extractNetworkArchitectureMode(taskSource));
   }, [taskSource]);
   const plannedEquipment = useMemo(
-    () => extractEngineeringSpecification(taskSource, equipmentCounts, previewDomain, false, { preview: true, sourceOnly: true }),
+    () => prepareEngineeringSpecification(extractEngineeringSpecification(taskSource, equipmentCounts, previewDomain, false, { preview: true, sourceOnly: true }), taskSource),
     [equipmentCounts.actuators, equipmentCounts.ecus, equipmentCounts.gateways, equipmentCounts.sensors, previewDomain, taskSource],
   );
+  const plannedDraft = useMemo(() => engineeringDraftContents(plannedEquipment, activeDocumentEquipment), [plannedEquipment, activeDocumentEquipment]);
+  const plannedDraftIndex = useMemo(() => ({
+    functions: new Map(plannedDraft.functions.map(row => [row.id, row])),
+    messages: new Map(plannedDraft.messages.map(row => [row.id, row])),
+    signals: new Map(plannedDraft.signals.map(row => [row.id, row])),
+  }), [plannedDraft]);
   const documentFunctionHostChains = plannedEquipment.chains.filter(chain => isEngineeringControllerDevice(chain.device_type) || chain.device_type === 'Gateway');
   const documentFunctionHosts = [...new Set(documentFunctionHostChains.map(chain => chain.hardware_name))];
   const documentFunctionFacts = activeDocumentEquipment?.facts?.filter(fact => fact.kind === 'FUNCTION') ?? [];
@@ -2118,7 +2126,7 @@ export function EngineeringAgentWizard({
     plannedEquipment.chains,
     communicationSystemCounts.map((item) => ({ id: item.id, label: item.label, count: item.count })),
     previewDomain,
-    learnedEquipmentAssignments, functionalHistory,
+    learnedEquipmentAssignments, functionalHistory, true,
   ), [communicationSystemCounts, learnedEquipmentAssignments, plannedEquipment.chains, previewDomain, functionalHistory]);
   const ecuOwnerOptions = useMemo(() => [...new Map(
     plannedEquipment.chains
@@ -3187,6 +3195,7 @@ export function EngineeringAgentWizard({
     </div>;
   };
   const startBlockers = [
+    ...(plannedEquipment.unresolvedCommunication ?? []).map(text => ({ step: 'equipment', text })),
     ...(plannedEquipment.documentReviewRequired ? [{ step: 'project', text: 'Die angegebene Quelle vollständig auswerten und die erkannten Geräte und Funktionen prüfen und übernehmen.' }] : []),
     ...(referenceExample && !acceptedReference ? [{ step: 'project', text: 'Die aktuellen Referenzannahmen vollständig prüfen und übernehmen.' }] : []),
     ...(unresolvedDocumentFunctions.length ? [{ step: 'equipment', text: `Ausführenden Controller für ${unresolvedDocumentFunctions.length} Funktionsbefunde festlegen und übernehmen.` }] : []),
@@ -3394,22 +3403,22 @@ export function EngineeringAgentWizard({
     })),
     {
       label: "Funktionen",
-      value: Number(engineeringCounts.functions ?? 0) || proposalCount("Function"),
+      value: Number(engineeringCounts.functions ?? proposalCount("Function")),
       detail: "Soll nach Class-Modell nur fuer Class 3/4 automatisch entstehen. Basic/Passive Sensoren und Aktoren bleiben ohne kuenstliche Function.",
     },
     {
       label: "Interfaces",
-      value: Number(engineeringCounts.interfaces ?? 0) || proposalCount("Interface"),
+      value: Number(engineeringCounts.interfaces ?? proposalCount("Interface")),
       detail: "Logische Interfaces werden je Teilnehmer oder Subsystem erzeugt. Direkte Hardware-Interfaces zaehlen separat im Hardware-Interface-Modell.",
     },
     {
       label: "Nachrichten",
-      value: Number(engineeringCounts.messages ?? 0) || proposalCount("Message"),
+      value: Number(engineeringCounts.messages ?? proposalCount("Message")),
       detail: "Gepackte Kommunikationsobjekte. Mehrere Signale koennen eine Nachricht teilen, wenn Bus, Zyklus und Producer passen.",
     },
     {
       label: "Signale",
-      value: Number(engineeringCounts.signals ?? 0) || proposalCount("Signal"),
+      value: Number(engineeringCounts.signals ?? proposalCount("Signal")),
       detail: "Einzelne Werte, Statuscodes, Commands oder Datenindikatoren innerhalb der Nachrichten.",
     },
     {
@@ -4128,8 +4137,15 @@ export function EngineeringAgentWizard({
                 {EQUIPMENT_CATEGORIES.map(({ key, label }) => (
                   <span key={key}><small>{label}</small><b>{Number.isFinite(equipmentCounts[key]) ? equipmentCounts[key] : '–'}</b></span>
                 ))}
-                {analysisCounts.slice(EQUIPMENT_CATEGORIES.length).map(({ label }) => (
-                  <span key={label} title="Wird erst nach dem Start ermittelt"><small>{label}</small><b>–</b></span>
+                {[
+                  { label: 'Funktionen', value: plannedDraft.functions.length },
+                  { label: 'Interfaces', value: plannedDraft.interfaceCount },
+                  { label: 'Nachrichten', value: plannedDraft.messages.length },
+                  { label: 'Signale', value: plannedDraft.signals.filter(row => !row.local).length },
+                  { label: 'Netzverbindungen', value: plannedNetworkConnections },
+                  { label: 'Routen', value: equipmentClusterAssignments.reduce((count, cluster) => count + (cluster.hmi_routes?.length ?? 0) + (cluster.functional_routes?.length ?? 0), 0) },
+                ].map(({ label, value }) => (
+                  <span key={label} title="Aktueller Entwurf; noch keine gespeicherten Modellobjekte oder Ausführung"><small>{label}</small><b>{plannedEquipment.documentReviewRequired && value === 0 ? 'offen' : value}</b></span>
                 ))}
               </div>
               <div className="agent-equipment-list" aria-label="Erkannte Geräte im Entwurf">
@@ -4149,6 +4165,41 @@ export function EngineeringAgentWizard({
               <progress aria-label="Gesamtfortschritt 0 Prozent" max="100" value={0} />
             </div>
           </div>
+          <section className="agent-cluster-review" aria-label="Funktionen Nachrichten und Signale im Entwurf">
+            <h3>Funktionen und Kommunikation prüfen</h3>
+            <p>Erkannt: Angabe aus der Quelle. Entwurf: vorgeschlagene Auslegung. Übernommen: geprüfter Geräteplan.
+              Diese Angaben bestätigen keine gespeicherten Modellobjekte, Ausführung oder Simulation.</p>
+            {plannedEquipment.documentReviewRequired && <p>Die Quellenprüfung ist noch offen. Fehlende Einträge sind keine bestätigte Nullmenge.</p>}
+            <details><summary>Funktionen · {plannedDraft.functions.length}</summary>
+              {plannedDraft.functions.length ? <ul>{plannedDraft.functions.map(fn => <li key={fn.id}>
+                <strong>{fn.name}</strong> · {fn.hardware || 'Ausführender Teilnehmer offen'} · {{ SOURCE: 'erkannt', PROPOSED: 'Entwurf', REVIEWED: 'übernommen' }[fn.state]}
+                {fn.realization === 'COMPOSITE' && ' · zusammengesetzte Quellenfunktion'}
+                <p>Eingänge: {fn.inputs.map(id => plannedDraftIndex.signals.get(id)?.name).join(' · ') || 'nicht gebunden'}
+                  {' — '}Ausgänge: {fn.outputs.map(id => plannedDraftIndex.signals.get(id)?.name).join(' · ') || 'nicht gebunden'}</p>
+                {fn.source && <blockquote>{fn.source}</blockquote>}
+              </li>)}</ul> : <p>Noch keine Funktionen im aktuellen Entwurf verfügbar.</p>}
+            </details>
+            <details><summary>Nachrichten · {plannedDraft.messages.length}</summary>
+              {plannedDraft.messages.length ? <ul>{plannedDraft.messages.map(message => <li key={message.id}>
+                <strong>{message.name}</strong> · {message.hardware} · {{ SOURCE: 'erkannt · Auslegung offen', PROPOSED: 'Entwurf', REVIEWED: 'übernommen' }[message.state]}
+                <p>Funktion: {(message.functionId && plannedDraftIndex.functions.get(message.functionId)?.name) || 'keine bestätigte Funktionsbindung'}
+                  {' · '}Empfänger: {message.consumers.join(' · ') || 'offen'}{' · '}Anschluss: {message.interfaceName || 'offen'}</p>
+                <p>Signale: {message.signals.map(id => plannedDraftIndex.signals.get(id)?.name).join(' · ') || 'noch nicht gebunden'}</p>
+                {message.source && <blockquote>{message.source}</blockquote>}
+              </li>)}</ul> : <p>Noch keine Nachrichten im aktuellen Entwurf verfügbar.</p>}
+            </details>
+            <details><summary>Signale · {plannedDraft.signals.filter(row => !row.local).length} · lokale Daten · {plannedDraft.localDataCount}</summary>
+              {plannedDraft.signals.length ? <ul>{plannedDraft.signals.map(signal => <li key={signal.id}>
+                <strong>{signal.name}</strong> · {signal.hardware} · {signal.local ? 'lokaler Datenaustausch ohne Busnachricht' : 'Transportdaten'}
+                {' · '}{{ SOURCE: 'erkannt · Auslegung offen', PROPOSED: 'Entwurf', REVIEWED: 'übernommen' }[signal.state]}
+                <p>Nachricht: {signal.local ? 'nicht erforderlich' : (signal.messageId && plannedDraftIndex.messages.get(signal.messageId)?.name) || 'offen'}</p>
+                {signal.encoding ? <details><summary>Kodierung aus dem aktuellen Entwurf</summary><pre>{JSON.stringify(signal.encoding, null, 2)}</pre></details>
+                  : <p>Kodierung und Datenvertrag noch offen.</p>}
+                {signal.source && <blockquote>{signal.source}</blockquote>}
+              </li>)}</ul> : <p>Noch keine Signale im aktuellen Entwurf verfügbar.</p>}
+            </details>
+            {plannedDraft.findings.length > 0 && <ul>{plannedDraft.findings.map(finding => <li key={finding}>{finding}</li>)}</ul>}
+          </section>
           <dl className="agent-wizard-context" aria-label="Eckdaten des Entwurfs">
             <div><dt>Projektname</dt><dd>{projectName || 'Projektname fehlt'}</dd></div>
             <div><dt>Industrie</dt><dd>{domains.find((domain) => domain.id === selectedIndustry)?.label ?? selectedIndustry}</dd></div>

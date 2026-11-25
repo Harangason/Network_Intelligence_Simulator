@@ -1,6 +1,6 @@
 // Pure data adapter: reuse the wizard's domain catalogs without any HTTP or writes.
-import { applyIndustryGenerationPath, applyConfirmedClusterGraph, extractEngineeringSpecification, expandEngineeringSignalModel, packEngineeringChains, reconcileConfirmedGraphDevices, explicitDeviceConnections, explicitDeviceOwners, normalizeHardwareName } from '../src/features/agent/lib/engineering-specification.ts';
-import { completeFunctionalDeviceDesign, usesFunctionalDeviceDesign, OBJECT_LIST_SCHEMA } from '../src/features/agent/lib/functional-device-design.ts';
+import { extractEngineeringSpecification, explicitDeviceConnections, explicitDeviceOwners, normalizeHardwareName } from '../src/features/agent/lib/engineering-specification.ts';
+import { prepareEngineeringSpecification, OBJECT_LIST_SCHEMA } from '../src/features/agent/lib/functional-device-design.ts';
 import { SENSOR_MEASUREMENTS, sensorMeasurementSelections } from '../src/features/agent/lib/sensor-measurements.ts';
 import { ACTUATOR_COMMANDS, actuatorCommands } from '../src/features/agent/lib/actuator-commands.ts';
 import { documentSourceFunctionAssignments, readReviewedDocumentEquipment } from '../src/features/agent/lib/document-clarification.ts';
@@ -39,10 +39,5 @@ if (operation === 'reference-catalog') {
   process.stdout.write(JSON.stringify(specification));
 } else {
 if (operation !== undefined) throw new Error('Unknown wizard adapter operation');
-const imported = !usesFunctionalDeviceDesign(prompt);
-const expanded = expandEngineeringSignalModel(completeFunctionalDeviceDesign(applyConfirmedClusterGraph(reconcileConfirmedGraphDevices(specification, prompt), prompt), prompt, false), imported);
-specification.chains = imported
-  ? applyIndustryGenerationPath(packEngineeringChains(expanded, undefined, prompt), specification.domain, prompt)
-  : packEngineeringChains(applyIndustryGenerationPath(completeFunctionalDeviceDesign(expanded, prompt), specification.domain, prompt), undefined, prompt);
-process.stdout.write(JSON.stringify(specification));
+process.stdout.write(JSON.stringify(prepareEngineeringSpecification(specification, prompt)));
 }

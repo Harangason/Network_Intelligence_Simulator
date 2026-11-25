@@ -61,7 +61,7 @@ _TOPOLOGY_BUS_BY_PROTOCOL = {
     'SOMEIP': 'automotive_ethernet',
 }
 
-MODEL_GENERATOR_VERSION = 'wizard-model-v28-reviewed-reference-design'
+MODEL_GENERATOR_VERSION = 'wizard-model-v29-source-communication-guard'
 ROUTING_GENERATOR_VERSION = 'wizard-routing-v11-confirmed-recipients-only'
 
 _CONTROLLER_DEVICE_TYPES = {
@@ -1243,6 +1243,11 @@ def generate(arguments: dict, *, source_evidence: list[dict] | None = None) -> d
         context = state.get("context") or {}
         arguments = {**arguments, "prompt": with_project_limits(arguments["prompt"], context)}
     spec = extract_specification(arguments['prompt'])
+    if spec.get('unresolvedCommunication'):
+        # Explicit source messages/signals may not be replaced with a generated
+        # device Status payload. Resolve them through the existing reviewed plan.
+        raise ValueError('Kommunikationsangaben aus der Quelle sind noch nicht vollständig geprüft: '
+                         + ' '.join(spec['unresolvedCommunication']))
     if reference:
         from backend.nis.domain.vocabulary import INTERFACE_TYPES
         for chain in spec['chains']:

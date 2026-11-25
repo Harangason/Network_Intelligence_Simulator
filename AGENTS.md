@@ -134,3 +134,16 @@ especially `project`, so both links open the same project and view.
 Use the current project ID from the task or verified application state; do not
 substitute the default project or invent an ID. A server restart does not itself
 change the project ID. This is a chat reporting rule, not a request for monitoring.
+
+
+## Versionierung und Updates (gilt für jede Änderung)
+
+Benutzerregel vom 23.11.2026: Dieses Projekt hat eine Versionsnummer und eine Update-Prüfung wie Vessel.
+
+- Die Version steht ausschließlich in der Datei `VERSION` im Projektordner (SemVer `MAJOR.MINOR.PATCH`, z. B. `1.4.2`).
+- Jede ausgelieferte Änderung erhöht `VERSION`: PATCH für Korrekturen, MINOR für neue Funktionen, MAJOR für inkompatible Änderungen. Dazu gehört ein Eintrag oben in `CHANGELOG.md` (`## x.y.z – JJJJ-MM-TT`, kurze verständliche Stichpunkte auf Deutsch).
+- Fertige, geprüfte Stände werden mit der erhöhten `VERSION` nach GitHub (`origin/main`) gepusht. Nur so erkennt die Update-Prüfung eine neue Version.
+- Der Starter (`.launcher\`) ruft vor dem Start `scripts/app_update.py launch` auf. Das Skript holt `origin/main`, vergleicht die `VERSION` und spielt nur dann per `git merge --ff-only` ein, wenn GitHub eine höhere Version hat, der lokale Stand keine eigenen Commits voraus hat und keine versionierten Dateien geändert sind. Lokale Arbeit wird nie zurückgesetzt, gestasht oder überschrieben.
+- Ergebnis und Protokoll: `var/update/update-state.json`, `var/update/update.log`, `var/update/update-deploy.log`. Der Starter zeigt unten „Version x.y.z · Stand“ an.
+- `scripts/app_update.py` nur mit der Python-Standardbibliothek erweitern. Tests: `tests/test_app_update.py`.
+- NIS: Nach einem eingespielten Update führt der Starter `python scripts/release-and-deploy.py` aus (kanonische Auslieferung mit Release-Gate und PASS-Beleg, siehe oben). Schlägt die Bereitstellung fehl, startet der Starter den bisherigen Stand und meldet „Bereitstellung fehlgeschlagen“.
