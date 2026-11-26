@@ -2268,6 +2268,7 @@ export function EngineeringAgentWizard({
   const projectReady = projectName.trim().length > 0;
   const taskReady = taskText.trim().length > 0 || taskFiles.length > 0;
   const effectiveBusy = busy || submitting || documentIntakeBusy || referenceBusy || readingTaskAttachments || !wizardPreferencesReady || Boolean(wizardRestoreError);
+  const questionnaireNavigationBusy = busy || submitting || referenceBusy || readingTaskAttachments || !wizardPreferencesReady || Boolean(wizardRestoreError);
   // Short structured commands already use the deterministic parser. Full text
   // documents and attachments use the existing local analysis once per source.
   const documentAnalysisRequired = primaryFiles.length > 0 || Boolean(plannedEquipment.documentReviewRequired)
@@ -3486,7 +3487,7 @@ export function EngineeringAgentWizard({
           <button
             className={index === step ? "active" : ""}
             disabled={
-              effectiveBusy
+              questionnaireNavigationBusy
               || (phase === "status" && (!canReturnToQuestionnaire || item.id === "status"))
               || (item.id !== 'status' && index > 0 && !projectReady)
               || (item.id === "equipment" && !taskReady)

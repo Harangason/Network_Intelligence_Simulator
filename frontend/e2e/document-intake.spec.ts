@@ -447,3 +447,91 @@ test('wizard lists the complete registry and Boolean fuzzy filtering preserves s
   await dialog.getByRole('button', { name: '2', exact: true }).click();
   await expect(can).toBeChecked();
 });
+
+test('questionnaire navigation remains available while automatic document review is pending @document-navigation', async ({ page }) => {
+  const project = 'nis-e2e-document-navigation-' + randomUUID();
+  const source = [
+    'Erzeuge ein Automotive CAN-FD Netzwerk mit einem Gateway System, den ECUs Motorsteuerung und Anzeige, einem Sensor MotorTemperature und einem Aktor MotorValve.',
+    'CAN-FD: 500 kbit/s arbitration, 2 Mbit/s data',
+  ].join('\n');
+  const requests: { source: string; source_request_id: string }[] = [];
+  const starts: string[] = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/agent/chat') starts.push(request.url());
+  });
+  let signalRequest!: () => void;
+  const intakeStarted = new Promise<void>(resolve => { signalRequest = resolve; });
+  let releaseIntake!: () => void;
+  const negativeResponseGate = new Promise<void>(resolve => { releaseIntake = resolve; });
+  await page.route('**/api/engineering/agent/document-intake', async route => {
+    requests.push(route.request().postDataJSON());
+    signalRequest();
+    await negativeResponseGate;
+    await route.fulfill({ status: 503, contentType: 'application/json',
+      body: JSON.stringify({ success: false, error: 'Die lokale Dokumentauswertung ist im Test nicht verfügbar.' }) });
+  });
+  await page.goto(`/studio/engineering?assistant=project&project=${project}`);
+  const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
+  await dialog.locator('#engineering-project-name').fill('Dokumentnavigation während Intake');
+  const description = dialog.getByRole('textbox', { name: 'Projektbeschreibung', exact: true });
+  await description.fill(source);
+  await dialog.getByRole('textbox', { name: 'Weitere Hinweise', exact: true }).fill('Manuelle Angaben bleiben getrennt von der Quellenprüfung.');
+  await intakeStarted;
+  const equipmentStep = dialog.getByTitle('Geräteumfang', { exact: true });
+  try {
+    await expect(equipmentStep).toBeEnabled();
+    await equipmentStep.click();
+    await expect(equipmentStep).toHaveClass(/active/);
+    const gatewayCount = dialog.getByLabel('Gateways: verbindliche Anzahl', { exact: true });
+    await expect(gatewayCount).toBeVisible();
+    await expect(gatewayCount).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();
+  } finally {
+    releaseIntake();
+  }
+  await expect(dialog.getByTitle('Projektname', { exact: true })).toBeEnabled();
+  await dialog.getByTitle('Projektname', { exact: true }).click();
+  await expect(description).toHaveValue(source);
+  const error = dialog.locator('fieldset.agent-project-name-step').getByRole('alert');
+  await expect(error).toContainText('Die lokale Dokumentauswertung ist im Test nicht verfügbar.');
+  await expect(dialog.getByRole('button', { name: 'Dokument erneut prüfen', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('region', { name: 'KI-Dokumentvorschlag' })).toHaveCount(0);
+  expect(requests).toHaveLength(1);
+  expect(requests[0].source).toContain(source);
+  expect(starts).toEqual([]);
+});
+
+test('project-name write failure keeps the source step active and blocks forward navigation @document-navigation', async ({ page }) => {
+  const project = 'nis-e2e-document-navigation-name-failure-' + randomUUID();
+  const source = 'Ein Controller steuert einen Aktor.';
+  const failedWrites: unknown[] = [];
+  const starts: string[] = [];
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/agent/chat') starts.push(request.url());
+  });
+  await page.route('**/api/engineering/workflow/context**', async route => {
+    if (route.request().method() === 'PATCH') {
+      const payload = route.request().postDataJSON();
+      if (payload?.engineering_wizard_settings?.project_name === 'Nicht gespeicherter Projektname') {
+        failedWrites.push(payload);
+        await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Name write rejected for this regression.' }) });
+        return;
+      }
+    }
+    await route.continue();
+  });
+  await page.goto(`/studio/engineering?assistant=project&project=${project}`);
+  const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
+  await dialog.locator('#engineering-project-name').fill('Nicht gespeicherter Projektname');
+  const description = dialog.getByRole('textbox', { name: 'Projektbeschreibung', exact: true });
+  await description.fill(source);
+  await dialog.getByTitle('Geräteumfang', { exact: true }).click();
+  await expect(dialog.locator('label[for="engineering-project-name"] small[aria-live="polite"]')).toContainText('Projektname konnte nicht gespeichert werden');
+  await expect(dialog.getByTitle('Projektname', { exact: true })).toHaveClass(/active/);
+  await expect(dialog.getByTitle('Geräteumfang', { exact: true })).not.toHaveClass(/active/);
+  await expect(description).toHaveValue(source);
+  await expect(dialog.getByLabel('Gateways: verbindliche Anzahl', { exact: true })).toHaveCount(0);
+  expect(failedWrites.length).toBeGreaterThan(0);
+  expect(failedWrites.every((payload: any) => payload.engineering_wizard_settings?.project_name === 'Nicht gespeicherter Projektname')).toBe(true);
+  expect(starts).toEqual([]);
+});
