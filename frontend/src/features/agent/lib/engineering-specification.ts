@@ -5,7 +5,7 @@ import { conciseGeneratedName } from "../../engineering/lib/engineering-names.ts
 import { automotiveFunctionOutputs } from "./industry-templates/automotive-functions.ts";
 import { SENSOR_MEASUREMENTS, sensorMeasurementSelections } from './sensor-measurements.ts';
 import inventoryVocabulary from './inventory-vocabulary.json' with { type: 'json' };
-import { sourceCommunicationDeclarations } from './engineering-draft.ts';
+import { isSourceExampleHeading, sourceCommunicationDeclarations, sourceCommunicationHeadingKind } from './engineering-draft.ts';
 
 export function addAutomotiveFunctionOutputs(chains: ExtractedEngineeringChain[], domain: string, includeFunctionalDependencies = true): ExtractedEngineeringChain[] {
   if (chains.some(isReferenceDesignChain)) return chains;
@@ -2162,15 +2162,22 @@ export function extractEngineeringSpecification(
   const lines = specificationBody(text).replace(/^- (?:Sensor-Messgrößen|Aktor-Befehle|Geräteanschlüsse|Gerätezuordnungen|Geräte-Spezifikationen|Dokument-Geräte):[^\r\n]*$/gm, '').split(/\r?\n/);
   // Reuse the document chapter/system contract for the raw preview as well.
   // A physical-device heading is not a new independent system profile.
-  const headingStack: { level: number; label: string }[] = [];
+  const headingStack: { level: number; label: string; insideExample: boolean }[] = [];
+  const insideExampleScopeByLine: boolean[] = [];
   const sourceScopes = lines.map(line => {
     const heading = line.match(/^\s*(#{1,6})\s+(.+?)\s*$/);
     if (heading) {
       const level = heading[1].length;
       while (headingStack.length && headingStack.at(-1)!.level >= level) headingStack.pop();
-      headingStack.push({ level, label: heading[2].replace(/\s+#+\s*$/, '') });
+      const label = heading[2].replace(/\s+#+\s*$/, '');
+      const insideExample = headingStack.some(item => item.insideExample) || isSourceExampleHeading(label);
+      headingStack.push({ level, label, insideExample });
     }
-    return documentSystemScope(headingStack.map(item => item.label))
+    const insideExample = headingStack.some(item => item.insideExample);
+    insideExampleScopeByLine.push(insideExample);
+    const systemHeadings = headingStack.filter(item => !item.insideExample
+      && sourceCommunicationHeadingKind(item.label) === undefined).map(item => item.label);
+    return documentSystemScope(systemHeadings)
       .filter(label => !hardwareName(headingLabel(label)));
   });
   const confirmedCounts = { ...confirmedHardwareCounts(text), ...overrides };
@@ -2194,6 +2201,8 @@ export function extractEngineeringSpecification(
     const nextIndex = occurrences[occurrenceIndex + 1]?.index ?? lines.length;
     const sectionBoundary = lines.findIndex((line, index) => index > occurrence.index && index < nextIndex
       && !lines[index - 1]?.trim()
+      && !insideExampleScopeByLine[index]
+      && sourceCommunicationHeadingKind(line) === undefined
       && (/^\s*(?:#{1,6}\s*)?\d+(?:\.\d+)*[.)]?\s+/.test(line)
         || (/^\s*(?:#{1,6}\s+)?[^-*].*:\s*$/.test(line)
           && !/^\s*(?:Aufgaben|Tasks|Responsibilities|Funktion(?:en)?|Functions?|Nachricht(?:en)?|Messages?|Signale?|Signals?|Schnittstellen|Interfaces|Anforderungen|Requirements|Plattform|Platform)\s*:/i.test(line))));

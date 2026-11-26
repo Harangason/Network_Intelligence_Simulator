@@ -32,6 +32,29 @@ const key = (...parts: unknown[]) => JSON.stringify(parts);
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 const unique = (values: string[]) => [...new Set(values)];
 
+const SOURCE_COMMUNICATION_KINDS = { funktion: 'FUNCTION', function: 'FUNCTION', funktionen: 'FUNCTION', functions: 'FUNCTION',
+  nachricht: 'MESSAGE', message: 'MESSAGE', nachrichten: 'MESSAGE', messages: 'MESSAGE',
+  signal: 'SIGNAL', signale: 'SIGNAL', signals: 'SIGNAL' } as const;
+const SOURCE_COMMUNICATION_HEAD = /^(Funktion(?:en)?|Functions?|Nachricht(?:en)?|Messages?|Signale?|Signals?)\s*:\s*(.*)$/iu;
+const SOURCE_COMMUNICATION_BOLD_HEAD = /\*\*(Funktion(?:en)?|Functions?|Nachricht(?:en)?|Messages?|Signale?|Signals?)(:?)\*\*/iu;
+
+function structuralHeadingTitle(value: string): string {
+  return value.trim().replace(/^#{1,6}\s+/, '').replace(/\s+#+\s*$/, '').trim();
+}
+
+/** A heading starts an illustrative source scope only when the structural title begins with Beispiel. */
+export function isSourceExampleHeading(value: string): boolean {
+  const title = structuralHeadingTitle(value);
+  return /^(?:\d+(?:\.\d+)*[.)]?\s*)?Beispiel(?:\s|:|$)/iu.test(title);
+}
+
+/** Reuse the parser's exact declaration grammar when building document system scopes and section boundaries. */
+export function sourceCommunicationHeadingKind(value: string): SourceCommunicationDeclaration['kind'] | undefined {
+  const title = structuralHeadingTitle(value).replace(SOURCE_COMMUNICATION_BOLD_HEAD, '$1$2');
+  const match = title.match(SOURCE_COMMUNICATION_HEAD);
+  return match ? SOURCE_COMMUNICATION_KINDS[match[1].toLowerCase() as keyof typeof SOURCE_COMMUNICATION_KINDS] : undefined;
+}
+
 /** Read explicit labels only. Missing bindings/encoding stay open for the planner.
  * Lists preserve each item; prose is never split at words such as "und". */
 export function sourceCommunicationDeclarations(lines: string[]): SourceCommunicationDeclaration[] {
@@ -41,14 +64,30 @@ export function sourceCommunicationDeclarations(lines: string[]): SourceCommunic
   let functionListCount = 0;
   let messageListCount = 0;
   let section: SourceCommunicationDeclaration['kind'] | undefined;
-  const kinds = { funktion: 'FUNCTION', function: 'FUNCTION', funktionen: 'FUNCTION', functions: 'FUNCTION',
-    nachricht: 'MESSAGE', message: 'MESSAGE', nachrichten: 'MESSAGE', messages: 'MESSAGE',
-    signal: 'SIGNAL', signale: 'SIGNAL', signals: 'SIGNAL' } as const;
+  const headingStack: { level: number; example: boolean }[] = [];
   for (const original of lines) {
+    const heading = original.trim().match(/^(#{1,6})\s+(.+?)\s*$/);
+    if (heading) {
+      const level = heading[1].length;
+      let exampleBoundary = false;
+      while (headingStack.length && headingStack.at(-1)!.level >= level) {
+        if (headingStack.pop()!.example) exampleBoundary = true;
+      }
+      const title = heading[2].replace(/\s+#+\s*$/, '').trim();
+      const exampleHeading = isSourceExampleHeading(title);
+      if (exampleHeading) exampleBoundary = true;
+      headingStack.push({ level, example: exampleHeading });
+      if (exampleBoundary) {
+        currentFunction = undefined; currentMessage = undefined; functionListCount = 0; messageListCount = 0;
+      }
+      section = undefined;
+      if (headingStack.some(item => item.example)) continue;
+    }
+    if (headingStack.some(item => item.example)) continue;
     const line = original.trim().replace(/^[-*]\s+/, '').replace(/^#{1,6}\s+/, '')
       .replace(/\*\*(Funktion(?:en)?|Functions?|Nachricht(?:en)?|Messages?|Signale?|Signals?)(:?)\*\*/iu, '$1$2');
-    const match = line.match(/^(Funktion(?:en)?|Functions?|Nachricht(?:en)?|Messages?|Signale?|Signals?)\s*:\s*(.*)$/iu);
-    let kind = match ? kinds[match[1].toLowerCase() as keyof typeof kinds] : undefined;
+    const match = line.match(SOURCE_COMMUNICATION_HEAD);
+    let kind = match ? SOURCE_COMMUNICATION_KINDS[match[1].toLowerCase() as keyof typeof SOURCE_COMMUNICATION_KINDS] : undefined;
     let value = match?.[2].trim();
     if (kind) {
       section = kind;

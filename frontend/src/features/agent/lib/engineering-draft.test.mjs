@@ -114,3 +114,84 @@ Signale:
   const draft = engineeringDraftContents(spec);
   assert.deepEqual(draft.signals.map(row => row.name), ['Temperature', 'Status']);
 });
+
+test('structural example scope excludes sample declarations but preserves a later real same-name signal', () => {
+  const declarations = sourceCommunicationDeclarations([
+    '# Source',
+    '## 3. Beispiel Temperatursensor',
+    'Funktion: ExampleDuty',
+    'Nachricht: ExampleMessage',
+    'Signale: `Temperature`, MotorRPM',
+    '### Beispielwerte',
+    'Signal: NestedExampleOnly',
+    '## 4. Neue Anforderungen',
+    'Signal: `Temperature`',
+  ]);
+  assert.deepEqual(declarations.map(row => [row.kind, row.name]), [['SIGNAL', '`Temperature`']]);
+  assert.equal(declarations[0].function_name, undefined);
+  assert.equal(declarations[0].message_name, undefined);
+});
+
+test('markdown declaration headings remain source facts outside example scope', () => {
+  const declarations = sourceCommunicationDeclarations([
+    '## Signal: RequiredAlone',
+    '## Beispiel Sensorreferenz',
+    'Funktion: ExampleDuty',
+    '## Signal: RequiredAfterExample',
+    '## Funktion: ControllerLogic',
+    '## Nachricht: ProcessFrame',
+    '## Signal: BoundField',
+  ]);
+  assert.deepEqual(declarations.map(row => [row.kind, row.name]), [
+    ['SIGNAL', 'RequiredAlone'],
+    ['SIGNAL', 'RequiredAfterExample'],
+    ['FUNCTION', 'ControllerLogic'],
+    ['MESSAGE', 'ProcessFrame'],
+    ['SIGNAL', 'BoundField'],
+  ]);
+  assert.equal(declarations[0].function_name, undefined);
+  assert.equal(declarations[1].function_name, undefined);
+  assert.equal(declarations[1].message_name, undefined);
+  assert.equal(declarations[4].function_name, 'ControllerLogic');
+  assert.equal(declarations[4].message_name, 'ProcessFrame');
+});
+
+test('a real heading signal after an example remains visible and unresolved', () => {
+  const spec = extractEngineeringSpecification(`Controller: PLC_A
+Anschluss: CAN-FD
+## Beispiel Sensorreferenz
+Signal: ExampleOnly
+## Signal: Required
+`, {}, 'industrial_automation', false, { preview: true, sourceOnly: true });
+  const declarations = spec.chains.flatMap(chain => chain.configuration.source_communication_declarations ?? []);
+  assert.deepEqual(declarations.filter(row => row.kind === 'SIGNAL').map(row => row.name), ['Required']);
+  assert.equal(spec.unresolvedCommunication.length, 1);
+});
+
+test('sample and communication headings do not cut source context at blank-line boundaries', () => {
+  const prompts = [
+    `Controller: PLC_A\nAnschluss: CAN-FD\n\n## 3. Beispiel Sensorreferenz\nSignal: ExampleOnly\n## Signal: Required\n`,
+    `Controller: PLC_A\nAnschluss: CAN-FD\n\n### Signale:\n- Required\n`,
+    `Controller: PLC_A\nAnschluss: CAN-FD\n\n### **Signale:**\n- Required\n`,
+    `Controller: PLC_A\nAnschluss: CAN-FD\n\n## Anforderungen\n\n### 3.1 Beispiel Sensorreferenz\nSignal: ExampleOnly\n\n### Signale:\n- Required\n`,
+  ];
+  for (const prompt of prompts) {
+    const spec = extractEngineeringSpecification(prompt, {}, 'industrial_automation', false, { preview: true, sourceOnly: true });
+    const declarations = spec.chains.flatMap(chain => chain.configuration.source_communication_declarations ?? []);
+    assert.deepEqual(declarations.filter(row => row.kind === 'SIGNAL').map(row => row.name), ['Required']);
+    assert.equal(spec.unresolvedCommunication.length, 1);
+  }
+});
+
+test('communication headings do not merge equal device names across system scopes', () => {
+  const spec = extractEngineeringSpecification(`## Assembly North\nController: PLC_A\nAnschluss: CAN-FD\n### Signal: Required\n## Assembly South\nController: PLC_A\nAnschluss: CAN-FD\n`, {}, 'industrial_automation', false, { preview: true, sourceOnly: true });
+  assert.equal(spec.chains.length, 2);
+  assert.equal(new Set(spec.chains.map(chain => chain.hardware_name)).size, 2);
+  const north = spec.chains.find(chain => chain.configuration.source_context?.includes('Assembly North'));
+  const south = spec.chains.find(chain => chain.configuration.source_context?.includes('Assembly South'));
+  assert.ok(north);
+  assert.ok(south);
+  assert.deepEqual(north.configuration.source_communication_declarations?.filter(row => row.kind === 'SIGNAL').map(row => row.name), ['Required']);
+  assert.equal((south.configuration.source_communication_declarations ?? []).some(row => row.kind === 'SIGNAL'), false);
+  assert.equal(spec.unresolvedCommunication.length, 1);
+});
