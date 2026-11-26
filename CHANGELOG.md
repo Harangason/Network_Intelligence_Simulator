@@ -7,6 +7,7 @@
 - Erreichbare externe Engineering-Datenbanken benötigen keine lokale Compose-Datei; bei Docker-Betrieb bleibt die Compose-Ursprungsprüfung erhalten.
 - Wizard zeigt den aktuellen Entwurf mit Quellenbelegen und offenen Kommunikationsbindungen.
 - Schnellere Schrittwechsel bleiben bei verzögertem Speichern der Projektbezeichnung bei der zuletzt gewählten Rückfrage.
+- Der Technologiekatalog-Status verschiebt die Wizard-Schrittnavigation während des Ladens nicht mehr.
 
 Alle ausgelieferten Änderungen am NIS (Network Simulator). Neueste Version oben.
 

@@ -3484,9 +3484,6 @@ export function EngineeringAgentWizard({
           </button>
         )}
       </div>
-      {phase === 'questionnaire' && (catalogError
-        ? <p role="alert">{catalogError} <button type="button" onClick={() => setCatalogReload(value => value + 1)}>Technologiekatalog erneut laden</button></p>
-        : !catalogLoaded && <p role="status">Vollständiger Technologiekatalog wird geladen …</p>)}
       <div className="agent-questionnaire-steps" aria-label="Rückfrage-Schritte">
         {visibleSteps.map((item, index) => (
           <button
@@ -3507,6 +3504,9 @@ export function EngineeringAgentWizard({
           </button>
         ))}
       </div>
+      {phase === 'questionnaire' && (catalogError
+        ? <p role="alert">{catalogError} <button type="button" onClick={() => setCatalogReload(value => value + 1)}>Technologiekatalog erneut laden</button></p>
+        : !catalogLoaded && <p role="status">Vollständiger Technologiekatalog wird geladen …</p>)}
       {activeStepId === "project" && (
         <fieldset className="agent-choice-group agent-project-name-step">
           <legend>Projekt benennen</legend>

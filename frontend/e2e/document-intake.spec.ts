@@ -610,3 +610,175 @@ test('newer questionnaire step selection wins over a pending project-name save @
     releaseNamePatch();
   }
 });
+
+
+test('catalog readiness does not move the equipment step under an in-flight click @document-navigation', async ({ page }) => {
+  const deadline = Date.now() + 30_000;
+  const waitBounded = async <T,>(promise: Promise<T>, label: string): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<T>((_, reject) => {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) reject(new Error(`${label} exceeded the existing 30-second test boundary`));
+          else timer = setTimeout(() => reject(new Error(`${label} exceeded the existing 30-second test boundary`)), remaining);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  };
+  let releaseCatalog!: () => void;
+  let signalCatalogResponse!: () => void;
+  let signalCatalogFulfilled!: () => void;
+  const catalogGate = new Promise<void>(resolve => { releaseCatalog = resolve; });
+  const catalogResponseReady = new Promise<void>(resolve => { signalCatalogResponse = resolve; });
+  const catalogResponseFulfilled = new Promise<void>(resolve => { signalCatalogFulfilled = resolve; });
+  let catalogRequests = 0;
+  let catalogStatus = 0;
+  let catalogBodySha256 = '';
+  let catalogBodyBytes = 0;
+  let catalogRouteError: string | null = null;
+
+  await page.addInitScript(() => {
+    const observation: any = { settled: false, status: null, bytes: null, sha256: null, error: null };
+    (window as any).__catalogFetchObservation = observation;
+    const originalFetch = window.fetch;
+    window.fetch = function (...args: Parameters<typeof window.fetch>) {
+      let isCatalog = false;
+      try {
+        const [input, init] = args;
+        const request = input instanceof Request ? input : undefined;
+        const url = new URL(request?.url ?? String(input), location.href);
+        const method = String(init?.method ?? request?.method ?? 'GET').toUpperCase();
+        isCatalog = method === 'GET' && url.origin === location.origin && url.pathname === '/api/technologies';
+      } catch {
+        // Native fetch below remains responsible for input validation and rejection.
+      }
+      const pending = Reflect.apply(originalFetch, this, args) as ReturnType<typeof window.fetch>;
+      if (isCatalog) {
+        const observed = pending.then(async response => {
+          const clone = response.clone();
+          const status = response.status;
+          const bytes = await clone.arrayBuffer();
+          const hash = await crypto.subtle.digest('SHA-256', bytes);
+          return { status, bytes: bytes.byteLength, sha256: Array.from(new Uint8Array(hash), value => value.toString(16).padStart(2, '0')).join('') };
+        });
+        let timer: ReturnType<typeof setTimeout>;
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Browser catalog body observation exceeded 30000 ms')), 30_000);
+        });
+        void Promise.race([observed, timeout]).then(result => {
+          observation.status = result.status;
+          observation.bytes = result.bytes;
+          observation.sha256 = result.sha256;
+        }, error => {
+          observation.error = { name: error instanceof Error ? error.name : 'Error', message: String(error) };
+        }).finally(() => {
+          observation.settled = true;
+          clearTimeout(timer);
+        });
+      }
+      return pending;
+    };
+  });
+
+  await page.route('**/api/technologies', async route => {
+    if (route.request().method() !== 'GET') {
+      await route.continue();
+      return;
+    }
+    catalogRequests += 1;
+    try {
+      const response = await route.fetch();
+      const body = await response.body();
+      catalogStatus = response.status();
+      catalogBodySha256 = createHash('sha256').update(body).digest('hex');
+      catalogBodyBytes = body.byteLength;
+      signalCatalogResponse();
+      await catalogGate;
+      await route.fulfill({ response });
+      signalCatalogFulfilled();
+    } catch (error) {
+      catalogRouteError = error instanceof Error ? error.message : String(error);
+      signalCatalogResponse();
+      signalCatalogFulfilled();
+      await route.abort().catch(() => {});
+    }
+  });
+
+  try {
+    await page.goto(`/studio/engineering?assistant=project&project=nis-e2e-catalog-click-${randomUUID()}`, { waitUntil: 'domcontentloaded' });
+    await waitBounded(catalogResponseReady, 'real catalog GET');
+    expect(catalogRouteError).toBeNull();
+    const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
+    const projectName = 'Katalogwechsel während Geräteklick';
+    await dialog.locator('#engineering-project-name').fill(projectName);
+    await dialog.getByRole('textbox', { name: 'Projektbeschreibung', exact: true })
+      .fill('Ein kleines Projekt mit einem Raspberry Pi, drei Temperatursensoren und drei Ventilen.');
+    await expect(dialog.locator('label[for="engineering-project-name"] small[aria-live="polite"]'))
+      .toContainText('Projektname im Projektkontext übernommen.');
+    const loading = dialog.getByText('Vollständiger Technologiekatalog wird geladen …', { exact: true });
+    await expect(loading).toBeVisible();
+    const equipment = dialog.getByTitle('Geräteumfang', { exact: true });
+    await expect(equipment).toBeEnabled();
+    const before = await equipment.boundingBox();
+    expect(before).not.toBeNull();
+    const point = { x: before!.x + before!.width / 2, y: before!.y + before!.height / 2 };
+
+    await page.evaluate(() => {
+      const events: Array<{ type: string; title: string | null; x: number; y: number }> = [];
+      (window as any).__catalogStepEvents = events;
+      for (const type of ['pointerdown', 'pointerup', 'click']) {
+        document.addEventListener(type, event => {
+          const target = event.target instanceof Element ? event.target.closest('button[title="Geräteumfang"]') : null;
+          const pointer = event as MouseEvent;
+          events.push({ type, title: target?.getAttribute('title') ?? null, x: pointer.clientX, y: pointer.clientY });
+        }, true);
+      }
+    });
+
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.down();
+    releaseCatalog();
+    await waitBounded(catalogResponseFulfilled, 'catalog response fulfillment');
+    expect(catalogRouteError).toBeNull();
+    await waitBounded(page.waitForFunction(() => (window as any).__catalogFetchObservation?.settled === true, null, { timeout: Math.max(1, deadline - Date.now()) }), 'browser catalog body observer');
+    const browserCatalog = await page.evaluate(() => (window as any).__catalogFetchObservation as { settled: boolean; status: number | null; bytes: number | null; sha256: string | null; error: string | null });
+    expect(browserCatalog.error).toBeNull();
+    await expect(loading).toHaveCount(0);
+    const after = await equipment.boundingBox();
+    expect(after).not.toBeNull();
+    expect(Math.abs(after!.x - before!.x)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(after!.y - before!.y)).toBeLessThanOrEqual(0.5);
+    const hit = await page.evaluate(({ x, y }) => {
+      const element = document.elementFromPoint(x, y);
+      return element instanceof Element ? element.closest('button')?.getAttribute('title') ?? null : null;
+    }, point);
+    expect(hit).toBe('Geräteumfang');
+    await page.mouse.up();
+
+    await expect(equipment).toHaveClass(/active/);
+    await expect(dialog.getByRole('row', { name: /Sensoren Konkrete Geräte 3 Verbindlich 3/ })).toBeVisible();
+    const cluster = dialog.locator('.agent-equipment-clusters');
+    await expect(cluster.getByRole('listitem').filter({ hasText: /Temperatursensor/ })).toHaveCount(3);
+    for (let index = 1; index <= 3; index++) {
+      await expect(cluster.getByRole('listitem').filter({ hasText: `Temperatursensor${index}` })).toBeVisible();
+    }
+    const events = await page.evaluate(() => (window as any).__catalogStepEvents as Array<{ type: string; title: string | null; x: number; y: number }>);
+    expect(events.map(event => event.type)).toEqual(['pointerdown', 'pointerup', 'click']);
+    expect(events.every(event => event.title === 'Geräteumfang')).toBe(true);
+    expect(events.every(event => Math.abs(event.x - point.x) <= 1 && Math.abs(event.y - point.y) <= 1)).toBe(true);
+    expect(catalogRequests).toBe(1);
+    expect(catalogStatus).toBe(200);
+    expect(catalogBodyBytes).toBeGreaterThan(0);
+    expect(catalogBodySha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(browserCatalog.status).toBe(catalogStatus);
+    expect(browserCatalog.bytes).toBe(catalogBodyBytes);
+    expect(browserCatalog.sha256).toBe(catalogBodySha256);
+  } finally {
+    releaseCatalog();
+    if (page.isClosed() === false) await page.mouse.up().catch(() => {});
+  }
+});

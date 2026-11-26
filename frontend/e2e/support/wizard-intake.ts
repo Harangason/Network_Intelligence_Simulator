@@ -27,6 +27,10 @@ export async function expectPrestartOverview(dialog: Locator) {
 
 /** Review navigation remains available while the actual START gate stays strict. */
 export async function expectIntakeStartReady(dialog: Locator, ready: boolean) {
+  const equipmentStep = dialog.getByTitle('Geräteumfang', { exact: true });
+  const equipmentGroup = dialog.getByRole('group', { name: 'Geräteumfang prüfen', exact: true });
+  await expect(equipmentStep).toHaveClass(/active/);
+  await expect(equipmentGroup).toBeVisible();
   const next = dialog.locator('.eng-agent-questionnaire-head').getByRole('button');
   await expect(next).toHaveText('Weiter');
   await expect(next).toBeEnabled();
@@ -35,7 +39,9 @@ export async function expectIntakeStartReady(dialog: Locator, ready: boolean) {
   const start = dialog.getByRole('button', { name: 'Auftrag starten', exact: true });
   if (ready) await expect(start).toBeEnabled();
   else await expect(start).toBeDisabled();
-  await dialog.getByTitle('Geräteumfang', { exact: true }).click();
+  await equipmentStep.click();
+  await expect(equipmentStep).toHaveClass(/active/);
+  await expect(equipmentGroup).toBeVisible();
 }
 
 export async function startReviewedIntake(dialog: Locator) {
