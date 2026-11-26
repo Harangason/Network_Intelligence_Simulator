@@ -6,6 +6,7 @@
 - NIS nutzt den EIP-Ollama-Adapter auf Port 11436 fuer Windows und Docker; ein eigener Ollama-Ersatzstart ist gesperrt.
 - Erreichbare externe Engineering-Datenbanken benötigen keine lokale Compose-Datei; bei Docker-Betrieb bleibt die Compose-Ursprungsprüfung erhalten.
 - Wizard zeigt den aktuellen Entwurf mit Quellenbelegen und offenen Kommunikationsbindungen.
+- Schnellere Schrittwechsel bleiben bei verzögertem Speichern der Projektbezeichnung bei der zuletzt gewählten Rückfrage.
 
 Alle ausgelieferten Änderungen am NIS (Network Simulator). Neueste Version oben.
 

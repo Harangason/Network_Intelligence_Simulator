@@ -1127,6 +1127,7 @@ export function EngineeringAgentWizard({
   const [catalogError, setCatalogError] = useState('');
   const [catalogReload, setCatalogReload] = useState(0);
   const [step, setStep] = useState(0);
+  const stepNavigationIntentRef = useRef(0);
   const [projectName, setProjectName] = useState("");
   const [selectedIndustry, setSelectedIndustry] = useState("custom");
   const [selectedTechnologies, setSelectedTechnologies] = useState<string[]>([]);
@@ -1185,6 +1186,12 @@ export function EngineeringAgentWizard({
   }>(null);
   const [activeEquipmentClusterId, setActiveEquipmentClusterId] = useState("");
   const [projectId] = useState(() => readActiveProjectId());
+  const stepNavigationContextRef = useRef({ projectId, mode });
+  if (stepNavigationContextRef.current.projectId !== projectId || stepNavigationContextRef.current.mode !== mode) {
+    stepNavigationContextRef.current = { projectId, mode };
+    stepNavigationIntentRef.current += 1;
+  }
+  useEffect(() => () => { stepNavigationIntentRef.current += 1; }, []);
   const [acceptedDomainMismatch, setAcceptedDomainMismatch] = useState("");
   const [reviewedDocument, setReviewedDocument] = useState<{ source: string; project: string; equipment: ReviewedDocumentEquipment } | null>(null);
   const [documentAnswers, setDocumentAnswers] = useState<{ source: string; project: string; values: Record<string, string> }>({ source: '', project: '', values: {} });
@@ -1980,10 +1987,11 @@ export function EngineeringAgentWizard({
   }
 
   async function navigateQuestionnaireStep(index: number) {
-    if (phase === "status") {
-      if (!canReturnToQuestionnaire || index >= questionnaireSteps.length) return;
-      setPhase("questionnaire");
-    }
+    if (phase === "status" && (!canReturnToQuestionnaire || index >= questionnaireSteps.length)) return;
+    const navigationIntent = ++stepNavigationIntentRef.current;
+    const navigationProjectId = projectId;
+    const navigationMode = mode;
+    if (phase === "status") setPhase("questionnaire");
     if (index > step && questionnaireSteps[step]?.id === "project" && projectReady) {
       try {
         await persistProjectName(projectName, projectNameEditRevisionRef.current);
@@ -1991,6 +1999,10 @@ export function EngineeringAgentWizard({
         return;
       }
     }
+    if (navigationIntent !== stepNavigationIntentRef.current
+      || stepNavigationContextRef.current.projectId !== navigationProjectId
+      || stepNavigationContextRef.current.mode !== navigationMode
+      || readActiveProjectId() !== navigationProjectId) return;
     setStep(index);
   }
 
@@ -2748,6 +2760,7 @@ export function EngineeringAgentWizard({
     setRunId(nextRunId);
     wizardRunRef.current = nextRunId;
     requestRevisionRef.current = undefined;
+    stepNavigationIntentRef.current += 1;
     workflowEpochRef.current += 1;
     pendingCommandRef.current = null;
     acceptedOperationsRef.current.clear();
@@ -2845,6 +2858,7 @@ export function EngineeringAgentWizard({
       setRunId(nextRunId); wizardRunRef.current = nextRunId; requestRevisionRef.current = undefined;
       workflowEpochRef.current += 1; pendingCommandRef.current = null; acceptedOperationsRef.current.clear();
       setWizardConversation(null); setReviewProposal(null); setSubmittedAt(Date.now()); setSubmittedContext(nextContext);
+      stepNavigationIntentRef.current += 1;
       activateEngineeringAgentWizardSession(projectId); setPhase('status'); setStep(questionnaireSteps.length);
       workflowSignatureRef.current = ''; loggedQuestionRef.current = ''; missingResponseLogRef.current = false;
       missingQuestionSignatureRef.current = '';
@@ -2859,18 +2873,9 @@ export function EngineeringAgentWizard({
       void submitQuestionnaire();
       return;
     }
-    if (questionnaireSteps[step]?.id === "project") {
-      if (!projectReady || !taskReady) return;
-      try {
-        await persistProjectName(projectName, projectNameEditRevisionRef.current);
-      } catch {
-        return;
-      }
-    }
+    if (questionnaireSteps[step]?.id === "project" && (!projectReady || !taskReady)) return;
     if (questionnaireSteps[step]?.id === "architecture" && !architectureReady) return;
-    setStep((current) => {
-      return Math.min(current + 1, questionnaireSteps.length);
-    });
+    await navigateQuestionnaireStep(Math.min(step + 1, questionnaireSteps.length));
   }
 
   async function finishWizard() {
@@ -3921,7 +3926,7 @@ export function EngineeringAgentWizard({
             <button type="button" disabled={effectiveBusy || !newControllerName.trim()} onClick={addRequestedController}>Controller ergänzen</button>
             {controllerAdditionError && <p role="alert">{controllerAdditionError}</p>}
           </section>}
-          {!equipmentIdentityReady && <button className="button secondary" type="button" disabled={effectiveBusy} onClick={() => setStep(questionnaireSteps.findIndex(item => item.id === 'project'))}>Anforderung korrigieren</button>}
+          {!equipmentIdentityReady && <button className="button secondary" type="button" disabled={effectiveBusy} onClick={() => void navigateQuestionnaireStep(questionnaireSteps.findIndex(item => item.id === 'project'))}>Anforderung korrigieren</button>}
           {unclusteredDeviceRows.length > 0 && <section className="agent-cluster-review" aria-label="Geräte ohne Cluster">
             <h3>Geräte ohne Cluster · {unclusteredDeviceRows.length}</h3>
             {unclusteredDeviceRows.map((row) => <div className="agent-device-connection" key={row.name}><span>{row.label}</span>{renderDeviceControls(row.name)}</div>)}
@@ -4227,7 +4232,7 @@ export function EngineeringAgentWizard({
           <p style={{ whiteSpace: 'pre-wrap' }}>{taskText || (taskFiles.length ? `Vollständige Aufgabenquelle: ${primaryFiles.map(file => file.name).join(', ')}` : 'Projektbeschreibung fehlt')}</p>
           {startBlockers.length ? <ul>{startBlockers.map((blocker) => <li key={blocker.text}>
             <span>{blocker.text} </span><button type="button" className="button secondary tiny"
-              onClick={() => setStep(questionnaireSteps.findIndex((item) => item.id === blocker.step))}>Angabe ergänzen</button>
+              onClick={() => void navigateQuestionnaireStep(questionnaireSteps.findIndex((item) => item.id === blocker.step))}>Angabe ergänzen</button>
           </li>)}</ul> : <p>Die Pflichtangaben sind vollständig. Mit „Auftrag starten“ übergibst du den Entwurf an den Agenten.</p>}
         </section>
       )}
@@ -4423,7 +4428,7 @@ export function EngineeringAgentWizard({
       )}
       {phase === "questionnaire" && (
         <div className="agent-questionnaire-nav">
-          <button className="button secondary tiny" disabled={effectiveBusy || step === 0} onClick={() => setStep((current) => Math.max(current - 1, 0))} type="button">
+          <button className="button secondary tiny" disabled={effectiveBusy || step === 0} onClick={() => void navigateQuestionnaireStep(Math.max(step - 1, 0))} type="button">
             Zurück
           </button>
           <span>{activeStepId === "project"

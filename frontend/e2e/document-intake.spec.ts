@@ -535,3 +535,78 @@ test('project-name write failure keeps the source step active and blocks forward
   expect(failedWrites.every((payload: any) => payload.engineering_wizard_settings?.project_name === 'Nicht gespeicherter Projektname')).toBe(true);
   expect(starts).toEqual([]);
 });
+
+
+test('newer questionnaire step selection wins over a pending project-name save @document-navigation', async ({ page }) => {
+  const projectName = 'Navigation intent remains current';
+  const descriptionText = 'Auftrag für einen verzögerten Namensspeicher.';
+  let releaseNamePatch!: () => void;
+  let signalNamePatchStarted!: () => void;
+  const namePatchStarted = new Promise<void>(resolve => { signalNamePatchStarted = resolve; });
+  const namePatchGate = new Promise<void>(resolve => { releaseNamePatch = resolve; });
+  let matchingPatches = 0;
+
+  await page.goto(`/studio/engineering?assistant=project&project=nis-e2e-step-navigation-${randomUUID()}`);
+  const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
+  const projectNameInput = dialog.locator('#engineering-project-name');
+  const description = dialog.getByPlaceholder('Was soll dieses Projekt leisten?');
+  await projectNameInput.fill(projectName);
+  await description.fill(descriptionText);
+  const projectNameStatus = dialog.locator('label[for="engineering-project-name"] small[aria-live="polite"]');
+  await expect(projectNameStatus).toContainText('Projektname im Projektkontext übernommen.');
+
+  await page.route('**/api/engineering/workflow/context**', async route => {
+    const request = route.request();
+    let payload: { engineering_wizard_settings?: { project_name?: string } } = {};
+    try { payload = request.postDataJSON(); } catch { /* Non-JSON workflow patches pass through unchanged. */ }
+    if (request.method() === 'PATCH' && payload.engineering_wizard_settings?.project_name === projectName) {
+      matchingPatches += 1;
+      signalNamePatchStarted();
+      await namePatchGate;
+    }
+    await route.continue();
+  });
+  const namePatchResponse = page.waitForResponse(response => {
+    const request = response.request();
+    if (request.method() !== 'PATCH' || !response.url().includes('/api/engineering/workflow/context')) return false;
+    try {
+      const payload = JSON.parse(request.postData() ?? '{}') as { engineering_wizard_settings?: { project_name?: string } };
+      return payload.engineering_wizard_settings?.project_name === projectName;
+    } catch { return false; }
+  });
+
+  try {
+    await dialog.getByRole('button', { name: '4', exact: true }).click();
+    await namePatchStarted;
+    await dialog.getByRole('button', { name: '1', exact: true }).click();
+    await expect(description).toBeVisible();
+    releaseNamePatch();
+    const response = await namePatchResponse;
+    expect(response.ok()).toBe(true);
+    expect(response.status()).toBe(200);
+    expect(matchingPatches).toBe(1);
+    await description.fill('Neuere Schrittwahl bleibt aktiv.');
+    await expect.poll(() => page.evaluate(async expected => {
+      const projectId = new URL(location.href).searchParams.get('project');
+      return new Promise<boolean>((resolve, reject) => {
+        const database = indexedDB.open('networkis-wizard', 1);
+        database.onerror = () => reject(database.error);
+        database.onsuccess = () => {
+          const db = database.result;
+          const cursor = db.transaction('intake').objectStore('intake').get([projectId!, 'full']);
+          cursor.onsuccess = () => {
+            const state = cursor.result?.state;
+            db.close();
+            resolve(state?.step === 0 && state?.taskText === expected);
+          };
+          cursor.onerror = () => { db.close(); reject(cursor.error); };
+        };
+      });
+    }, 'Neuere Schrittwahl bleibt aktiv.')).toBe(true);
+    await page.reload();
+    await expect(description).toHaveValue('Neuere Schrittwahl bleibt aktiv.');
+    await expect(projectNameInput).toHaveValue(projectName);
+  } finally {
+    releaseNamePatch();
+  }
+});
