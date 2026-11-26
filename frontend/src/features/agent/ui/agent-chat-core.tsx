@@ -3221,7 +3221,7 @@ export function EngineeringAgentWizard({
     ...(!communicationSystemReady ? [{ step: 'equipment', text: 'Bitte die Anzahl der Kommunikationssysteme korrigieren.' }] : []),
     ...(domainMismatch && !domainMismatchAccepted ? [{ step: 'equipment', text: 'Industrieangabe und Geräte passen noch nicht zusammen.' }] : []),
   ];
-  const primaryDisabled = effectiveBusy
+  const primaryDisabled = (activeStepId === 'status' ? effectiveBusy : questionnaireNavigationBusy)
     || (phase === 'questionnaire' && !catalogLoaded)
     || (activeStepId === 'status' && startBlockers.length > 0)
     || (activeStepId === "project" && (!projectReady || !taskReady))

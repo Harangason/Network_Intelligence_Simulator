@@ -8,6 +8,7 @@
 - Wizard zeigt den aktuellen Entwurf mit Quellenbelegen und offenen Kommunikationsbindungen.
 - Schnellere Schrittwechsel bleiben bei verzögertem Speichern der Projektbezeichnung bei der zuletzt gewählten Rückfrage.
 - Der Technologiekatalog-Status verschiebt die Wizard-Schrittnavigation während des Ladens nicht mehr.
+- Die Auftragsübersicht bleibt während automatischer Quellenanalyse erreichbar; der Start bleibt bis zum Abschluss gesperrt.
 
 Alle ausgelieferten Änderungen am NIS (Network Simulator). Neueste Version oben.
 

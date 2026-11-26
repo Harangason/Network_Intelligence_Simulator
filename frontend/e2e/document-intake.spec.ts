@@ -782,3 +782,171 @@ test('catalog readiness does not move the equipment step under an in-flight clic
     if (page.isClosed() === false) await page.mouse.up().catch(() => {});
   }
 });
+
+test('S09-A keeps review navigation available during a real pending automatic analysis and START blocked @s09-primary-navigation-busy', async ({ page }) => {
+  const project = `nis-e2e-s09-primary-busy-${randomUUID()}`;
+  const input = `4 Zone Controller
+20 Sensoren:
+- Temperatur
+- CO2
+- Feuchtigkeit
+- Präsenz
+
+12 Aktoren:
+- Ventile
+- Klappen
+- Lüfter
+
+Kommunikation:
+- BACnet MS/TP lokal
+- BACnet/IP zum Gateway
+- Ethernet Backbone
+
+1 Building Gateway
+
+Zyklus:
+Präsenz 100 ms
+Klima 1 s`;
+  const counts = { sensors: 20, actuators: 12, ecus: 4, gateways: 1 };
+  const startRequests: string[] = [];
+  let releaseResponse!: () => void;
+  const release = new Promise<void>(resolve => { releaseResponse = resolve; });
+  let received = false;
+  let delivered = false;
+  let routeError: Error | undefined;
+  let deadline = 0;
+  let calls = 0;
+  let realResponse: { status: number; bytes: number; sha256: string } | undefined;
+  let browserResponseWaitError: string | undefined;
+  const isHeld = () => received && !delivered && !routeError && Date.now() < deadline;
+  const requireHeld = () => expect(isHeld()).toBe(true);
+
+  await page.addInitScript(() => {
+    const probe: any = { calls: 0 };
+    const originalFetch = window.fetch;
+    window.fetch = function (...args: Parameters<typeof window.fetch>) {
+      let targeted = false;
+      try {
+        const [input, init] = args;
+        const request = input instanceof Request ? input : undefined;
+        const url = new URL(request?.url ?? String(input), location.href);
+        const method = String(init?.method ?? request?.method ?? 'GET').toUpperCase();
+        targeted = url.origin === location.origin && method === 'GET'
+          && url.pathname === '/api/engineering/agent/review-session';
+      } catch { /* Keep native fetch validation and errors authoritative. */ }
+      const pending = Reflect.apply(originalFetch, this, args) as ReturnType<typeof window.fetch>;
+      if (targeted) {
+        probe.calls += 1;
+        void pending.then(async response => {
+          const bytes = await response.clone().arrayBuffer();
+          const digest = await crypto.subtle.digest('SHA-256', bytes);
+          probe.response = { status: response.status, bytes: bytes.byteLength,
+            sha256: Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('') };
+        }).catch(error => { probe.error = error instanceof Error ? error.name : 'Error'; });
+      }
+      return pending;
+    };
+    (window as any).__nisReviewSessionProbe = probe;
+  });
+  const expectedOrigin = new URL(process.env.NIS_E2E_URL!).origin;
+  const browserResponsePromise = page.waitForResponse(response => {
+    const request = response.request();
+    const url = new URL(response.url());
+    return request.method() === 'GET' && url.origin === expectedOrigin
+      && url.pathname === '/api/engineering/agent/review-session';
+  }).catch(error => {
+    browserResponseWaitError = error instanceof Error ? error.name : 'Error';
+    return undefined;
+  });
+  page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/agent/chat') {
+      try {
+        if (request.postDataJSON()?.wizard_command?.action === 'START') startRequests.push(request.url());
+      } catch { /* Record only START requests; do not retain request contents. */ }
+    }
+  });
+  await page.route('**/api/engineering/agent/review-session', async route => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      calls += 1;
+      expect(calls).toBe(1);
+      expect(route.request().method()).toBe('GET');
+      expect(new URL(route.request().url()).origin).toBe(expectedOrigin);
+      const actual = await route.fetch({ maxRedirects: 0, timeout: 30_000 });
+      const body = await actual.body();
+      expect(actual.status()).toBe(200);
+      realResponse = { status: actual.status(), bytes: body.length, sha256: createHash('sha256').update(body).digest('hex') };
+      received = true;
+      deadline = Date.now() + 30_000;
+      await Promise.race([release, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Held real review-session GET exceeded 30000 ms')), 30_000);
+      })]);
+      await route.fulfill({ response: actual });
+      delivered = true;
+    } catch (error) {
+      routeError = new Error(error instanceof Error ? error.name : 'Review session transport failure');
+      await route.abort('failed').catch(() => undefined);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  });
+
+  try {
+    await page.goto(`/studio/engineering?assistant=project&project=${project}`);
+    const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
+    await dialog.getByTitle('Projektname', { exact: true }).click();
+    await dialog.locator('#engineering-project-name').fill('Inventar S09-A');
+    await dialog.getByRole('textbox', { name: 'Projektbeschreibung', exact: true }).fill(input);
+    await dialog.getByTitle('Geräteumfang', { exact: true }).click();
+
+    const labels = { sensors: 'Sensoren', actuators: 'Aktoren', ecus: 'Controller', gateways: 'Gateways' };
+    for (const [key, count] of Object.entries(counts))
+      await expect(dialog.getByLabel(`${labels[key as keyof typeof labels]}: verbindliche Anzahl`, { exact: true })).toHaveValue(String(count));
+    await expect(dialog.getByTitle('Geräteumfang', { exact: true })).toHaveClass(/active/);
+    await expect(dialog.getByRole('group', { name: 'Geräteumfang prüfen', exact: true })).toBeVisible();
+
+    await expect.poll(() => received || Boolean(routeError), { message: 'The real automatic review-session GET arrives or reports failure' }).toBe(true);
+    if (routeError) throw routeError;
+    requireHeld();
+    await expect(dialog.getByRole('status').filter({ hasText: 'Lokale KI startet' })).toBeVisible();
+    requireHeld();
+    expect(realResponse).toBeDefined();
+    expect(realResponse!.status).toBe(200);
+    expect(realResponse!.bytes).toBeGreaterThan(0);
+    expect(realResponse!.sha256).toMatch(/^[a-f0-9]{64}$/);
+    expect(calls).toBe(1);
+    expect(startRequests).toHaveLength(0);
+
+    const next = dialog.locator('.eng-agent-questionnaire-head').getByRole('button');
+    await expect(next).toHaveText('Weiter');
+    requireHeld();
+    expect(await next.isEnabled()).toBe(true);
+    requireHeld();
+    await expectIntakeStartReady(dialog, false);
+    requireHeld();
+    expect(startRequests).toHaveLength(0);
+  } finally {
+    releaseResponse();
+  }
+
+  await expect.poll(() => delivered || Boolean(routeError), { message: 'The unchanged real review-session response is released' }).toBe(true);
+  if (routeError) throw routeError;
+  expect(calls).toBe(1);
+  expect(realResponse).toBeDefined();
+  const browserResponse = await browserResponsePromise;
+  expect(browserResponseWaitError).toBeUndefined();
+  expect(browserResponse).toBeDefined();
+  expect(browserResponse!.status()).toBe(realResponse!.status);
+  await expect.poll(async () => await page.evaluate(() => {
+    const probe = (window as any).__nisReviewSessionProbe;
+    return probe.response ?? (probe.error ? { error: probe.error } : null);
+  }), { timeout: 30_000, message: 'Browser clone of the delivered real response is hashed' }).toEqual(realResponse);
+  const browserFacts = await page.evaluate(() => (window as any).__nisReviewSessionProbe);
+  expect(browserFacts.calls).toBe(1);
+  expect(browserFacts.error).toBeUndefined();
+  expect(browserFacts.response.status).toBe(realResponse!.status);
+  expect(browserFacts.response.bytes).toBe(realResponse!.bytes);
+  expect(browserFacts.response.sha256).toBe(realResponse!.sha256);
+  expect(delivered).toBe(true);
+  expect(startRequests).toHaveLength(0);
+});
