@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { extractEngineeringSpecification } from "./engineering-specification.ts";
+import { prepareEngineeringSpecification } from "./functional-device-design.ts";
 import { hmiSignalKey, hmiSelectionsFromRoutes, hmiSelectionsForRequest, selectHmiSignals } from "./equipment-clustering.ts";
 
 test('explicit internal controller status overrides new ON defaults until a per-target choice', () => {
@@ -436,4 +438,30 @@ test('reviewed exact functional history adds non-automotive candidates and expos
   assert.ok(route.provenance.includes('reviewed'));
   assert.equal(buildEquipmentClusters([source, target], [], 'industrial_automation', [], [{ ...lesson, industry: 'automotive' }]).flatMap(c => c.functionalRoutes).length, 0);
   assert.ok(buildEquipmentClusters([source], [], 'industrial_automation', [], [lesson]).flatMap(c => c.functionalIssues).some(issue => issue.includes('PLC_B')));
+});
+
+
+test('original small wizard prompt keeps all five controller status roles target-bound in prepared UI defaults', () => {
+  const original = readFileSync(new URL('../../../../../backend/tests/fixtures/hmi_original_small_start_prompt.txt', import.meta.url), 'utf8');
+  const sourceOnly = extractEngineeringSpecification(original, { gateways: 1, ecus: 2, sensors: 1, actuators: 1 }, 'custom', false, { preview: true, sourceOnly: true });
+  const planned = prepareEngineeringSpecification(sourceOnly, original);
+  const clusters = buildEquipmentClusters(planned.chains, [{ id: 'can_fd', label: 'generic_networking · can_fd', count: 1 }], 'custom');
+  const route = clusters.flatMap(cluster => cluster.hmiRoutes).find(item => item.source === 'Motorsteuerung' && item.target === 'Anzeige');
+  assert.ok(route, 'the exact original small prompt must produce the confirmed Motorsteuerung → Anzeige route');
+  const defaults = hmiSelectionsForRequest([route], original, planned.chains);
+  const roles = new Set(['STATUS', 'HEALTH', 'QUALITY', 'ALIVECOUNTER', 'MODE']);
+  const expected = planned.chains.filter(chain => chain.hardware_name === 'Motorsteuerung'
+    && roles.has(String(chain.configuration?.generation_role))).map(chain => chain.signal_name || chain.signal_display_name);
+  assert.equal(expected.length, 5);
+  assert.ok(expected.every(signal => route.signals.includes(signal)));
+  assert.ok(expected.every(signal => defaults[hmiSignalKey(route, signal)] === false));
+  const savedRoute = { ...route, signals: [expected[0]], excluded_signals: expected.slice(1) };
+  const saved = hmiSelectionsFromRoutes([savedRoute]);
+  const currentEdit = { ...saved, [hmiSignalKey(route, expected[0])]: false };
+  const composedSaved = { ...defaults, ...saved };
+  const composedCurrent = { ...defaults, ...saved, ...currentEdit };
+  assert.equal(selectHmiSignals([route], composedSaved)[0].signals.includes(expected[0]), true);
+  assert.equal(selectHmiSignals([route], composedCurrent)[0].excluded_signals.includes(expected[0]), true);
+  const otherTarget = { ...route, target: 'System', path: ['Motorsteuerung', 'System'] };
+  assert.ok(expected.every(signal => selectHmiSignals([otherTarget], defaults)[0].signals.includes(signal)));
 });

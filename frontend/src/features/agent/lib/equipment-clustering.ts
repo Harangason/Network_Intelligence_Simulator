@@ -100,12 +100,23 @@ export function hmiSelectionsFromRoutes(routes: EquipmentHmiRoute[]): Record<str
 
 // New display defaults must still respect an explicitly internal controller state.
 // Saved per-target selections and subsequent switch edits take precedence.
-export function hmiSelectionsForRequest(routes: EquipmentHmiRoute[], text: string): Record<string, boolean> {
+const controllerStatusRoles = new Set(['STATUS', 'HEALTH', 'QUALITY', 'ALIVECOUNTER', 'MODE']);
+
+export function hmiSelectionsForRequest(routes: EquipmentHmiRoute[], text: string,
+  chains: readonly ExtractedEngineeringChain[] = []): Record<string, boolean> {
   const internalStatus = text.split(/[.!?\n]/).some(sentence =>
     /controller\s*status|controllerstatus/i.test(sentence) && /\bintern(?:al)?\b/i.test(sentence));
   if (!internalStatus) return {};
+  const byController = new Map<string, Set<string>>();
+  for (const chain of chains) {
+    if (!controllerStatusRoles.has(String(chain.configuration?.generation_role))) continue;
+    const signals = byController.get(chain.hardware_name) ?? new Set<string>();
+    signals.add(chain.signal_name || chain.signal_display_name);
+    byController.set(chain.hardware_name, signals);
+  }
   return Object.fromEntries(routes.flatMap(route => route.signals
-    .filter(signal => signal.toLocaleLowerCase('de') === `${route.source}Status`.toLocaleLowerCase('de'))
+    .filter(signal => byController.get(route.source)?.has(signal)
+      || signal.toLocaleLowerCase('de') === `${route.source}Status`.toLocaleLowerCase('de'))
     .map(signal => [hmiSignalKey(route, signal), false] as const)));
 }
 

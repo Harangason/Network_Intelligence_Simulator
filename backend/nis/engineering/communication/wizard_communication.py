@@ -12,23 +12,28 @@ VERSION = 2
 KINDS = ('HardwareNode', 'Function', 'Interface', 'HardwareNetworkInterface', 'Message', 'Signal')
 
 
-def hmi_message_choices(clusters, graph, route_field="hmi_routes"):
-    """Resolve explicit display switches to whole canonical messages, never guessed payloads."""
+def _hmi_message_choice_evidence(clusters, graph, route_field="hmi_routes", *, validate_enabled=True):
+    """Resolve the existing reviewed route syntax to canonical message/signal identities."""
     names = {str(node['name']).casefold(): str(key) for key, node in graph['HardwareNode'].items()}
-    signals = {}
+    name_counts = {}
+    for node in graph['HardwareNode'].values():
+        folded = str(node['name']).casefold()
+        name_counts[folded] = name_counts.get(folded, 0) + 1
+    aliases_by_message = {}
     for identifier, signal in graph.get('Signal', {}).items():
-        signals.setdefault(str(signal.get('message_id')), {})[str(identifier)] = {
+        aliases_by_message.setdefault(str(signal.get('message_id')), {})[str(identifier)] = {
             str(signal[field]).casefold() for field in ('name', 'display_name', 'signal_name') if signal.get(field)}
-    choices = {}
+    evidence = {}
     for cluster in clusters:
         for route in cluster.get(route_field) or []:
             if 'excluded_signals' not in route:
-                continue  # Older reviewed requests keep their original meaning.
+                continue
             enabled = {str(name).casefold() for name in route.get('signals') or []}
             disabled = {str(name).casefold() for name in route.get('excluded_signals') or []}
             if enabled & disabled:
                 raise ValueError('HMI-Auswahl enthält widersprüchliche Ein/Aus-Werte.')
-            source, target = names.get(str(route.get('source', '')).casefold()), names.get(str(route.get('target', '')).casefold())
+            source = names.get(str(route.get('source', '')).casefold())
+            target = names.get(str(route.get('target', '')).casefold())
             if not source or not target:
                 if enabled:
                     raise ValueError(f'HMI-Auswahl: {route.get("source")} → {route.get("target")} fehlt im Modell.')
@@ -43,25 +48,46 @@ def hmi_message_choices(clusters, graph, route_field="hmi_routes"):
                 contract = (message.get('configuration') or {}).get('communication_contract') or {}
                 if route_field == 'functional_routes' and contract.get('scope') != 'FUNCTION_OUTPUT':
                     continue
-                payload = signals.get(str(key), {})
-                selected = {signal_id for signal_id, aliases in payload.items() if enabled & aliases}
-                deselected = {signal_id for signal_id, aliases in payload.items() if disabled & aliases}
+                payload = aliases_by_message.get(str(key), {})
+                selected = {sid for sid, aliases in payload.items() if enabled & aliases}
+                deselected = {sid for sid, aliases in payload.items() if disabled & aliases}
                 if selected & deselected:
                     raise ValueError('HMI-Auswahl enthält widersprüchliche Ein/Aus-Werte für dieselbe Signalidentität.')
-                found.update(alias for signal_id in selected for alias in payload[signal_id] if alias in enabled)
+                found.update(alias for sid in selected for alias in payload[sid] if alias in enabled)
                 if route_field == 'functional_routes' and not selected and not deselected:
-                    continue  # An unrelated authored frame retains its existing consumers.
-                if (selected and (deselected or (route_field == 'functional_routes' and set(payload) - selected))
+                    continue
+                if ((selected and (deselected or (route_field == 'functional_routes' and set(payload) - selected)))
                         or (route_field == 'functional_routes' and deselected and set(payload) - deselected)):
                     raise ValueError(f'{message["name"]}: Ein- und ausgeschaltete HMI-Werte teilen eine Nachricht. Für die Auswahl ist eine eigene Nachricht mit expliziter Kodierung erforderlich.')
-                choice = bool(selected)
                 pair = (str(key), target)
-                if pair in choices and choices[pair] != choice:
-                    raise ValueError(f'{message["name"]}: widersprüchliche HMI-Auswahl für {route.get("target")}.')
-                choices[pair] = choice
-            if enabled - found:
+                choice = bool(selected)
+                if pair in evidence and evidence[pair]['enabled'] != choice:
+                    raise ValueError(f'{message["name"]}: widersprüchliche HMI-Auswahl für {route.get("target")}.' )
+                prior = evidence.get(pair)
+                ambiguous = bool(prior and (prior['selected_signal_ids'] != selected or prior['deselected_signal_ids'] != deselected))
+                name_ambiguous = (name_counts.get(str(route.get('source', '')).casefold(), 0) != 1
+                    or name_counts.get(str(route.get('target', '')).casefold(), 0) != 1)
+                evidence[pair] = {'enabled': choice, 'producer_id': producer, 'message_id': str(key),
+                    'target_id': target, 'selected_signal_ids': set(selected),
+                    'deselected_signal_ids': set(deselected), 'selected_aliases': set(enabled),
+                    'deselected_aliases': set(disabled),
+                    'ambiguous': name_ambiguous or ambiguous or bool(prior and prior.get('ambiguous'))}
+            if validate_enabled and enabled - found:
                 raise ValueError('HMI-Auswahl: eingeschaltete Signale fehlen am Quell-Controller: ' + ', '.join(sorted(enabled - found)))
-    return choices
+    return evidence
+
+
+def hmi_message_choice_evidence(prompt, graph):
+    """Return canonical evidence from the same reviewed graph embedded in the effective prompt."""
+    match = re.search(r'^- Systemcluster-Graph:\s*(\[[^\r\n]*\])', prompt or '', re.M)
+    if not match:
+        return {}
+    return _hmi_message_choice_evidence(json.loads(match.group(1)), graph, validate_enabled=False)
+
+
+def hmi_message_choices(clusters, graph, route_field="hmi_routes"):
+    """Resolve explicit display switches to whole canonical messages, never guessed payloads."""
+    return {pair: item['enabled'] for pair, item in _hmi_message_choice_evidence(clusters, graph, route_field).items()}
 
 
 def communication_plan(prompt, graph):

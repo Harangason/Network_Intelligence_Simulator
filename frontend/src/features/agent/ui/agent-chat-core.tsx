@@ -2196,7 +2196,7 @@ export function EngineeringAgentWizard({
       selected,
       tree: controllers,
       unassigned,
-      hmi_routes: selectHmiSignals(cluster.hmiRoutes, { ...hmiSelectionsForRequest(cluster.hmiRoutes, commandSource), ...savedHmiSelections, ...edit?.hmiSignals }).map((route) => ({
+      hmi_routes: selectHmiSignals(cluster.hmiRoutes, { ...hmiSelectionsForRequest(cluster.hmiRoutes, commandSource, plannedEquipment.chains), ...savedHmiSelections, ...edit?.hmiSignals }).map((route) => ({
         ...route,
         path: [route.source, network.label, "Gateway", route.target],
       })),

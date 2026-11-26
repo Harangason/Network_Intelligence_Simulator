@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.1.0 – 2026-11-25
+## 1.1.0 – 2026-11-26
+- HMI-Statuswerte bleiben bei expliziter interner Auswahl standardmäßig intern; bestätigte HMI-Teilrouten erhalten getrennte Statusnachrichten.
+- Lokale Referenz-Tokenzählung unterstützt den freigegebenen Adapterport 11436 mit bestehender Hostbindung.
 - NIS nutzt den EIP-Ollama-Adapter auf Port 11436 fuer Windows und Docker; ein eigener Ollama-Ersatzstart ist gesperrt.
 - Erreichbare externe Engineering-Datenbanken benötigen keine lokale Compose-Datei; bei Docker-Betrieb bleibt die Compose-Ursprungsprüfung erhalten.
 - Wizard zeigt den aktuellen Entwurf mit Quellenbelegen und offenen Kommunikationsbindungen.

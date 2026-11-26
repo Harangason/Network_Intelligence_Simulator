@@ -111,3 +111,76 @@ def test_explicit_safety_actuator_encoding_generates_command_and_feedback():
     feedback = next(c['data'] for c in changes if c['object_type'] == 'Signal' and c['data']['message_id'] == '$feedback')
     assert command['length_bits'] == 1 and command['data']['default_value'] == 'RUN'
     assert feedback['semantic']['semantic_type'] == 'STATE'
+
+
+def _hmi_status_partition_fixture(*, status_length=4, target_b_on=False):
+    import json
+    from backend.nis.engineering.communication.device_communication import complete_new_actuator_messages
+    node = {'id': 'ecu', 'name': 'ECU', 'device_type': 'ECU', 'device_class': 4}
+    existing = {
+        'HardwareNode': [node, {'id': 'hmi-a', 'name': 'HMI A', 'device_type': 'ECU'},
+                         {'id': 'hmi-b', 'name': 'HMI B', 'device_type': 'ECU'}],
+        'Function': [],
+        'Interface': [{'id': 'status-if', 'hardware_node_id': 'ecu'}],
+        'Message': [{'id': 'status-msg', 'name': 'ECU Status', 'interface_id': 'status-if', 'dlc': 1, 'configuration': {'transport_unit': {'producer_ref': 'ecu'}}}],
+        'Signal': [{'id': 'status-sig', 'name': 'ECUStatus', 'message_id': 'status-msg', 'start_bit': 0,
+            'length_bits': status_length, 'data_type': 'unsigned', 'factor': 1, 'unit': 'code', 'min_value': 0, 'max_value': 15,
+            'semantic': {'semantic_type': 'STATE', 'meaning': 'Betriebszustand'},
+            'data': {'enum_values': {'OFF': 0, 'INIT': 1, 'READY': 2, 'ACTIVE': 3, 'DEGRADED': 4, 'ERROR': 5},
+                     'default_value': 'OFF', 'invalid_value': 15, 'reserved_values': list(range(6, 15))},
+            'configuration': {'generation_role': 'DEVICE_STATUS'}}],
+    }
+    changes = [
+        {'object_type': 'Interface', 'local_ref': 'out-if', 'data': {'hardware_node_id': 'ecu'}},
+        {'object_type': 'Message', 'local_ref': 'out-msg', 'data': {'id': '$out-msg', 'name': 'ECU Measurements', 'interface_id': '$out-if', 'dlc': 2,
+            'configuration': {'transport_unit': {'producer_ref': 'ecu', 'consumer_refs': ['hmi-a', 'hmi-b']}}}},
+        {'object_type': 'Signal', 'local_ref': 'rpm', 'data': {'id': '$rpm', 'name': 'RPM', 'message_id': '$out-msg', 'start_bit': 0, 'length_bits': 8}},
+    ]
+    route_a = {'source': 'ECU', 'target': 'HMI A', 'signals': ['RPM'], 'excluded_signals': ['ECUStatus']}
+    route_b = {'source': 'ECU', 'target': 'HMI B', 'signals': ['RPM'] + (['ECUStatus'] if target_b_on else []),
+               'excluded_signals': [] if target_b_on else ['ECUStatus']}
+    prompt = '- Systemcluster-Graph: ' + json.dumps([{'hmi_routes': [route_a, route_b]}])
+    return complete_new_actuator_messages, changes, existing, prompt
+
+
+def test_hmi_partition_skips_only_exact_separate_typed_status_and_keeps_multi_target_meaning():
+    complete, changes, existing, prompt = _hmi_status_partition_fixture(target_b_on=True)
+    complete(changes, existing, prompt=prompt)
+    assert not any(c['object_type'] == 'Signal' and c['data'].get('name') == 'ECUStatus'
+                   and c['data'].get('message_id') == '$out-msg' for c in changes)
+    # HMI A explicitly excludes the separately retained status; HMI B explicitly selects it.
+    from backend.nis.engineering.communication.wizard_communication import hmi_message_choice_evidence
+    graph = {kind: {str(row.get('id') or '$' + row.get('local_ref', '')): row for row in rows}
+             for kind, rows in existing.items()}
+    for change in changes:
+        if change['object_type'] in graph:
+            key = str(change.get('object_id') or '$' + change['local_ref'])
+            graph[change['object_type']][key] = {**graph[change['object_type']].get(key, {}), **change['data']}
+    evidence = hmi_message_choice_evidence(prompt, graph)
+    assert evidence[('status-msg', 'hmi-a')]['enabled'] is False
+    assert evidence[('status-msg', 'hmi-b')]['enabled'] is True
+
+
+def test_hmi_status_exception_fails_closed_for_wrong_encoding_and_without_prompt():
+    complete, changes, existing, prompt = _hmi_status_partition_fixture(status_length=3)
+    complete(changes, existing, prompt=prompt)
+    assert any(c['object_type'] == 'Signal' and c['data'].get('name') == 'ECUStatus'
+               and c['data'].get('message_id') == '$out-msg' for c in changes)
+    complete, changes, existing, _prompt = _hmi_status_partition_fixture()
+    complete(changes, existing)
+    assert any(c['object_type'] == 'Signal' and c['data'].get('name') == 'ECUStatus'
+               and c['data'].get('message_id') == '$out-msg' for c in changes)
+
+
+def test_actual_prompt_completion_then_strict_adapter_keeps_hmi_partition():
+    import json
+    from backend.nis.engineering.communication.device_communication import complete_new_actuator_messages
+    from backend.nis.engineering.communication.wizard_communication import attach_new_message_contracts
+    complete, changes, existing, prompt = _hmi_status_partition_fixture(target_b_on=True)
+    complete(changes, existing, prompt=prompt)
+    existing_rows = {kind: list(rows) for kind, rows in existing.items()}
+    attach_new_message_contracts(prompt, changes, existing_rows)
+    output = next(c['data'] for c in changes if c['object_type'] == 'Message' and c['local_ref'] == 'out-msg')
+    assert output['configuration']['communication_contract']['producer_ref'] == 'ecu'
+    assert not any(c['object_type'] == 'Signal' and c['data'].get('name') == 'ECUStatus'
+                   and c['data'].get('message_id') == '$out-msg' for c in changes)

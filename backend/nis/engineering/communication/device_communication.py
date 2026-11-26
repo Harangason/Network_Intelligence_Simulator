@@ -98,13 +98,87 @@ def actuator_command_template(node):
     return None
 
 
-def complete_new_actuator_messages(changes, existing, command_definitions=None):
+def _canonical_status_payload(signal, producer_id):
+    config = signal.get('configuration') or {}
+    semantic = signal.get('semantic') or {}
+    data = signal.get('data') or {}
+    enums = data.get('enum_values') or {}
+    invalid_plural = _status_code_set(data, 'invalid_values', 'invalid_value')
+    reserved_plural = _status_code_set(data, 'reserved_values', 'reserved_value')
+    if ('invalid_values' in data and 'invalid_value' in data
+            and _status_code_set(data, 'invalid_values', 'invalid_value') != _status_code_set({'invalid_value': data['invalid_value']}, 'invalid_values', 'invalid_value')):
+        return False
+    if ('reserved_values' in data and 'reserved_value' in data
+            and _status_code_set(data, 'reserved_values', 'reserved_value') != _status_code_set({'reserved_value': data['reserved_value']}, 'reserved_values', 'reserved_value')):
+        return False
+    return (config.get('generation_role') in {'STATUS', 'DEVICE_STATUS'}
+        and semantic.get('semantic_type') == 'STATE'
+        and signal.get('length_bits') == 4 and signal.get('data_type') == 'unsigned'
+        and signal.get('factor') == 1 and signal.get('unit') == 'code'
+        and signal.get('min_value') == 0 and signal.get('max_value') == 15
+        and enums == ECU_STATES and data.get('default_value') == 'OFF'
+        and invalid_plural == {15}
+        and reserved_plural == set(range(6, 15))
+        and signal.get('start_bit') == 0
+        and bool(producer_id))
+
+
+def _status_code_set(data, plural, singular):
+    values = data.get(plural, data.get(singular, []))
+    if values is None:
+        return set()
+    if not isinstance(values, (list, tuple, set)):
+        values = [values]
+    return set(values)
+
+
+def _confirmed_hmi_status_partition(candidate, message_ref, transport, owner, graph, evidence):
+    """Require exact selected-payload/OFF-status proof for this producer and target."""
+    producer = str(transport.get('producer_ref') or '')
+    selected_targets = [item for (mid, _), item in evidence.items()
+        if mid == message_ref and item['producer_id'] == producer and item['selected_signal_ids'] and not item.get('ambiguous')]
+    if not selected_targets:
+        return False
+    name = str(candidate['name']).casefold()
+    status_by_message = {}
+    for sid, signal in graph.get('Signal', {}).items():
+        if str(signal.get('name', '')).casefold() != name:
+            continue
+        mid = str(signal.get('message_id') or '')
+        message = graph.get('Message', {}).get(mid)
+        if not message:
+            continue
+        interface = graph.get('Interface', {}).get(str(message.get('interface_id')), {})
+        function = graph.get('Function', {}).get(str(interface.get('function_id')), {})
+        signal_producer = str(interface.get('hardware_node_id') or function.get('hardware_node_id') or '')
+        if signal_producer != producer or not _canonical_status_payload(signal, producer):
+            continue
+        status_by_message.setdefault(mid, set()).add(str(sid))
+    for current_proof in selected_targets:
+        target = current_proof['target_id']
+        # Only an explicit OFF selection for this exact target can suppress this target's companion.
+        if name not in current_proof['deselected_aliases']:
+            continue
+        separate = []
+        for (mid, proof_target), proof in evidence.items():
+            if proof_target != target or proof['producer_id'] != producer or mid == message_ref or proof.get('ambiguous'):
+                continue
+            exact = status_by_message.get(mid, set()) & proof['deselected_signal_ids']
+            if exact:
+                separate.extend((mid, sid) for sid in exact)
+        if len(set(separate)) == 1:
+            return True
+    return False
+
+def complete_new_actuator_messages(changes, existing, command_definitions=None, *, prompt=None):
     """Complete new generic simulation templates; existing definitions are immutable here."""
     graph = {kind: {str(row['id']): row for row in rows} for kind, rows in existing.items()}
     for change in changes:
         if change.get('action', 'CREATE') == 'CREATE' and change['object_type'] in graph:
             key = '$' + change['local_ref']
             graph[change['object_type']][key] = {**change['data'], 'id': key}
+    from backend.nis.engineering.communication.wizard_communication import hmi_message_choice_evidence
+    hmi_evidence = hmi_message_choice_evidence(prompt, graph) if prompt else {}
     for change in list(changes):
         if change['object_type'] != 'Message' or change.get('action', 'CREATE') != 'CREATE':
             continue
@@ -132,10 +206,12 @@ def complete_new_actuator_messages(changes, existing, command_definitions=None):
         # different meanings and make a partial TX/RX choice impossible.
         function_output = ((message.get('configuration') or {}).get('communication_contract') or {}).get('scope') == 'FUNCTION_OUTPUT'
         if not command and not function_output and int(owner.get('device_class') or 0) >= 2 and not any(str(s.get('name', '')).endswith(('Status', 'State')) for s in current):
-            candidates.append({'name': owner['name'] + 'Status', 'length_bits': 4, 'data_type': 'unsigned',
+            status_candidate = {'name': owner['name'] + 'Status', 'length_bits': 4, 'data_type': 'unsigned',
                 'factor': 1, 'unit': 'code', 'min_value': 0, 'max_value': 15,
                 'semantic': {'semantic_type': 'STATE', 'meaning': 'Betriebszustand'},
-                'data': {'enum_values': ECU_STATES, 'default_value': 'OFF', 'invalid_values': [15], 'reserved_values': list(range(6, 15))}})
+                'data': {'enum_values': ECU_STATES, 'default_value': 'OFF', 'invalid_values': [15], 'reserved_values': list(range(6, 15))}}
+            if not _confirmed_hmi_status_partition(status_candidate, ref, transport, owner, graph, hmi_evidence):
+                candidates.append(status_candidate)
         for candidate in candidates:
             if any(s.get('name') == candidate['name'] for s in current):
                 continue

@@ -94,13 +94,14 @@ def transport_for(messages, tokens, corrupt=None):
     return httpx.MockTransport(handle), proof
 
 
+@pytest.mark.parametrize('endpoint', ['http://127.0.0.1:11434/api/chat', 'http://host.docker.internal:11436/api/chat'])
 @pytest.mark.parametrize('tokens,allowed', [(120832, True), (120833, False)])
-def test_exact_count_boundary_keeps_all_reserves_and_full_source(tokens, allowed):
+def test_exact_count_boundary_keeps_all_reserves_and_full_source(endpoint, tokens, allowed):
     messages = [{'role': 'user', 'content': 'Complete source µ\n' * 10000}]
     async def run():
         transport, proof = transport_for(messages, tokens)
         async with httpx.AsyncClient(transport=transport) as client:
-            budget = module().ReferenceTokenBudget(client, 'http://127.0.0.1:11434/api/chat', 'test:small', 131072)
+            budget = module().ReferenceTokenBudget(client, endpoint, 'test:small', 131072)
             if allowed:
                 assert await budget.admit(messages) == 131072
                 await budget.verify_response(messages, {'model': 'test:small', 'prompt_eval_count': tokens})
@@ -264,3 +265,20 @@ def test_llama_missing_loaded_identity_never_renders_or_loads_model(monkeypatch,
             with pytest.raises(ValueError, match='keine Quelle gekürzt'):
                 await budget.admit([{'role': 'user', 'content': 'Complete source\n' * 10000}])
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('endpoint,bridge', [
+    ('http://127.0.0.1:11435/api/chat', 'http://127.0.0.1:11435/tokenize-chat'),
+    ('http://remote.example:11436/api/chat', 'http://remote.example:11436/tokenize-chat'),
+    ('http://host.docker.internal:11436/api/chat', 'http://127.0.0.1:13502/tokenize-chat'),
+])
+def test_tokenizer_adapter_rejects_wrong_port_remote_host_and_bridge_host(endpoint, bridge):
+    budget = module().ReferenceTokenBudget(None, endpoint, 'test:small', 131072, bridge_url=bridge)
+    assert budget.available is False
+
+
+def test_tokenizer_adapter_uses_explicit_local_11436_destination():
+    budget = module().ReferenceTokenBudget(None, 'http://host.docker.internal:11436/api/chat', 'test:small', 131072)
+    assert budget.available is True
+    assert budget.api_root == 'http://host.docker.internal:11436'
+    assert budget.bridge_url == 'http://host.docker.internal:13502/tokenize-chat'

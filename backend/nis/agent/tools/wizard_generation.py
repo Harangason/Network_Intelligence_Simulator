@@ -61,7 +61,7 @@ _TOPOLOGY_BUS_BY_PROTOCOL = {
     'SOMEIP': 'automotive_ethernet',
 }
 
-MODEL_GENERATOR_VERSION = 'wizard-model-v29-source-communication-guard'
+MODEL_GENERATOR_VERSION = 'wizard-model-v30-hmi-partition-status-completion'
 ROUTING_GENERATOR_VERSION = 'wizard-routing-v11-confirmed-recipients-only'
 
 _CONTROLLER_DEVICE_TYPES = {
@@ -1804,7 +1804,7 @@ def generate(arguments: dict, *, source_evidence: list[dict] | None = None) -> d
     from backend.nis.engineering.communication.device_communication import complete_new_actuator_messages
     command_definitions = _confirmed_actuator_commands(arguments['prompt'])
     if not reference:
-        complete_new_actuator_messages(changes, existing, command_definitions)
+        complete_new_actuator_messages(changes, existing, command_definitions, prompt=arguments['prompt'])
     # Persist the confirmed graph as identity references, independently of the
     # physical routing derived later. Never replace an explicit existing edit.
     hardware_changes = {"$" + change["local_ref"]: change for change in changes if change["object_type"] == "HardwareNode"}

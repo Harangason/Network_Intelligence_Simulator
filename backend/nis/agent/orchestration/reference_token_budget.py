@@ -125,7 +125,7 @@ class ReferenceTokenBudget:
         bridge = urlsplit(self.bridge_url)
         self.available = (base.scheme == bridge.scheme == 'http'
             and base.hostname in {'127.0.0.1', 'localhost', 'host.docker.internal'}
-            and base.port == 11434 and bridge.hostname == base.hostname
+            and base.port in {11434, 11436} and bridge.hostname == base.hostname
             and bridge.path == '/tokenize-chat' and not bridge.query
             and not bridge.username and not base.username)
         self.proofs = {}

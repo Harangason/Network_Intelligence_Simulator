@@ -1453,3 +1453,20 @@ def test_atomic_functions_never_reuse_a_combined_list_function_or_another_subjec
         fact = {'name': subject + ' [0123456789]', 'source_quote': combined['source_quote']}
         assert not wizard_generation._reviewed_function_reuse_matches(fact, combined, shared_citation=True)
         assert wizard_generation._reviewed_function_reuse_matches(fact, perception, shared_citation=True) is (subject == 'Perception')
+
+
+def test_v29_proposal_is_not_reused_but_identical_v30_retry_is_reused(monkeypatch):
+    prompt, existing, state = 'confirmed prompt', {'HardwareNode': []}, {}
+    monkeypatch.setattr(wizard_generation, 'current_project_id', lambda: 'proposal-version-test')
+    old_identity = wizard_generation._proposal_identity('engineering_model', prompt, existing, state,
+        'wizard-model-v29-source-communication-guard')
+    current_identity = wizard_generation._proposal_identity('engineering_model', prompt, existing, state,
+        wizard_generation.MODEL_GENERATOR_VERSION)
+    old_proposal = {'proposal_type': 'WIZARD_ENGINEERING_MODEL', 'proposal_id': 'old-v29',
+        'evidence': [old_identity], 'engineering_contract': {'status': 'PROPOSED'}}
+    current_proposal = {'proposal_type': 'WIZARD_ENGINEERING_MODEL', 'proposal_id': 'current-v30',
+        'evidence': [current_identity], 'engineering_contract': {'status': 'PROPOSED'}}
+    monkeypatch.setattr(wizard_generation.proposal_service, 'envelope', lambda proposal: proposal)
+    assert wizard_generation.MODEL_GENERATOR_VERSION == 'wizard-model-v30-hmi-partition-status-completion'
+    assert wizard_generation._reusable_proposal('WIZARD_ENGINEERING_MODEL', current_identity, [old_proposal]) is None
+    assert wizard_generation._reusable_proposal('WIZARD_ENGINEERING_MODEL', current_identity, [current_proposal]) is current_proposal
