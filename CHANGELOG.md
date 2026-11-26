@@ -1,6 +1,10 @@
 # Changelog
 
-## 1.1.0 – 2026-11-26
+## 1.1.0 – 2026-11-27
+- START-Wiederholungen behalten den vollständigen ursprünglichen Auftrag; Projekt- und Moduswechsel verwerfen verspätete UI-Aktivierungen. Quellenplanung pausiert bei Texteingabe; Geräteangaben folgen dem Parservertrag.
+- Wizard zeigt einen gestarteten Auftrag erst nach bestätigtem START; Wiederholungen erhalten ihre Lauf- und Operationskennung.
+- Optionales Zuordnungslernen blockiert den Start nicht; ein Lernfehler verlangt keine erneute Gerätezuordnung.
+- Eindeutige mehrzeilige Geräteangaben bleiben deterministisch; Quellenplanung ist auch von der Statusübersicht aus erreichbar.
 - HMI-Statuswerte bleiben bei expliziter interner Auswahl standardmäßig intern; bestätigte HMI-Teilrouten erhalten getrennte Statusnachrichten.
 - Lokale Referenz-Tokenzählung unterstützt den freigegebenen Adapterport 11436 mit bestehender Hostbindung.
 - NIS nutzt den EIP-Ollama-Adapter auf Port 11436 fuer Windows und Docker; ein eigener Ollama-Ersatzstart ist gesperrt.
@@ -9,6 +13,7 @@
 - Schnellere Schrittwechsel bleiben bei verzögertem Speichern der Projektbezeichnung bei der zuletzt gewählten Rückfrage.
 - Der Technologiekatalog-Status verschiebt die Wizard-Schrittnavigation während des Ladens nicht mehr.
 - Die Auftragsübersicht bleibt während automatischer Quellenanalyse erreichbar; der Start bleibt bis zum Abschluss gesperrt.
+- Verspätete START-Antworten lösen den Busy-Zustand nur für ihren eigenen Versuch.
 
 Alle ausgelieferten Änderungen am NIS (Network Simulator). Neueste Version oben.
 

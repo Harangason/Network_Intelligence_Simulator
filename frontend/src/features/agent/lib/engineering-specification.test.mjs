@@ -380,7 +380,7 @@ test("confirmed graph may exceed targets declared as minimum scope for system co
   );
 });
 
-import { applyConfirmedClusterGraph, canonicalCommunicationSystem, defaultNetworkArchitectureMode, normalizeHardwareName, engineeringDomainEvidence, expandEngineeringSignalModel, extractCommunicationSystemCounts, extractCommunicationSystems, extractEngineeringSpecification, extractEngineeringTargetCounts, extractNetworkArchitectureMode, isEngineeringAnalysisWorkRequest, isEngineeringControllerDevice, isEngineeringReviewRequest, isStructuredEngineeringSpecification, packEngineeringChains } from "./engineering-specification.ts";
+import { applyConfirmedClusterGraph, canonicalCommunicationSystem, defaultNetworkArchitectureMode, normalizeHardwareName, engineeringDomainEvidence, expandEngineeringSignalModel, extractCommunicationSystemCounts, extractCommunicationSystems, extractEngineeringSpecification, extractEngineeringTargetCounts, extractNetworkArchitectureMode, isEngineeringAnalysisWorkRequest, isEngineeringControllerDevice, isEngineeringReviewRequest, isStructuredEngineeringSpecification, packEngineeringChains, wizardDocumentAnalysisRequired } from "./engineering-specification.ts";
 
 test("technology selection ignores negated transports and keeps the positively named bus", () => {
   assert.deepEqual(extractCommunicationSystems("Das Projekt nutzt I2C-Verbindungen, nicht CAN."), ["I2C"]);
@@ -1954,4 +1954,33 @@ test('separate source count groups retain their combined required scope without 
   assert.equal(preview.targetCounts.sensors,5);
   assert.deepEqual(preview.chains,[]);
   assert.equal(preview.sourcePlanningRequired,true);
+});
+
+
+test('document-analysis exemption uses the same complete declaration grammar as hardware extraction', () => {
+  const declarations = [
+    'Controller: Control1',
+    'Sensor: "Temperaturfühler A"',
+    "Aktor: 'Pumpe_1'",
+    'Gateway: „Zentrale Steuerung“',
+    'PLC: PLC_A',
+  ];
+  const literal = declarations.join('\n');
+  assert.equal(wizardDocumentAnalysisRequired(literal, 0, false), false);
+  const spec = extractEngineeringSpecification(literal, {}, 'industrial_automation', false, { preview: true });
+  for (const name of ['Control1', 'Temperaturfühler A', 'Pumpe_1', 'Zentrale Steuerung', 'PLC_A'])
+    assert.ok(spec.chains.some(chain => chain.hardware_name === name), name);
+  assert.equal(wizardDocumentAnalysisRequired(literal + '\n- Geräteanschlüsse: {"PLC_A":"EtherCAT"}', 0, false), false);
+  assert.equal(wizardDocumentAnalysisRequired(literal, 1, false), true);
+  assert.equal(wizardDocumentAnalysisRequired(literal, 0, true), true);
+});
+
+test('digit-leading names, reserved prose, and extra requirements cannot use the literal-list exemption', () => {
+  const valid = 'Controller: Control1\nSensor: Temperature1';
+  for (const line of ['Sensor: 123', 'Sensor: und', 'Sensor: Temperature1 und Pressure1',
+    'Sensor: Temperature1. Funktion: Regelung', 'Zusätzliche Anforderung: Sensoren müssen verfügbar sein.',
+    'Bus: CAN-FD', 'Unbekannter Teilnehmer: Device1', 'Kein Sensor: Temperature1',
+    'Anforderung Sensor: Temperature1', 'Unbekanntes Label Sensor: Temperature1']) {
+    assert.equal(wizardDocumentAnalysisRequired(valid + '\n' + line, 0, false), true, line);
+  }
 });

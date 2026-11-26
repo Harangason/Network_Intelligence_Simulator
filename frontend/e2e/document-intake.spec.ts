@@ -950,3 +950,82 @@ Klima 1 s`;
   expect(delivered).toBe(true);
   expect(startRequests).toHaveLength(0);
 });
+test('source planning timer respects task focus after accepted source findings @document-focus @source-plan', async ({ page }) => {
+  // Controlled read-only interpretation and a failed planner request; no native/model-write claim.
+  await page.clock.install({ time: new Date('2026-11-27T00:00:00Z') });
+  const source = '# Quellenanforderungen\n2 Controller\n2 Sensoren\n2 Aktoren\n1 Gateway\nMotorregelung\nKarosseriesteuerung';
+  const facts = [
+    ['2 Controller','INSTANCE','CONTROLLER',2], ['2 Sensoren','INSTANCE','SENSOR',2],
+    ['2 Aktoren','INSTANCE','ACTUATOR',2], ['1 Gateway','INSTANCE','GATEWAY',1],
+    ['Motorregelung','FUNCTION','OTHER',null], ['Karosseriesteuerung','FUNCTION','OTHER',null],
+  ].map(([name,kind,role,quantity]) => ({name,kind,role,quantity,source_quote:name,source_context:[]}));
+  let analyses = 0;
+  const plans: { mode: string; prompt: string }[] = [];
+  await page.route('**/api/engineering/agent/document-intake', async route => {
+    analyses++;
+    const request = route.request().postDataJSON();
+    await route.fulfill({ json: { success: true, data: { status: 'REVIEW_REQUIRED', source_complete: true,
+      canonical_writes: false, source_name: request.source_name,
+      source_sha256: createHash('sha256').update(request.source).digest('hex'),
+      source_request_id: request.source_request_id, source_chars: Array.from(request.source).length,
+      model: 'contract-fixture', interpretation: { summary: 'Geprüfte Mengen und Funktionen',
+        components: facts, technologies: [], proposed_task: 'Originalquelle verwenden.',
+        assumptions: [], open_questions: [] } } } });
+  });
+  await page.route('**/api/engineering/agent/document-reference-design', async route => {
+    const request = route.request().postDataJSON();
+    plans.push({ mode: request.mode, prompt: request.prompt });
+    await route.fulfill({ status: 422, contentType: 'application/json',
+      body: JSON.stringify({ success: false, error: 'Kontrollierte Quellenplanung bleibt ungeklärt.' }) });
+  });
+  await page.goto('/studio/engineering?assistant=project&project=nis-e2e-source-plan-focus-' + randomUUID());
+  const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
+  await expect(dialog).toBeVisible();
+  // Load naturally, then pause before entering source; no wall-time race with the 700 ms timer.
+  await page.clock.pauseAt(new Date('2026-11-27T00:10:00Z'));
+  await dialog.locator('#engineering-project-name').fill('Quellenplan Fokusprüfung');
+  const description = dialog.getByLabel('Projektbeschreibung', { exact: true });
+  const notes = dialog.getByLabel('Weitere Hinweise', { exact: true });
+  await description.fill(source);
+  await dialog.getByRole('button', { name: '4', exact: true }).click();
+  await expect(dialog.getByTitle('Geräteumfang', { exact: true })).toHaveClass(/active/);
+  await expect(dialog.getByRole('group', { name: 'Geräteumfang prüfen', exact: true })).toBeVisible();
+  await page.clock.runFor(700);
+  await expect(dialog.getByText('Geprüfte Mengen und Funktionen', { exact: true })).toBeVisible();
+  expect(analyses).toBe(1);
+  await dialog.getByRole('button', { name: 'Geprüfte Dokumentangaben übernehmen', exact: true }).click();
+  const mismatch = dialog.getByRole('button', { name: 'Custom / Proprietary bewusst beibehalten', exact: true });
+  if (await mismatch.count()) await mismatch.click();
+  const sourcePlan = dialog.getByRole('region', { name: 'Geräteplan aus Originalquelle', exact: true });
+  await expect(sourcePlan).toBeVisible();
+  await dialog.getByRole('button', { name: '1', exact: true }).click();
+  await description.focus();
+  await expect(description).toBeFocused();
+  await expect(description).toHaveValue(source);
+  await page.clock.runFor(1000);
+  expect(plans).toHaveLength(0);
+
+  await notes.focus();
+  await expect(notes).toBeFocused();
+  await expect(description).not.toBeFocused();
+  await page.clock.runFor(699);
+  expect(plans).toHaveLength(0);
+  await description.focus();
+  await expect(description).toBeFocused();
+  await page.clock.runFor(1000);
+  expect(plans).toHaveLength(0);
+
+  await notes.focus();
+  await expect(notes).toBeFocused();
+  await expect(description).not.toBeFocused();
+  await page.clock.runFor(699);
+  expect(plans).toHaveLength(0);
+  await page.clock.runFor(1);
+  await expect.poll(() => plans.length).toBe(1);
+  expect(plans[0].mode).toBe('REAL_PROJECT');
+  expect(plans[0].prompt).toContain(source);
+  await dialog.getByTitle('Geräteumfang', { exact: true }).click();
+  await expect(sourcePlan.getByRole('alert')).toContainText('Kontrollierte Quellenplanung bleibt ungeklärt.');
+  await expectIntakeStartReady(dialog, false);
+  expect(plans).toHaveLength(1);
+});

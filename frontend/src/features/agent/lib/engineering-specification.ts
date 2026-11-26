@@ -1,5 +1,5 @@
 import technologyProjection from '../../communication/lib/technology-projection.json' with { type: 'json' };
-import { documentInventoryTotal, documentDeviceQuestions, documentParticipantName, documentFactIdentity, documentSystemScope, readReviewedDocumentEquipment } from './document-clarification.ts';
+import { documentInventoryTotal, documentDeviceQuestions, documentParticipantName, documentFactIdentity, documentSystemScope, documentReviewSource, readReviewedDocumentEquipment } from './document-clarification.ts';
 import { industryTemplateLabel, industryTemplateProfile } from "./industry-templates/index.ts";
 import { conciseGeneratedName } from "../../engineering/lib/engineering-names.ts";
 import { automotiveFunctionOutputs } from "./industry-templates/automotive-functions.ts";
@@ -1518,6 +1518,17 @@ function declaredHardwareNames(line: string): Array<{ name: string; declaredType
     }
   }
   return result;
+}
+
+/** Literal role:name lines use the canonical hardware grammar; all other multiline text needs source analysis. */
+export function wizardDocumentAnalysisRequired(description: string, attachmentCount: number,
+  sourceReviewRequired: boolean): boolean {
+  if (attachmentCount > 0 || sourceReviewRequired) return true;
+  const source = documentReviewSource(description);
+  if (!/\r?\n/.test(source)) return false;
+  const lines = source.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const declaration = /^\s*(?:[-*]\s*)?(?:gateways?|ecus?|controllers?|sensor(?:en|s)?|aktor(?:en)?|aktuator(?:en)?|actuators?|plcs?|sps|steuerger(?:ä|ae)te?)\s*:\s*(?:"[^"\r\n]+"|„[^“\r\n]+“|'[^'\r\n]+'|[\p{L}][\p{L}\d_-]*)\s*\.?$/iu;
+  return !lines.length || !lines.every(line => declaration.test(line) && declaredHardwareNames(line).length === 1);
 }
 
 function requirementOnlyLine(line: string) {

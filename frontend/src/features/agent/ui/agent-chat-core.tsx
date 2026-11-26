@@ -4,6 +4,7 @@ import { DOCUMENT_EQUIPMENT_MARKER, documentSourceFunctionAssignments, documentF
 import type { AgentInput } from "@/features/agent/lib/agent-response";
 import { readConversation, type ConversationSnapshot } from '@/features/agent/lib/conversation-client';
 import { wizardContextForRequest, wizardConversationMatches, wizardQuestionFromConversation, wizardReceipt, wizardRequestRevision, wizardTargets, type WizardCommand } from '@/features/agent/lib/wizard-protocol';
+import { acceptWizardStart, retainWizardStartPacket, reuseWizardStartAttempt, wizardStartIntent, wizardStartLifecycleMatches, type WizardStartAttempt, type WizardStartLifecycle } from '@/features/agent/lib/wizard-start';
 import { readAssistantContext } from "@/features/agent/lib/assistant-context";
 import type { AssistantGraphState } from "@/shared/lib/index.ts";
 import type { ChatAttachment } from "@/features/agent/lib/chat-attachments";
@@ -39,8 +40,9 @@ import {
 import { uniqueMessagesById } from "@/features/agent/lib/agent-message-history";
 import { agentBuildProgressPercent, agentRunHasDurableOutcome, agentRunIsActive, agentReviewStep, readAgentRunStatus, resolveAgentRunStep, wizardCanReturnToQuestionnaire, wizardRunCanRetry, wizardRunNeedsAutomaticRecovery } from "@/features/agent/lib/agent-run-status";
 import { requestWizardCancellation } from "@/features/agent/lib/wizard-cancellation";
+import { traceWizardDiagnostic, wizardReadinessDiagnostic, wizardSourceFingerprint, writeWizardDiagnostic } from '@/features/agent/lib/wizard-diagnostics';
 import { parameterProgressTarget, parametersAreWorking, symbolicProgressAt, wizardAnalysisHeading } from "@/features/agent/lib/wizard-progress";
-import { canonicalCommunicationSystem, engineeringDomainEvidence, extractEngineeringSpecification, extractNetworkArchitectureMode, isEngineeringControllerDevice, type EngineeringHardwareCounts } from "@/features/agent/lib/engineering-specification";
+import { canonicalCommunicationSystem, engineeringDomainEvidence, extractEngineeringSpecification, extractNetworkArchitectureMode, isEngineeringControllerDevice, wizardDocumentAnalysisRequired, type EngineeringHardwareCounts } from "@/features/agent/lib/engineering-specification";
 import { engineeringDraftContents } from '@/features/agent/lib/engineering-draft';
 import { prepareEngineeringSpecification } from '@/features/agent/lib/functional-device-design';
 import { SENSOR_MEASUREMENTS, sensorMeasurement, selectSensorMeasurement, selectSensorMeasurements } from '@/features/agent/lib/sensor-measurements';
@@ -75,7 +77,7 @@ import { approveRoutes, listRoutes } from "@/features/routing/lib/routing-api";
 import { routingApprovalProgress } from "@/features/routing/lib/routing-approval";
 import type { EngineeringObject, EngineeringResource, RoutingEntry, Technology, TechnologyDomain } from "@/shared/api/types";
 import { DEFAULT_BUS_PARTICIPANT_LIMITS, busBranchCapacity } from "@/features/communication/lib/bus-settings";
-import { readActiveProjectId, withProjectParam, SETTINGS_EVENT } from "@/features/settings/lib/user-settings";
+import { compactProjectId, readActiveProjectId, withProjectParam, SETTINGS_EVENT } from "@/features/settings/lib/user-settings";
 import {
   defaultWizardTechnologyIds,
   normalizeEngineeringWizardSettings,
@@ -768,6 +770,15 @@ type AgentWizardContext = {
   };
 };
 
+type WizardStartPacket = {
+  text: string;
+  input?: AgentInput;
+  command: WizardCommand;
+  context: AgentWizardContext;
+  target: typeof wizardTargets[number];
+  runId: string;
+};
+
 function restoredWizardContext(value: unknown, projectId: string): AgentWizardContext | null {
   if (!value || typeof value !== "object") return null;
   const context = value as Record<string, unknown>;
@@ -923,7 +934,6 @@ type AgentPerformanceSample = {
   source: "windows-host" | "container-runtime";
 };
 
-type WizardDiagnosticCategory = "error" | "performance" | "question" | "workflow";
 
 const WORKFLOW_PROGRESS_BY_STATUS: Record<WorkflowStatus, number> = {
   EMPTY: 0,
@@ -1005,18 +1015,6 @@ function useSymbolicParameterProgress(runId: string, target: number, animate: bo
   }, [runId, target, animate]);
 
   return progress;
-}
-
-async function writeWizardDiagnostic(
-  category: WizardDiagnosticCategory,
-  context: { projectId: string; runId: string; step: string; event: string; details?: unknown },
-) {
-  const response = await fetch("/api/agent/diagnostics", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ category, ...context }),
-  });
-  if (!response.ok) throw new Error(`Diagnoseprotokoll konnte nicht geschrieben werden (${response.status}).`);
 }
 
 async function readWizardPerformance(projectId: string, runId: string, step: string) {
@@ -1468,6 +1466,26 @@ export function EngineeringAgentWizard({
   const acceptedOperationsRef = useRef(new Set<string>());
   const workflowEpochRef = useRef(0);
   const commandInFlightRef = useRef(false);
+  const startAttemptRef = useRef<WizardStartAttempt | null>(null);
+  const wizardStartLifecycleRef = useRef(0);
+  const startSubmissionSequenceRef = useRef(0);
+  useEffect(() => {
+    wizardStartLifecycleRef.current += 1;
+    const onSettingsChanged = (event: Event) => {
+      const nextProject = (event as CustomEvent<{ activeProject?: unknown }>).detail?.activeProject;
+      if (typeof nextProject === 'string' && compactProjectId(nextProject) !== compactProjectId(projectId)) wizardStartLifecycleRef.current += 1;
+    };
+    const onHistoryChanged = () => {
+      if (compactProjectId(readActiveProjectId()) !== compactProjectId(projectId)) wizardStartLifecycleRef.current += 1;
+    };
+    window.addEventListener(SETTINGS_EVENT, onSettingsChanged);
+    window.addEventListener('popstate', onHistoryChanged);
+    return () => {
+      window.removeEventListener(SETTINGS_EVENT, onSettingsChanged);
+      window.removeEventListener('popstate', onHistoryChanged);
+      wizardStartLifecycleRef.current += 1;
+    };
+  }, [projectId, mode]);
   const [learnedEquipmentAssignments, setLearnedEquipmentAssignments] = useState<EquipmentAssignmentLearningSuggestion[]>([]);
   const [assignmentLearningCorpusSize, setAssignmentLearningCorpusSize] = useState(0);
   const [assignmentLearningRevision, setAssignmentLearningRevision] = useState(0);
@@ -2283,8 +2301,8 @@ export function EngineeringAgentWizard({
   const questionnaireNavigationBusy = busy || submitting || referenceBusy || readingTaskAttachments || !wizardPreferencesReady || Boolean(wizardRestoreError);
   // Short structured commands already use the deterministic parser. Full text
   // documents and attachments use the existing local analysis once per source.
-  const documentAnalysisRequired = primaryFiles.length > 0 || Boolean(plannedEquipment.documentReviewRequired)
-    || /\r?\n/.test(documentReviewSource(taskText));
+  const documentAnalysisRequired = wizardDocumentAnalysisRequired(taskText, primaryFiles.length,
+    Boolean(plannedEquipment.documentReviewRequired));
   const documentAttemptKey = JSON.stringify([projectId, documentSourceIdentity]);
   useEffect(() => {
     if (phase !== 'questionnaire' || documentInputFocused || !documentAnalysisRequired || !taskReady || taskAttachmentError || effectiveBusy
@@ -2294,12 +2312,12 @@ export function EngineeringAgentWizard({
   }, [phase, documentInputFocused, documentAnalysisRequired, taskReady, taskAttachmentError, effectiveBusy, currentDocumentProposal,
     activeDocumentEquipment, documentAttemptKey]);
   useEffect(() => {
-    if (phase !== 'questionnaire' || questionnaireSteps[step]?.id !== 'equipment' || !activeDocumentEquipment || referenceExample
+    if (phase !== 'questionnaire' || documentInputFocused || !activeDocumentEquipment || referenceExample
         || !plannedEquipment.sourcePlanningRequired || effectiveBusy || !communicationSystemReady
         || (domainMismatch && !domainMismatchAccepted) || currentReference || sourcePlanAttemptRef.current === referenceSignature) return;
     const timer = window.setTimeout(() => { void referenceAction(false, 'REAL_PROJECT'); }, 700);
     return () => window.clearTimeout(timer);
-  }, [phase, step, questionnaireSteps, activeDocumentEquipment, referenceExample, plannedEquipment.sourcePlanningRequired,
+  }, [phase, documentInputFocused, activeDocumentEquipment, referenceExample, plannedEquipment.sourcePlanningRequired,
     effectiveBusy, communicationSystemReady, domainMismatch, domainMismatchAccepted, currentReference, referenceSignature]);
   const selectedArchitecture = architectureOption(networkArchitecture);
   const plannedNetworkConnections = plannedNetworkConnectionCount({
@@ -2380,7 +2398,7 @@ export function EngineeringAgentWizard({
     void recordEquipmentAssignmentLearning({ domain: previewDomain, source, records }, projectId).then(() => {
       setAssignmentLearningRevision(current => current + 1);
     }).catch((error) => {
-      setStatusError('Die Controller-Zuordnung ist im Entwurf erhalten, konnte aber nicht zum Lernen gespeichert werden. Bitte erneut zuordnen.');
+      setStatusError('Die Controller-Zuordnung bleibt im Entwurf erhalten. Nur das optionale Zuordnungslernen konnte nicht gespeichert werden; eine erneute Zuordnung ist nicht erforderlich.');
       void writeWizardDiagnostic("error", {
         projectId,
         runId,
@@ -2594,31 +2612,48 @@ export function EngineeringAgentWizard({
 
   async function sendWizardOperation(
     action: WizardCommand['action'], text: string, input?: AgentInput,
-    start?: { runId: string; context: AgentWizardContext; target: typeof wizardTargets[number] },
+    start?: { runId: string; context: AgentWizardContext; target: typeof wizardTargets[number]; attempt?: WizardStartAttempt },
     automatic = false,
   ) {
-    if (commandInFlightRef.current) return false;
+    if (commandInFlightRef.current) {
+      traceWizardDiagnostic('workflow', { projectId, runId: start?.runId ?? runId, step: 'command',
+        event: 'wizard-command-not-dispatched', details: { action, reason: 'command-in-flight' } });
+      return false;
+    }
     if (readActiveProjectId() !== projectId) throw new Error('Das Projekt wurde gewechselt. Diesen Auftrag im zugehörigen Projekt öffnen.');
     const activeRunId = start?.runId ?? runId;
     const revision = requestRevisionRef.current ?? wizardRequestRevision(workflow?.context, activeRunId);
     // A response may be lost after commit. Retrying the same intent retains its
     // original operation and revision even if a status poll saw the new revision.
-    const signature = JSON.stringify({ action, run: activeRunId, input, text: action !== 'CONTINUE' ? text : undefined, automatic });
-    const command = pendingCommandRef.current?.signature === signature ? pendingCommandRef.current.command : {
+    const requestSignature = JSON.stringify({ action, run: activeRunId, input, text: action !== 'CONTINUE' ? text : undefined, automatic });
+    const generatedContext = start ? { ...start.context, engineering_wizard_settings: {
+      project_name: start.context.project_name, model_type: start.context.model_type,
+      scope_ids: start.context.scope_ids, process_ids: start.context.process_ids,
+      bus_participant_limits: normalizeEngineeringWizardSettings(workflow?.context.engineering_wizard_settings).bus_participant_limits,
+    } } : undefined;
+    const candidateCommand = pendingCommandRef.current?.signature === requestSignature ? pendingCommandRef.current.command : {
       action, run_id: activeRunId, operation_id: crypto.randomUUID(),
       ...(action !== 'START' && revision ? { request_revision: revision } : {}),
-      ...(start ? { target: start.target, wizard_context: { ...start.context, engineering_wizard_settings: {
-        project_name: start.context.project_name, model_type: start.context.model_type,
-        scope_ids: start.context.scope_ids, process_ids: start.context.process_ids,
-        bus_participant_limits: normalizeEngineeringWizardSettings(workflow?.context.engineering_wizard_settings).bus_participant_limits,
-      } } } : {}),
+      ...(start ? { target: start.target, wizard_context: generatedContext } : {}),
       ...(automatic ? { automatic: true } : {}),
     } satisfies WizardCommand;
+    const candidatePacket: WizardStartPacket | undefined = action === 'START' && start?.attempt
+      ? { text, ...(input ? { input } : {}), command: candidateCommand, context: start.context, target: start.target, runId: activeRunId }
+      : undefined;
+    const packet = candidatePacket ? retainWizardStartPacket(start!.attempt!, candidatePacket) : undefined;
+    const command = packet?.command ?? candidateCommand;
+    const dispatchText = packet?.text ?? text;
+    const dispatchInput = packet?.input ?? input;
+    const signature = packet ? JSON.stringify({ action, packet }) : requestSignature;
     pendingCommandRef.current = { signature, command };
     commandInFlightRef.current = true;
     workflowEpochRef.current += 1;
+    const commandStartedAt = globalThis.performance.now();
+    const commandDiagnostic = { action, operation_id: command.operation_id, request_revision: command.request_revision ?? null };
+    traceWizardDiagnostic('workflow', { projectId, runId: activeRunId, step: 'command',
+      event: 'wizard-command-dispatched', details: commandDiagnostic });
     try {
-      await sendWizardMessage({ text }, { body: { wizard_command: command, ...(input ? { input } : {}) } });
+      await sendWizardMessage({ text: dispatchText }, { body: { wizard_command: command, ...(dispatchInput ? { input: dispatchInput } : {}) } });
       if (!acceptedOperationsRef.current.has(command.operation_id)) {
         // The SDK reports transport errors in state instead of rejecting its
         // promise. A lost response may still have committed this operation.
@@ -2642,8 +2677,18 @@ export function EngineeringAgentWizard({
         }
       }
       if (!acceptedOperationsRef.current.has(command.operation_id)) throw new Error('Der Server hat diese Änderung nicht bestätigt. Ihre Eingabe bleibt erhalten; aktuellen Stand prüfen und erneut versuchen.');
+      traceWizardDiagnostic('workflow', { projectId, runId: activeRunId, step: 'command',
+        event: 'wizard-command-accepted', details: { ...commandDiagnostic, accepted_revision: requestRevisionRef.current ?? null,
+          elapsed_ms: Math.round(globalThis.performance.now() - commandStartedAt) } });
       if (pendingCommandRef.current?.command.operation_id === command.operation_id) pendingCommandRef.current = null;
       return true;
+    } catch (error) {
+      traceWizardDiagnostic('error', { projectId, runId: activeRunId, step: 'command',
+        event: 'wizard-command-failed', details: { ...commandDiagnostic,
+          receipt_observed: acceptedOperationsRef.current.has(command.operation_id),
+          elapsed_ms: Math.round(globalThis.performance.now() - commandStartedAt),
+          error_type: error instanceof Error ? error.name : 'UnknownError' } });
+      throw error;
     } finally {
       commandInFlightRef.current = false;
       const epoch = workflowEpochRef.current;
@@ -2658,7 +2703,20 @@ export function EngineeringAgentWizard({
   }
 
   async function submitQuestionnaire() {
-    if (effectiveBusy || startBlockers.length || !selectedArchitecture) return;
+    traceWizardDiagnostic('workflow', { projectId, runId: 'none', step: 'status-overview', event: 'wizard-start-clicked',
+      details: { blocker_count: startBlockers.length, busy: effectiveBusy, architecture_selected: Boolean(selectedArchitecture) } });
+    if (effectiveBusy || startBlockers.length || !selectedArchitecture) {
+      traceWizardDiagnostic('workflow', { projectId, runId: 'none', step: 'status-overview', event: 'wizard-start-blocked',
+        details: { busy: effectiveBusy, architecture_selected: Boolean(selectedArchitecture),
+          blockers: startBlockers.map(blocker => ({ step: blocker.step, reason: blocker.text.slice(0, 240) })) } });
+      return;
+    }
+    if (commandInFlightRef.current) {
+      setStatusError('Ein anderes Kommando läuft noch. Die Eingaben bleiben erhalten; danach erneut starten.');
+      return;
+    }
+    const startLifecycle: WizardStartLifecycle = { generation: wizardStartLifecycleRef.current, projectId, mode };
+    const startSubmissionSequence = ++startSubmissionSequenceRef.current;
     setSubmitting(true);
     setStatusError("");
     const selectedTechnologyValues = technologyGroup.options
@@ -2677,8 +2735,8 @@ export function EngineeringAgentWizard({
     const confirmedTaskSource = `${confirmedTaskText}\n${primaryFiles.map(formatTaskAttachment).join("\n")}`;
     setTaskText(confirmedTaskText);
     const concreteTask = `${confirmedTaskText.trim() || "Aufgabe wurde als Datei uebergeben."}${attachments}${activeDocumentEquipment ? `\n${DOCUMENT_EQUIPMENT_MARKER}${JSON.stringify(activeDocumentEquipment)}` : ""}${referenceMarker ? `\n${referenceMarker}` : ""}`;
-    const nextRunId = crypto.randomUUID();
-    const confirmedAt = new Date().toISOString();
+    let nextRunId = crypto.randomUUID();
+    let confirmedAt = new Date().toISOString();
     const topologyKnowledge = topologyClusterKnowledgeSummary(projectId, mode === "can" ? selectedIndustry : selectedDomain?.id ?? selectedIndustry);
     const nextContext: AgentWizardContext = {
       attachments: taskFiles.map((file) => ({ kind: file.kind, name: file.name, size: file.size, source: file.source })),
@@ -2711,6 +2769,16 @@ export function EngineeringAgentWizard({
       system_cluster_assignments: equipmentClusterAssignments,
       topology_cluster_knowledge: topologyKnowledge,
     };
+    const target = [...wizardTargets].reverse().find(id => scope.includes(id)) ?? 'engineering_model';
+    const attempt = reuseWizardStartAttempt(wizardStartIntent(nextContext, concreteTask, target), startAttemptRef.current,
+      { runId: nextRunId, confirmedAt });
+    const newStartAttempt = attempt !== startAttemptRef.current;
+    startAttemptRef.current = attempt;
+    nextRunId = attempt.runId;
+    confirmedAt = attempt.confirmedAt;
+    nextContext.run_id = nextRunId;
+    nextContext.confirmed_at = confirmedAt;
+    nextContext.network_architecture!.approved_at = confirmedAt;
     const clusterSummary = equipmentClusterSummary(equipmentClusterAssignments);
     const prompt =
       "Strukturierte Vorgaben fuer den Engineering-Agenten:\n" +
@@ -2757,78 +2825,76 @@ export function EngineeringAgentWizard({
         "Verbindliche Topologie-Regel: Systemrahmen sind kompakte Nachbarschaftsgruppen, keine ueber den ganzen View gezogenen Container. Ordne fachlich verwandte Rahmen nebeneinander an, fuehre Leitungen innerhalb und zwischen benachbarten Rahmen lokal, und gib Korrekturen des Nutzers als abstrakte Cluster-Nachbarschaften an den RAG-Kontext zurueck.\n\n" +
         "Starte jetzt die Analyse und arbeite selbststaendig bis zum genannten Zielzustand. Verwende nur ausdruecklich gewaehlte Defaults. Fehlende Geraeteidentitaeten, Anschluesse, Empfaenger und Kodierungen bleiben offene Entscheidungen. Frage bei fachlichen Entscheidungen oder Human Review erneut.";
     nextContext.agent_prompt = prompt;
-    setRunId(nextRunId);
+    // Receipt correlation needs the intended run before dispatch. It is not
+    // yet an accepted execution and must not activate polling/continuation.
     wizardRunRef.current = nextRunId;
-    requestRevisionRef.current = undefined;
-    stepNavigationIntentRef.current += 1;
-    workflowEpochRef.current += 1;
-    pendingCommandRef.current = null;
-    acceptedOperationsRef.current.clear();
-    setWizardConversation(null);
-    setReviewProposal(null);
-    setSubmittedAt(Date.now());
-    setSubmittedContext(nextContext);
-    activateEngineeringAgentWizardSession(projectId);
-    setPhase("status");
-    setStep(questionnaireSteps.length);
-    workflowSignatureRef.current = "";
-    loggedQuestionRef.current = "";
-    missingResponseLogRef.current = false;
-    missingQuestionSignatureRef.current = "";
-
-    try {
-      const acceptedAssignments = equipmentClusterAssignments.flatMap((assignment) => (assignment.selected ? (assignment.tree ?? []).flatMap((controller) => [
-        ...controller.sensors.map((leaf) => ({ endpoint_name: leaf.name, controller_name: controller.name, device_type: leaf.deviceType, accepted: true })),
-        ...controller.actuators.map((leaf) => ({ endpoint_name: leaf.name, controller_name: controller.name, device_type: leaf.deviceType, accepted: true })),
-      ]) : []));
-      if (acceptedAssignments.length) {
-        await recordEquipmentAssignmentLearning({
-          domain: previewDomain,
-          source: "wizard-submission",
-          records: acceptedAssignments,
-        }, projectId);
-      }
-      await Promise.all([
-        writeWizardDiagnostic("workflow", {
-          projectId,
-          runId: nextRunId,
-          step: "status-overview",
-          event: "context-submitted",
-          details: nextContext,
-        }),
-        writeWizardDiagnostic("question", {
-          projectId,
-          runId: nextRunId,
-          step: "agent-start",
-          event: "question-monitor-started",
-          details: "Strukturierte Rückfragen werden mit gespeicherter Frage-ID im Statusschritt angezeigt.",
-        }),
-      ]);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Begleitprotokoll konnte nicht gespeichert werden.";
-      void writeWizardDiagnostic("error", {
-        projectId,
-        runId: nextRunId,
-        step: "status-overview",
-        event: "submission-diagnostic-failed",
-        details: message,
-      }).catch(() => undefined);
+    if (newStartAttempt) {
+      requestRevisionRef.current = undefined;
+      pendingCommandRef.current = null;
+      acceptedOperationsRef.current.clear();
     }
+    traceWizardDiagnostic('workflow', { projectId, runId: nextRunId, step: 'status-overview',
+      event: 'context-prepared', details: { scope_ids: nextContext.scope_ids, process_ids: nextContext.process_ids,
+        source_characters: confirmedTaskSource.length, attachment_count: taskFiles.length } });
     try {
-      const target = [...wizardTargets].reverse().find(id => scope.includes(id)) ?? 'engineering_model';
-      await sendWizardOperation('START', prompt, undefined, { runId: nextRunId, context: nextContext, target });
+      await acceptWizardStart(
+        () => sendWizardOperation('START', prompt, undefined, { runId: nextRunId, context: nextContext, target, attempt }),
+        () => {
+          if (!wizardStartLifecycleMatches(startLifecycle, { generation: wizardStartLifecycleRef.current,
+              projectId: readActiveProjectId(), mode }))
+            throw new Error('Der Auftrag wurde angenommen. Der aktuelle Projekt- oder Moduskontext hat sich geändert; zum Fortsetzen den Auftrag erneut öffnen.');
+          const startedPacket = attempt.packet as WizardStartPacket | undefined;
+          if (!startedPacket) throw new Error('Der bestätigte START-Auftrag enthält kein gespeichertes Versandpaket.');
+          setRunId(startedPacket.runId);
+          stepNavigationIntentRef.current += 1;
+          workflowEpochRef.current += 1;
+          setWizardConversation(null);
+          setReviewProposal(null);
+          setSubmittedAt(Date.now());
+          setSubmittedContext(startedPacket.context);
+          activateEngineeringAgentWizardSession(startedPacket.context.project_id);
+          setPhase('status');
+          setStep(questionnaireSteps.length);
+          workflowSignatureRef.current = '';
+          loggedQuestionRef.current = '';
+          missingResponseLogRef.current = false;
+          missingQuestionSignatureRef.current = '';
+          startAttemptRef.current = null;
+          window.sessionStorage.removeItem(projectIntakeKey(projectId));
+        },
+      );
+      // Learning is optional. It starts only after START acceptance, cannot
+      // hold up submission, and never requests a second ownership decision.
+      const acceptedAssignments = equipmentClusterAssignments.flatMap(assignment => assignment.selected
+        ? (assignment.tree ?? []).flatMap(controller => [
+          ...controller.sensors.map(leaf => ({ endpoint_name: leaf.name, controller_name: controller.name, device_type: leaf.deviceType, accepted: true })),
+          ...controller.actuators.map(leaf => ({ endpoint_name: leaf.name, controller_name: controller.name, device_type: leaf.deviceType, accepted: true })),
+        ]) : []);
+      if (acceptedAssignments.length) {
+        const learningStartedAt = globalThis.performance.now();
+        traceWizardDiagnostic('workflow', { projectId, runId: nextRunId, step: 'agent-start',
+          event: 'wizard-assignment-learning-began', details: { assignment_count: acceptedAssignments.length } });
+        void recordEquipmentAssignmentLearning({ domain: previewDomain, source: 'wizard-submission',
+          records: acceptedAssignments }, projectId).then(() => {
+          traceWizardDiagnostic('workflow', { projectId, runId: nextRunId, step: 'agent-start',
+            event: 'wizard-assignment-learning-finished',
+            details: { elapsed_ms: Math.round(globalThis.performance.now() - learningStartedAt) } });
+        }).catch(() => {
+          traceWizardDiagnostic('error', { projectId, runId: nextRunId, step: 'agent-start',
+            event: 'assignment-learning-persistence-failed', details: { assignment_count: acceptedAssignments.length,
+              execution_accepted: true, assignment_preserved: true } });
+        });
+      }
     } catch (error) {
-      const rawMessage = error instanceof Error ? error.message : "Der Popup-Agent konnte nicht gestartet werden.";
+      if (!wizardStartLifecycleMatches(startLifecycle, { generation: wizardStartLifecycleRef.current,
+          projectId: readActiveProjectId(), mode })) return;
+      const rawMessage = error instanceof Error ? error.message : 'Der Popup-Agent konnte nicht gestartet werden.';
       setStatusError(agentErrorText(rawMessage));
-      await writeWizardDiagnostic("error", {
-        projectId,
-        runId: nextRunId,
-        step: "popup-agent",
-        event: "popup-agent-start-failed",
-        details: rawMessage,
-      }).catch(() => undefined);
+      traceWizardDiagnostic('error', { projectId, runId: nextRunId, step: 'popup-agent',
+        event: 'popup-agent-start-failed', details: { error_type: error instanceof Error ? error.name : 'UnknownError' } });
     } finally {
-      setSubmitting(false);
+      // Submission ownership is independent of view activation lifetime.
+      if (startSubmissionSequenceRef.current === startSubmissionSequence) setSubmitting(false);
     }
   }
 
@@ -3226,6 +3292,36 @@ export function EngineeringAgentWizard({
     || (activeStepId === 'status' && startBlockers.length > 0)
     || (activeStepId === "project" && (!projectReady || !taskReady))
     || (activeStepId === "architecture" && !architectureReady);
+  const readinessDiagnosticSignature = JSON.stringify({
+    phase, step: activeStepId, blockers: startBlockers,
+    busyReasons: [busy && 'agent', submitting && 'submitting', documentIntakeBusy && 'document-intake',
+      referenceBusy && 'reference', readingTaskAttachments && 'attachments', !wizardPreferencesReady && 'preferences',
+      Boolean(wizardRestoreError) && 'restore-error'].filter((reason): reason is string => Boolean(reason)),
+    documentReviewed: Boolean(activeDocumentEquipment), referenceAccepted: Boolean(acceptedReference),
+    requested: equipmentCounts, identified: identifiedCounts,
+  });
+  const lastReadinessDiagnosticRef = useRef('');
+  useEffect(() => {
+    if (!wizardPreferencesReady || !taskReady || readActiveProjectId() !== projectId) return;
+    const identity = JSON.stringify([projectId, runId, documentSourceIdentity, readinessDiagnosticSignature]);
+    if (identity === lastReadinessDiagnosticRef.current) return;
+    let active = true;
+    // Record settled transitions rather than one network write for every keystroke/render.
+    const timer = window.setTimeout(() => {
+      void wizardSourceFingerprint(documentSourceIdentity).then(sourceSha256 => {
+        if (!active || readActiveProjectId() !== projectId) return;
+        lastReadinessDiagnosticRef.current = identity;
+        traceWizardDiagnostic('workflow', { projectId, runId: runId || 'none', step: activeStepId,
+          event: 'wizard-readiness-changed', details: wizardReadinessDiagnostic({
+            ...JSON.parse(readinessDiagnosticSignature), sourceSha256, sourceCharacters: documentSourceIdentity.length,
+          }) });
+      }).catch(() => {
+        if (active) traceWizardDiagnostic('error', { projectId, runId: runId || 'none', step: activeStepId,
+          event: 'wizard-readiness-unavailable', details: { reason: 'source-fingerprint-unavailable' } });
+      });
+    }, 350);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [projectId, documentSourceIdentity, readinessDiagnosticSignature, wizardPreferencesReady, taskReady, runId, activeStepId]);
   const visibleQuestion = currentQuestion?.id === answeredQuestionKey ? null : currentQuestion;
   const persistedStatusRows = SCOPE_GROUP.options.map((option, index) => {
     const workflowStepId = option.id as WorkflowStepId;
