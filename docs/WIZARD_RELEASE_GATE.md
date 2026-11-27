@@ -104,6 +104,14 @@ error page fails acceptance even when the wizard overlay remains functional.
 
 ## Coverage levels
 
+The wizard-persistence browser case creates a project through the real gallery,
+saves original input and a later questionnaire step, closes/reopens it through
+the gallery, restarts only the labelled disposable application, and restores it
+from a fresh browser context through a plain project link. It verifies retained
+source/notes/name, no implicit analysis/START and an unchanged empty canonical
+model. This is draft-persistence coverage, not native inference or simulation
+completion. Existing nine-stage acceptance remains mandatory.
+
 These are test definitions, not a claim that a particular candidate has passed.
 The candidate's receipt and reports supply execution evidence.
 

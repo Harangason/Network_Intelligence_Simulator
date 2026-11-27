@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.2 – 2026-11-27
+- Angefangene Wizardaufträge werden im Projekt gespeichert und über Projektkarte oder Direktlink am gesicherten Schritt fortgesetzt.
+- Quellen, Entscheidungen und Auswahlen bleiben nach Browser- und NIS-Neustart erhalten; Speicherfehler und konkurrierende Änderungen werden angezeigt.
+- Das Wiederöffnen startet keine neue KI-Auswertung und erteilt keine Modellfreigabe.
+- Der lokale Reasoner akzeptiert den vorgesehenen internen ai-core-Gateway-Endpunkt; fremde Hosts und abweichende Gatewayadressen bleiben gesperrt.
+
 ## 1.1.1 – 2026-11-27
 - KI über das gemeinsame AI-Gateway der KI-Schicht ai-core: Der Container hängt im Netz ai-nis und nutzt ai-gateway:11436. Der alte Weg über host.docker.internal:11436 bleibt erreichbar.
 

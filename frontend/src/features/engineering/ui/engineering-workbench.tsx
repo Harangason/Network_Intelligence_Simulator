@@ -55,6 +55,8 @@ import {
 import { readActiveProjectId } from "@/features/settings/lib/user-settings";
 import { buildCanonicalSignalDefinition } from "@/features/engineering/lib/signal-architecture";
 import { EngineeringAgentWizard } from "@/features/agent/ui/agent-chat-core";
+import { readIntakeDraft } from '@/features/agent/lib/project-intake';
+import type { WizardResume } from '@/features/agent/lib/wizard-intake-client';
 import { StructureTreeWorkbench } from "@/features/engineering/ui/structure-tree-workbench";
 import { engineeringOwnership, requiresFunctionModel } from "@/features/engineering/lib/engineering-ownership";
 import { conciseGeneratedName, messageBusNames, technologyLabel } from "@/features/engineering/lib/engineering-names";
@@ -720,6 +722,10 @@ export function EngineeringWorkbench() {
   const [showCreate, setShowCreate] = useState(false);
   const [hardwarePreset, setHardwarePreset] = useState<string | null>(null);
   const [showAgentWizard, setShowAgentWizard] = useState(false);
+  const [wizardMode, setWizardMode] = useState<'full' | 'can'>('full');
+  const [wizardEntry, setWizardEntry] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [wizardEntryError, setWizardEntryError] = useState('');
+  const [wizardEntryRetry, setWizardEntryRetry] = useState(0);
   const [showStructureTree, setShowStructureTree] = useState(false);
   const [activeInterfaceIds, setActiveInterfaceIds] = useState<Set<string> | null>(null);
   const [showUnusedInterfaces, setShowUnusedInterfaces] = useState(false);
@@ -728,6 +734,30 @@ export function EngineeringWorkbench() {
   const [page, setPage] = useState(1);
   const [refreshKey, setRefreshKey] = useState(0);
   const [deepLinkTarget, setDeepLinkTarget] = useState<{ id: string; edit: boolean } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const project = readActiveProjectId();
+    const controller = new AbortController();
+    setWizardEntry('loading');
+    void (async () => {
+      const response = await fetch('/api/engineering/agent/wizard-intake?view=resume', {
+        headers: { 'X-Project-ID': project }, cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error('Der gespeicherte Wizardstatus konnte nicht geladen werden.');
+      const resume = result.data?.resume as WizardResume | null;
+      const local = !resume && !result.data?.has_request ? await readIntakeDraft(project, 'full').catch(() => null) : null;
+      if (!active || readActiveProjectId() !== project) return;
+      if (resume || local) {
+        setWizardMode(resume?.mode === 'can' ? 'can' : 'full'); setShowAgentWizard(true);
+      }
+      setWizardEntry('ready');
+    })().catch(error => {
+      if (active) { setWizardEntryError(error instanceof Error ? error.message : 'Projektstatus nicht verfügbar.'); setWizardEntry('error'); }
+    });
+    return () => { active = false; controller.abort(); };
+  }, [wizardEntryRetry]);
 
   useEffect(() => {
     const openRequestedWizard = () => {
@@ -755,7 +785,9 @@ export function EngineeringWorkbench() {
         : undefined;
     if (nextResource) setResource(nextResource);
     if (params.get("create") === "1" && nextResource) setShowCreate(true);
-    if (params.get('assistant') === 'project') setShowAgentWizard(true);
+    if (params.get('assistant') === 'project') {
+      setWizardMode(params.get('wizard_mode') === 'can' ? 'can' : 'full'); setShowAgentWizard(true);
+    }
     if (['structure', 'dependencies', 'tree'].includes(params.get('assistant') ?? '')) setShowStructureTree(true);
     const objectId = params.get("object");
     if (objectId) setDeepLinkTarget({ id: objectId, edit: params.get("edit") === "1" });
@@ -955,6 +987,12 @@ export function EngineeringWorkbench() {
     }
   }
 
+  if (wizardEntry !== 'ready') return <section className="panel" aria-label="Projekt fortsetzen">
+    {wizardEntry === 'loading' ? <p role="status">Gespeicherten Projekt- und Wizardstand laden …</p>
+      : <><p role="alert">{wizardEntryError} Das Projekt wurde nicht als leer geöffnet.</p>
+        <button type="button" onClick={() => setWizardEntryRetry(value => value + 1)}>Erneut laden</button></>}
+  </section>;
+
   if (error) {
     return (
       <>
@@ -971,7 +1009,7 @@ export function EngineeringWorkbench() {
             </button>
           </div>
         </div>
-        {showAgentWizard && <EngineeringAgentWizardDialog onClose={() => setShowAgentWizard(false)} />}
+        {showAgentWizard && <EngineeringAgentWizardDialog mode={wizardMode} onClose={() => setShowAgentWizard(false)} />}
       </>
     );
   }
@@ -1249,16 +1287,26 @@ export function EngineeringWorkbench() {
         </>}
       </div>
     </div>
-    {showAgentWizard && <EngineeringAgentWizardDialog onClose={() => setShowAgentWizard(false)} />}
+    {showAgentWizard && <EngineeringAgentWizardDialog mode={wizardMode} onClose={() => setShowAgentWizard(false)} />}
     </>
   );
 }
 
-function EngineeringAgentWizardDialog({ onClose }: { onClose: () => void }) {
+function EngineeringAgentWizardDialog({ onClose, mode }: { onClose: () => void; mode: 'full' | 'can' }) {
+  const closeGuard = useRef<(() => Promise<void>) | null>(null);
+  const [closing, setClosing] = useState(false);
+  const [closeError, setCloseError] = useState('');
+  async function requestClose() {
+    if (closing) return;
+    setClosing(true); setCloseError('');
+    try { await closeGuard.current?.(); onClose(); }
+    catch { setCloseError('Der Entwurf ist noch nicht im Projekt gesichert. Bitte erneut speichern; der Wizard bleibt geöffnet.'); }
+    finally { setClosing(false); }
+  }
   return (
     <div
       className="engineering-agent-wizard-backdrop"
-      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
+      onMouseDown={(event) => event.target === event.currentTarget && void requestClose()}
       role="presentation"
     >
       <section aria-labelledby="engineering-agent-wizard-title" aria-modal="true" className="engineering-agent-wizard-dialog" role="dialog">
@@ -1268,14 +1316,16 @@ function EngineeringAgentWizardDialog({ onClose }: { onClose: () => void }) {
             <h2 id="engineering-agent-wizard-title">Engineering-Auftrag erstellen</h2>
             <span>Technische Vorgaben festlegen und anschließend vom Agenten ausführen lassen.</span>
           </div>
-          <button aria-label="Wizard schließen" className="eng-dialog-close" onClick={onClose} type="button">×</button>
+          <button aria-label="Wizard schließen" className="eng-dialog-close" disabled={closing} onClick={() => void requestClose()} type="button">×</button>
         </header>
         <EngineeringAgentWizard
           busy={false}
-          mode="full"
+          mode={mode}
+          registerCloseGuard={guard => { closeGuard.current = guard; }}
           onFinish={onClose}
           title="Technische Vorgaben"
         />
+        {closeError && <p role="alert">{closeError}</p>}
       </section>
     </div>
   );

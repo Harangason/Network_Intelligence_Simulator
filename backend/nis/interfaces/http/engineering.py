@@ -1553,15 +1553,27 @@ def list_projects_route():
         raise EngineeringValidationError("offset muss eine ganze Zahl sein.")
     with get_connection() as connection:
         rows = connection.execute(
-            """SELECT project_id, active_step, statuses, created_at, updated_at,
-                COALESCE(NULLIF(context->>'project_name', ''),
-                    NULLIF(context->'engineering_wizard_settings'->>'project_name', ''), project_id) AS name,
-                LEFT(COALESCE(NULLIF(context->>'project_description', ''),
-                    context->'agent_wizard_status'->>'task', ''), 300) AS description
-                FROM engineering_workflow_projects
-                ORDER BY updated_at DESC, project_id LIMIT 200 OFFSET %s""", (offset,)
+            """SELECT p.project_id, p.active_step, p.statuses, p.created_at, p.updated_at,
+                COALESCE(NULLIF(p.context->>'project_name', ''),
+                    NULLIF(p.context->'engineering_wizard_settings'->>'project_name', ''), p.project_id) AS name,
+                LEFT(COALESCE(NULLIF(p.context->>'project_description', ''),
+                    p.context->'agent_wizard_status'->>'task', ''), 300) AS description,
+                jsonb_build_object('run_id', p.context#>>'{wizard_request,run_id}',
+                    'revision', p.context#>>'{wizard_request,revision}') AS wizard_request,
+                jsonb_build_object('run_id', p.context#>>'{agent_execution,run_id}',
+                    'state', p.context#>>'{agent_execution,state}') AS wizard_execution,
+                jsonb_build_object('status', p.context#>>'{agent_wizard_status,status}',
+                    'mode', p.context#>>'{agent_wizard_status,mode}') AS wizard_status,
+                (c.state->'wizard_intake') - 'state' AS wizard_intake
+                FROM engineering_workflow_projects p
+                LEFT JOIN engineering_agent_conversations c ON c.project_id=p.project_id
+                ORDER BY p.updated_at DESC, p.project_id LIMIT 200 OFFSET %s""", (offset,)
         ).fetchall()
         total = connection.execute("SELECT COUNT(*) AS count FROM engineering_workflow_projects").fetchone()["count"]
+    from backend.nis.agent.tools.wizard_intake import resume_summary
+    for row in rows:
+        row['wizard_resume'] = resume_summary(row.pop('wizard_request'), row.pop('wizard_execution'),
+                                              row.pop('wizard_status'), row.pop('wizard_intake'))
     return jsonify({"items": rows, "count": len(rows), "total": total,
                     "next_offset": offset + len(rows) if offset + len(rows) < total else None})
 

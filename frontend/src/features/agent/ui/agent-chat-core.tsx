@@ -48,7 +48,8 @@ import { prepareEngineeringSpecification } from '@/features/agent/lib/functional
 import { SENSOR_MEASUREMENTS, sensorMeasurement, selectSensorMeasurement, selectSensorMeasurements } from '@/features/agent/lib/sensor-measurements';
 import { actuatorCommands, actuatorCommandChoice, proposedActuatorCommand, resolvedActuatorCommands, selectActuatorCommand, unresolvedActuatorCommands } from '@/features/agent/lib/actuator-commands';
 import { proposedDeviceConnection, selectDeviceConnectionInTask } from '@/features/agent/lib/device-connections';
-import { parseProjectIntake, projectIntakeKey, readIntakeDraft, saveIntakeDraft } from '@/features/agent/lib/project-intake';
+import { parseProjectIntake, projectIntakeKey } from '@/features/agent/lib/project-intake';
+import { WizardIntakeStore } from '@/features/agent/lib/wizard-intake-client';
 import {
   buildEquipmentClusters,
   equipmentClusterBusWarnings,
@@ -1113,11 +1114,13 @@ export function EngineeringAgentWizard({
   busy,
   mode,
   onFinish,
+  registerCloseGuard,
   title,
 }: {
   busy: boolean;
   mode: "full" | "can";
   onFinish?: () => void;
+  registerCloseGuard?: (guard: (() => Promise<void>) | null) => void;
   title: string;
 }) {
   const [domains, setDomains] = useState<TechnologyDomain[]>(STATIC_INDUSTRY_DOMAINS);
@@ -1127,6 +1130,7 @@ export function EngineeringAgentWizard({
   const [step, setStep] = useState(0);
   const stepNavigationIntentRef = useRef(0);
   const [projectName, setProjectName] = useState("");
+  const projectNameBaselineRef = useRef('');
   const [selectedIndustry, setSelectedIndustry] = useState("custom");
   const [selectedTechnologies, setSelectedTechnologies] = useState<string[]>([]);
   const manualTechnologyScopeRef = useRef('');
@@ -1203,6 +1207,9 @@ export function EngineeringAgentWizard({
   const [referenceError, setReferenceError] = useState('');
   const [referenceDesign, setReferenceDesign] = useState<{ signature: string; project: string; record: ReferenceDesignRecord } | null>(null);
   const [draftStorageError, setDraftStorageError] = useState('');
+  const [draftSaveState, setDraftSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [resumePassive, setResumePassive] = useState(false);
+  const [localRecoveryAvailable, setLocalRecoveryAvailable] = useState(false);
   const restoredIntakeFailures = useRef<{
     source: string; documentError: string; referenceSignature: string; referenceError: string;
   } | null>(null);
@@ -1219,7 +1226,13 @@ export function EngineeringAgentWizard({
     referenceExample: boolean; referenceClarification: string;
     architectureAiProposal?: string; parameterMode?: typeof parameterMode; customParameters?: typeof customParameters;
     documentIntakeError?: string; referenceError?: string; referenceSignature?: string;
+    referenceDesign?: typeof referenceDesign; scope?: string[]; process?: string[];
+    projectName?: string; projectNameBaseline?: string; linkedDraftId?: string;
   };
+  const intakeStore = useMemo(() => new WizardIntakeStore<PersistedIntake>(projectId, mode), [projectId, mode]);
+  const localRecoverySelectionRef = useRef<PersistedIntake | null>(null);
+  const intakeSnapshotRef = useRef<PersistedIntake | null>(null);
+  const intakeTimerRef = useRef<number | null>(null);
   const primaryFiles = taskFiles.filter(file => file.source !== 'reference');
   const referenceFiles = taskFiles.filter(file => file.source === 'reference');
   const originalTaskSource = `${taskText}\n${primaryFiles.map(formatTaskAttachment).join("\n")}`;
@@ -1607,6 +1620,7 @@ export function EngineeringAgentWizard({
         fallbackModelType,
       );
       setProjectName(preferences.project_name);
+      projectNameBaselineRef.current = preferences.project_name;
       setSelectedIndustry(preferences.model_type);
       setScope(preferences.scope_ids);
       setProcess(preferences.process_ids);
@@ -1614,12 +1628,13 @@ export function EngineeringAgentWizard({
       const restored = restoredWizardContext(nextWorkflow.context.agent_wizard_status, projectId)
         ?? legacyContext;
       const intake = parseProjectIntake(window.sessionStorage.getItem(projectIntakeKey(projectId)), projectId);
-      if (!restored) {
-        const stored = await readIntakeDraft<PersistedIntake>(projectId, mode).catch(() => {
-          if (active) setDraftStorageError('Der Browser-Entwurf konnte nicht gelesen werden.');
-          return null;
-        });
-        if (!active) return;
+      const selectedRecovery = localRecoverySelectionRef.current;
+      const serverStored = await intakeStore.read();
+      const stored = selectedRecovery ?? serverStored;
+      setLocalRecoveryAvailable(Boolean(intakeStore.recovery) && !selectedRecovery);
+      localRecoverySelectionRef.current = null;
+      if (!active) return;
+      if (!restored || intakeStore.editableFor(wizardRequestRevision(nextWorkflow.context, restored.run_id))) {
         if (stored && (!intake || intake === stored.taskText)) {
           const restoredSource = documentRequestSource(stored.taskText,
             stored.taskFiles.filter(file => file.source !== 'reference').map(formatTaskAttachment));
@@ -1628,6 +1643,9 @@ export function EngineeringAgentWizard({
           if (stored.documentIntakeError) documentAttemptRef.current = JSON.stringify([projectId, restoredSource]);
           if (stored.referenceError && stored.referenceSignature) sourcePlanAttemptRef.current = stored.referenceSignature;
           setTaskText(stored.taskText);
+          if (typeof stored.projectName === 'string' && (stored.projectName === preferences.project_name
+              || stored.projectNameBaseline === preferences.project_name)) setProjectName(stored.projectName);
+          if (stored.linkedDraftId) setLinkedDraftId(stored.linkedDraftId);
           setIntakeRequirement(intake);
           setNotes(stored.notes);
           setTaskFiles(stored.taskFiles);
@@ -1648,6 +1666,10 @@ export function EngineeringAgentWizard({
           setDocumentMinimum(stored.documentMinimum);
           setReferenceExample(stored.referenceExample);
           setReferenceClarification(stored.referenceClarification);
+          setReferenceDesign(stored.referenceDesign ?? null);
+          if (stored.scope) setScope(stored.scope);
+          if (stored.process) setProcess(stored.process);
+          setResumePassive(true);
           setArchitectureAiProposal(stored.architectureAiProposal ?? '');
           setParameterMode(stored.parameterMode ?? 'defaults');
           if (stored.customParameters) setCustomParameters(stored.customParameters);
@@ -1665,6 +1687,7 @@ export function EngineeringAgentWizard({
       }
       if (intake) setStatusError('Ein gespeicherter Auftrag ist bereits vorhanden. Deine neue Projektanforderung bleibt als Entwurf erhalten; der laufende Auftrag wurde nicht ersetzt.');
       setSubmittedContext(restored);
+      setResumePassive(true);
       setRunId(restored.run_id);
       wizardRunRef.current = restored.run_id;
       requestRevisionRef.current = wizardRequestRevision(nextWorkflow.context, restored.run_id);
@@ -1691,7 +1714,7 @@ export function EngineeringAgentWizard({
     return () => {
       active = false;
     };
-  }, [projectId, mode, wizardRestoreRevision]);
+  }, [projectId, mode, wizardRestoreRevision, intakeStore]);
 
   useEffect(() => {
     if (!wizardPreferencesReady || wizardRestoreError || phase !== 'questionnaire' || readActiveProjectId() !== projectId) return;
@@ -1704,19 +1727,58 @@ export function EngineeringAgentWizard({
       referenceExample, referenceClarification,
       architectureAiProposal, parameterMode, customParameters,
       documentIntakeError, referenceError, referenceSignature,
+      referenceDesign, scope, process,
+      projectName, projectNameBaseline: projectNameBaselineRef.current, linkedDraftId,
     };
-    let active = true;
-    void saveIntakeDraft(projectId, mode, state).then(() => {
-      if (active) setDraftStorageError('');
-    }).catch(() => {
-      if (active) setDraftStorageError('Der Entwurf konnte in diesem Browser nicht gespeichert werden.');
-    });
-    return () => { active = false; };
+    intakeSnapshotRef.current = state;
+    setDraftSaveState('saving');
+    intakeTimerRef.current = window.setTimeout(() => { intakeTimerRef.current = null; void persistIntake(state).catch(() => undefined); }, 250);
+    return () => { if (intakeTimerRef.current !== null) window.clearTimeout(intakeTimerRef.current); intakeTimerRef.current = null; };
   }, [projectId, mode, phase, wizardPreferencesReady, wizardRestoreError, taskText, notes, taskFiles, step,
     selectedIndustry, selectedTechnologies, networkArchitecture, acceptedDomainMismatch, equipmentEdits,
     communicationSystemEdits, equipmentClusterEdits, documentIntake, reviewedDocument, documentAnswers,
     documentFunctions, documentRoles, documentMinimum, referenceExample, referenceClarification,
-    architectureAiProposal, parameterMode, customParameters, documentIntakeError, referenceError, referenceSignature]);
+    architectureAiProposal, parameterMode, customParameters, documentIntakeError, referenceError, referenceSignature,
+    referenceDesign, scope, process, intakeStore, projectName, linkedDraftId]);
+
+  async function persistIntake(state: PersistedIntake) {
+    setDraftSaveState('saving');
+    try {
+      await intakeStore.save(state);
+      if (readActiveProjectId() === projectId && intakeSnapshotRef.current === state) {
+        setDraftStorageError(''); setDraftSaveState('saved');
+      }
+    } catch (error) {
+      if (readActiveProjectId() === projectId) {
+        setDraftStorageError(error instanceof Error ? error.message : 'Die Entwurfsspeicherung ist nicht verfügbar.');
+        setDraftSaveState('error');
+      }
+      throw error;
+    }
+  }
+
+  async function flushIntake() {
+    if (phase !== 'questionnaire' || !intakeSnapshotRef.current) return;
+    if (intakeTimerRef.current !== null) window.clearTimeout(intakeTimerRef.current);
+    intakeTimerRef.current = null;
+    if (projectNameDirtyRef.current && projectName.trim())
+      await persistProjectName(projectName, projectNameEditRevisionRef.current);
+    await persistIntake(intakeSnapshotRef.current);
+  }
+
+  useEffect(() => {
+    registerCloseGuard?.(flushIntake);
+    return () => registerCloseGuard?.(null);
+  });
+  useEffect(() => {
+    const preventUnsavedClose = (event: BeforeUnloadEvent) => {
+      if (phase === 'questionnaire' && ['saving', 'error'].includes(draftSaveState)) {
+        event.preventDefault(); event.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', preventUnsavedClose);
+    return () => window.removeEventListener('beforeunload', preventUnsavedClose);
+  }, [phase, draftSaveState]);
 
   useEffect(() => {
     if (!wizardPreferencesReady || wizardRestoreError || phase !== 'questionnaire') return;
@@ -2009,7 +2071,10 @@ export function EngineeringAgentWizard({
     const navigationIntent = ++stepNavigationIntentRef.current;
     const navigationProjectId = projectId;
     const navigationMode = mode;
-    if (phase === "status") setPhase("questionnaire");
+    if (phase === "status") {
+      intakeStore.bindRequest(requestRevisionRef.current);
+      setPhase("questionnaire");
+    }
     if (index > step && questionnaireSteps[step]?.id === "project" && projectReady) {
       try {
         await persistProjectName(projectName, projectNameEditRevisionRef.current);
@@ -2021,6 +2086,11 @@ export function EngineeringAgentWizard({
       || stepNavigationContextRef.current.projectId !== navigationProjectId
       || stepNavigationContextRef.current.mode !== navigationMode
       || readActiveProjectId() !== navigationProjectId) return;
+    if (phase === 'questionnaire' && intakeSnapshotRef.current) {
+      const next = { ...intakeSnapshotRef.current, step: index };
+      try { await persistIntake(next); } catch { return; }
+      if (navigationIntent !== stepNavigationIntentRef.current || readActiveProjectId() !== navigationProjectId) return;
+    }
     setStep(index);
   }
 
@@ -2305,20 +2375,20 @@ export function EngineeringAgentWizard({
     Boolean(plannedEquipment.documentReviewRequired));
   const documentAttemptKey = JSON.stringify([projectId, documentSourceIdentity]);
   useEffect(() => {
-    if (phase !== 'questionnaire' || documentInputFocused || !documentAnalysisRequired || !taskReady || taskAttachmentError || effectiveBusy
+    if (resumePassive || phase !== 'questionnaire' || documentInputFocused || !documentAnalysisRequired || !taskReady || taskAttachmentError || effectiveBusy
         || currentDocumentProposal || activeDocumentEquipment || documentAttemptRef.current === documentAttemptKey) return;
     const timer = window.setTimeout(() => { void reviewDocumentWithQwen(); }, 700);
     return () => window.clearTimeout(timer);
   }, [phase, documentInputFocused, documentAnalysisRequired, taskReady, taskAttachmentError, effectiveBusy, currentDocumentProposal,
-    activeDocumentEquipment, documentAttemptKey]);
+    activeDocumentEquipment, documentAttemptKey, resumePassive]);
   useEffect(() => {
-    if (phase !== 'questionnaire' || documentInputFocused || !activeDocumentEquipment || referenceExample
+    if (resumePassive || phase !== 'questionnaire' || documentInputFocused || !activeDocumentEquipment || referenceExample
         || !plannedEquipment.sourcePlanningRequired || effectiveBusy || !communicationSystemReady
         || (domainMismatch && !domainMismatchAccepted) || currentReference || sourcePlanAttemptRef.current === referenceSignature) return;
     const timer = window.setTimeout(() => { void referenceAction(false, 'REAL_PROJECT'); }, 700);
     return () => window.clearTimeout(timer);
   }, [phase, documentInputFocused, activeDocumentEquipment, referenceExample, plannedEquipment.sourcePlanningRequired,
-    effectiveBusy, communicationSystemReady, domainMismatch, domainMismatchAccepted, currentReference, referenceSignature]);
+    effectiveBusy, communicationSystemReady, domainMismatch, domainMismatchAccepted, currentReference, referenceSignature, resumePassive]);
   const selectedArchitecture = architectureOption(networkArchitecture);
   const plannedNetworkConnections = plannedNetworkConnectionCount({
     architectureId: selectedArchitecture?.id,
@@ -2410,6 +2480,7 @@ export function EngineeringAgentWizard({
   }
 
   async function reviewDocumentWithQwen() {
+    setResumePassive(false);
     if (documentIntakeBusy || !taskSource.trim()) return;
     documentAttemptRef.current = documentAttemptKey;
     documentRequestRef.current?.abort();
@@ -2451,6 +2522,7 @@ export function EngineeringAgentWizard({
   }
 
   async function referenceAction(accept = false, mode: 'REAL_PROJECT' | 'EXAMPLE_PROJECT' = currentReference?.request.mode ?? 'EXAMPLE_PROJECT') {
+    setResumePassive(false);
     if (effectiveBusy || !activeDocumentEquipment || (mode === 'EXAMPLE_PROJECT' && !referenceExample)) return;
     if (!accept && mode === 'REAL_PROJECT') sourcePlanAttemptRef.current = referenceSignature;
     referenceRequestRef.current?.abort();
@@ -2615,6 +2687,7 @@ export function EngineeringAgentWizard({
     start?: { runId: string; context: AgentWizardContext; target: typeof wizardTargets[number]; attempt?: WizardStartAttempt },
     automatic = false,
   ) {
+    if (!automatic) setResumePassive(false);
     if (commandInFlightRef.current) {
       traceWizardDiagnostic('workflow', { projectId, runId: start?.runId ?? runId, step: 'command',
         event: 'wizard-command-not-dispatched', details: { action, reason: 'command-in-flight' } });
@@ -2718,6 +2791,17 @@ export function EngineeringAgentWizard({
     const startLifecycle: WizardStartLifecycle = { generation: wizardStartLifecycleRef.current, projectId, mode };
     const startSubmissionSequence = ++startSubmissionSequenceRef.current;
     setSubmitting(true);
+    try { await flushIntake(); }
+    catch {
+      if (startSubmissionSequence === startSubmissionSequenceRef.current) setSubmitting(false);
+      return;
+    }
+    if (!wizardStartLifecycleMatches(startLifecycle, { generation: wizardStartLifecycleRef.current,
+        projectId: readActiveProjectId(), mode })) {
+      if (startSubmissionSequence === startSubmissionSequenceRef.current) setSubmitting(false);
+      return;
+    }
+    setResumePassive(false);
     setStatusError("");
     const selectedTechnologyValues = technologyGroup.options
       .filter((option) => selectedTechnologies.includes(option.id))
@@ -3399,18 +3483,18 @@ export function EngineeringAgentWizard({
   });
   useEffect(() => {
     const recoveryKey = `${runId}:${execution?.updated_at ?? 'restored'}`;
-    if (!needsAutomaticRecovery || !runId || automaticRecoveryRef.current === recoveryKey) return;
+    if (resumePassive || !needsAutomaticRecovery || !runId || automaticRecoveryRef.current === recoveryKey) return;
     automaticRecoveryRef.current = recoveryKey;
     void retryPopupRun(true);
-  }, [needsAutomaticRecovery, runId, execution?.updated_at]);
+  }, [needsAutomaticRecovery, runId, execution?.updated_at, resumePassive]);
   useEffect(() => {
     const key = execution?.state === "READY_TO_CONTINUE"
       ? `${execution.run_id}:${execution.step}:${execution.updated_at}`
       : "";
-    if (!key || agentPending || !hasResumablePrompt || readyContinuationRef.current === key) return;
+    if (resumePassive || !key || agentPending || !hasResumablePrompt || readyContinuationRef.current === key) return;
     readyContinuationRef.current = key;
     void retryPopupRun(true, "review");
-  }, [agentPending, execution?.run_id, execution?.state, execution?.step, execution?.updated_at, hasResumablePrompt]);
+  }, [agentPending, execution?.run_id, execution?.state, execution?.step, execution?.updated_at, hasResumablePrompt, resumePassive]);
   const lastAssistantText = [...currentRunMessages].reverse()
     .find((message) => message.role === "assistant" && textFromParts(message.parts).trim());
   const runMessage = execution?.state === "RUNNING" && executionStopped
@@ -3566,7 +3650,17 @@ export function EngineeringAgentWizard({
 
   return (
     <section className="eng-agent-questionnaire" aria-label="Geführte Agent-Rückfrage">
-      {draftStorageError && phase === 'questionnaire' && <p role="status">{draftStorageError}</p>}
+      {phase === 'questionnaire' && <p role="status">{draftSaveState === 'saved' ? 'Entwurf im Projekt gesichert.'
+        : draftSaveState === 'saving' ? 'Entwurf wird im Projekt gespeichert …' : ''}</p>}
+      {draftStorageError && phase === 'questionnaire' && <p role="alert">{draftStorageError}
+        <button type="button" onClick={() => void flushIntake().catch(() => undefined)}>Speichern erneut versuchen</button></p>}
+      {resumePassive && <p role="status">Gespeicherten Wizard wiederhergestellt. Es wurde keine neue Auswertung gestartet.
+        <button type="button" disabled={effectiveBusy} onClick={() => setResumePassive(false)}>Auswertung fortsetzen</button></p>}
+      {localRecoveryAvailable && phase === 'questionnaire' && <details><summary>Abweichende lokale Sicherung vorhanden</summary>
+        <p>Der Projektstand wurde geladen. Eine abweichende Eingabe aus diesem Browser wurde nicht überschrieben.</p>
+        <button type="button" disabled={effectiveBusy} onClick={() => {
+          localRecoverySelectionRef.current = intakeStore.recovery; setWizardRestoreRevision(value => value + 1);
+        }}>Lokale Eingabe wiederherstellen</button></details>}
       <div className="eng-agent-questionnaire-head">
         <div>
           <strong>{title}</strong>

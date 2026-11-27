@@ -247,6 +247,26 @@ def project_draft():
     return response, 200 if result.success else 409
 
 
+@agent_api.route('/wizard-intake', methods=['GET', 'PUT'])
+def wizard_intake():
+    """Save editable input through the existing project authority and audit path."""
+    from backend.nis.agent.tools import wizard_intake as intake
+    authority = ToolAuthority(_project(), 'local-human')
+    if request.method == 'GET':
+        result = execute(authority, 'read_wizard_intake', Permission.READ_MODEL,
+                         {} if request.args.get('view') == 'resume' else {'mode': request.args.get('mode')},
+                         intake.resume if request.args.get('view') == 'resume' else intake.inspect)
+    else:
+        request.max_content_length = intake.MAX_INTAKE_BYTES + 4096
+        if not _human_intent():
+            return jsonify({'error': 'Die Entwurfsspeicherung benötigt die gültige Projektsitzung.'}), 403
+        result = execute(authority, 'save_wizard_intake', Permission.GENERATE_PROPOSAL,
+                         request.get_json(silent=True) or {}, intake.save)
+    response = jsonify(result.model_dump(mode='json'))
+    response.headers['Cache-Control'] = 'no-store'
+    return response, 200 if result.success else 409
+
+
 @agent_api.post('/document-intake')
 def document_intake():
     from backend.nis.agent.orchestration.project_intake import DOCUMENT_REQUEST_MAX_BYTES, interpret_project_document

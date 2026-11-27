@@ -136,7 +136,11 @@ function actualWizardFunctions(ui) {
   assert.equal((result.diagnostics ?? []).filter(item => item.category === ts.DiagnosticCategory.Error).length, 0);
   const factory = vm.runInNewContext(`(deps => { with (deps) { ${result.outputText}\nreturn { submitQuestionnaire, sendWizardOperation }; } })`,
     { performance: { now: () => 1 } });
-  return factory;
+  return deps => {
+    deps.flushIntake ??= async () => {};
+    deps.setResumePassive ??= () => {};
+    return factory(deps);
+  };
 }
 
 function actualLifecycleEffect(ui, env) {
@@ -236,6 +240,18 @@ test('actual submit and sender retain the complete START packet across a missing
   assert.equal(submittedContexts.length, 1);
   assert.equal(submittedContexts[0].run_id, originalRun);
   assert.equal(submittedContexts[0].agent_prompt, first.message.text);
+  let releaseSave;
+  env.flushIntake = () => new Promise(resolve => { releaseSave = resolve; });
+  const saving = run.submitQuestionnaire();
+  assert.equal(transmitted.length, 2, 'START waits for durable input');
+  currentProject = 'project-b';
+  releaseSave();
+  await saving;
+  assert.equal(transmitted.length, 2, 'a project switch during save cannot dispatch the old START');
+  currentProject = 'project-a';
+  env.flushIntake = async () => { throw new Error('save unavailable'); };
+  await run.submitQuestionnaire();
+  assert.equal(transmitted.length, 2, 'a failed save never starts generation');
 });
 
 test('actual lifecycle hook preserves same-project settings, invalidates A-to-B-to-A, mode changes, and late unmount replies', async () => {
@@ -346,6 +362,7 @@ test('actual submit is held through a full-to-can mode cleanup without stale act
     SETTINGS_EVENT: 'settings-changed', compactProjectId, readActiveProjectId: () => activeProject, window: env.window });
   const cleanupFull = actualLifecycleEffect(ui, effectEnv('full'));
   const pendingSubmission = run.submitQuestionnaire();
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(transmitted.length, 1, 'the actual START send is pending');
   assert.equal(isSubmitting, true);
   cleanupFull();
@@ -411,6 +428,7 @@ test('an older START completion cannot clear a newer submission owner', async ()
   };
   const run = actualWizardFunctions(ui)(env);
   const oldSubmission = run.submitQuestionnaire();
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(isSubmitting, true);
   assert.equal(transmitted.length, 1);
   // Model a newer submit taking this component's sequence before the old await settles.

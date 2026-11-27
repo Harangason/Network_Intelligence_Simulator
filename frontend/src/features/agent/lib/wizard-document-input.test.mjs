@@ -50,6 +50,7 @@ test('source planning waits for blur and cancels its pending timer when the inpu
   const actions = [];
   let nextId = 0;
   const base = {
+    resumePassive: false,
     phase: 'questionnaire', documentInputFocused: false, activeDocumentEquipment: { facts: [] }, referenceExample: false,
     plannedEquipment: { sourcePlanningRequired: true }, effectiveBusy: false, communicationSystemReady: true,
     domainMismatch: false, domainMismatchAccepted: false, currentReference: null,
@@ -60,6 +61,8 @@ test('source planning waits for blur and cancels its pending timer when the inpu
   };
   const runEffect = values => vm.runInNewContext(`(()=>{${body}
 })()`, { ...base, ...values });
+  assert.equal(runEffect({ resumePassive: true }), undefined);
+  assert.equal(timers.size, 0, 'opening a saved draft never starts source planning');
   assert.equal(runEffect({ documentInputFocused: true }), undefined);
   assert.equal(timers.size, 0);
   const firstCleanup = runEffect({ documentInputFocused: false });

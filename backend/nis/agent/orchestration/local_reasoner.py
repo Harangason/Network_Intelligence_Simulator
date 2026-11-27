@@ -1847,7 +1847,11 @@ class ReferenceReplyCheckpoints:
 class LocalEngineeringReasoner:
     def __init__(self):
         base_url = os.environ.get("LOCAL_AI_BASE_URL", "http://127.0.0.1:11434/v1")
-        if urlparse(base_url).hostname not in {"localhost", "127.0.0.1", "::1", "host.docker.internal", "ollama"}:
+        endpoint = urlparse(base_url)
+        ai_core = (endpoint.hostname == 'ai-gateway' and endpoint.scheme == 'http'
+                   and endpoint.port == 11436 and endpoint.path.rstrip('/') == '/v1'
+                   and not endpoint.username and not endpoint.password and not endpoint.query and not endpoint.fragment)
+        if not ai_core and endpoint.hostname not in {"localhost", "127.0.0.1", "::1", "host.docker.internal", "ollama"}:
             raise ValueError("Der lokale Engineering-Agent erwartet einen lokalen Modelldienst.")
         self.model = os.environ.get("LOCAL_AI_MODEL", "llama3.1:8b")
         self.fast_model = os.environ.get("LOCAL_AI_FAST_MODEL", "llama3.1:8b")

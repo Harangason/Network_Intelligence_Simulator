@@ -1,5 +1,31 @@
 # Verbindlicher Wizard-Ablauf und Regressionsschutz
 
+## Projektgebundener Eingabeentwurf und Wiederaufnahme (27.11.2026)
+
+Ein angelegtes Wizardprojekt besitzt bereits vor START einen versionierten
+Eingabeentwurf im bestehenden Conversation-Projektzustand. Quellen, Feldentscheidungen,
+Auswahlen und letzter Wizardschritt werden dort über serverseitige Projektrechte,
+CSRF-Sitzung, Transaktion und Audit gespeichert. Operations-ID und erwartete Revision
+verhindern doppelte Wirkungen und stilles Überschreiben durch andere Fenster.
+Ein Eingabeentwurf erteilt keine Modell-/Vorschlagsfreigabe und startet keinen Worker.
+Nach START bleiben Ausführung und Revision ausschließlich über die bestehenden
+Wizardkommandos autoritativ; spätere editierbare Eingaben sind zusätzlich an diese
+Anforderungsrevision gebunden. Verspätetes Speichern vor START darf sie nicht ersetzen.
+
+Galerie und direkter Projektlink öffnen einen vorhandenen unvollständigen Wizard
+am gespeicherten Schritt. Beim Wiederöffnen wird keine neue Quellenanalyse oder
+automatische Fortsetzung ausgelöst. Benutzer können die Auswertung ausdrücklich
+fortsetzen. Abgeschlossene Ausführungen führen zum Modell. Ladefehler sind keine
+leeren Projekte; Speicherfehler bleiben sichtbar und Schließen/Navigieren wartet
+auf die Speicherung. Der Browsercache ist ergänzende Wiederherstellung, nicht die
+einzige Projektquelle. Ein lokaler Altentwurf wird nur bei fehlendem Serverentwurf
+unter der normalen Revisionskontrolle übernommen. Keine neue KI-/Embeddingpflicht.
+
+Große Entwurfsinhalte werden weder in Galerie/Entry-Metadaten noch normalen
+Conversation-Abfragen dupliziert. Reine Wiederaufnahme muss ohne Inferenz möglich
+sein. Der Nachweis umfasst einen neuen Browserkontext und einen regulären Neustart
+der isolierten Anwendung; produktive Datenbanken bleiben als Testziel verboten.
+
 Grundlage: Stabilitätsbefund vom 14.09.2026 und anschließende Nutzerfreigabe.
 Gilt für Auftragsdialog, Chattransport, Python-Agent, MCP-Fachdienste,
 Vorschläge, Projektzustand und Releaseprüfungen. Die Fachverträge für

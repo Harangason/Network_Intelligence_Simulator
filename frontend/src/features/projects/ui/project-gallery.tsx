@@ -6,12 +6,13 @@ import { Arrow } from "../../marketing/ui/marketing-shell";
 import { requestEngineeringAgentWizard } from "@/features/agent/lib/agent-task-events";
 import { createNetworkProjectId } from "@/features/projects/lib/project-ids";
 import { committedProjectExists } from "@/features/projects/lib/project-creation-recovery";
+import { WizardIntakeStore, wizardProjectDestination, type WizardResume } from '@/features/agent/lib/wizard-intake-client';
 import { readUserSettings, withProjectParam, writeUserSettings } from "@/features/settings/lib/user-settings";
 import { setWorkflowContext } from "@/features/workflow/lib/workflow-api";
 import styles from "./project-gallery.module.css";
 
 type Project = { project_id: string; name: string; description: string; active_step: string;
-  statuses: Record<string, string>; updated_at: string };
+  statuses: Record<string, string>; updated_at: string; wizard_resume?: WizardResume | null };
 type ProjectPage = { items: Project[]; total: number; next_offset: number | null };
 const steps: Record<string, string> = { engineering_model: "Engineering-Modell", routing: "Routing",
   network_editor: "Netzwerk", parameters: "Parameter", capacity_timing: "Kapazität & Timing",
@@ -52,7 +53,11 @@ export function ProjectGallery({ mode = "simulation" }: { mode?: "simulation" | 
     try { window.sessionStorage.setItem(pendingKey, project); } catch { /* Keep the in-memory identity. */ }
   }
 
-  function openCreatedProject(project: string): void {
+  async function openCreatedProject(project: string): Promise<void> {
+    if (!trace) {
+      const store = new WizardIntakeStore<Record<string, unknown>>(project, 'full', false);
+      if (!await store.read()) await store.save({ taskText: '', taskFiles: [], step: 0 });
+    }
     try { window.sessionStorage.removeItem(pendingKey); } catch { /* Navigation still works. */ }
     writeUserSettings({ ...readUserSettings(), activeProject: project });
     if (!trace) requestEngineeringAgentWizard(project, { dispatch: false });
@@ -86,15 +91,18 @@ export function ProjectGallery({ mode = "simulation" }: { mode?: "simulation" | 
     try {
       // A previous response may have been lost, including across a page reload.
       if (remembered && await committedProjectExists(project, projectName)) {
-        openCreatedProject(project);
+        await openCreatedProject(project);
         return;
       }
       await setWorkflowContext({ engineering_wizard_settings: { project_name: projectName, model_type: "custom" } }, project);
-      openCreatedProject(project);
+      await openCreatedProject(project);
     } catch (caught) {
       // The server may have committed while the request timed out in the browser.
       const committed = await committedProjectExists(project, projectName).catch(() => false);
-      if (committed) openCreatedProject(project);
+      if (committed) {
+        try { await openCreatedProject(project); }
+        catch (error) { setCreateError(error instanceof Error ? error.message : 'Der Wizardentwurf konnte nicht gesichert werden.'); }
+      }
       else setCreateError(caught instanceof Error ? caught.message : "Das Projekt konnte nicht angelegt werden.");
       setCreating(false); createBusy.current = false;
     }
@@ -157,11 +165,13 @@ export function ProjectGallery({ mode = "simulation" }: { mode?: "simulation" | 
         <span>{trace ? "Trace-Dateien laden und analysieren" : "Mit dem Engineering-Wizard starten"}</span>
       </button>
       {filtered.map(project => <article key={project.project_id} className={styles.card}>
-        <Link href={withProjectParam(destination, project.project_id)} className={styles.cardLink}>
+        <Link href={trace ? withProjectParam(destination, project.project_id) : wizardProjectDestination(project.project_id, project.wizard_resume)} className={styles.cardLink}>
         <div className={styles.cardTop}><span>{trace ? "Trace-Analyse" : steps[project.active_step] ?? "Engineering"}</span><Arrow /></div>
         <h2>{project.name || project.project_id}</h2>
         <p>{project.description || (trace ? "Eigene Trace-Dateien oder vorhandene Simulationsläufe untersuchen." : "Modell, Kommunikation und Simulation in einem Projekt.")}</p>
-        <span className={styles.status} data-status={project.statuses[project.active_step]}>{trace ? "Trace-Analyse öffnen" : statusNames[project.statuses[project.active_step]] ?? "Projekt öffnen"}</span>
+        <span className={styles.status} data-status={project.statuses[project.active_step]}>{trace ? "Trace-Analyse öffnen"
+          : project.wizard_resume?.phase === 'intake' ? `Wizard fortsetzen · Schritt ${(project.wizard_resume.step ?? 0) + 1}`
+          : project.wizard_resume ? 'Auftrag fortsetzen' : statusNames[project.statuses[project.active_step]] ?? "Projekt öffnen"}</span>
         <div className={styles.cardBottom}><time dateTime={project.updated_at}>Geändert {new Date(project.updated_at).toLocaleDateString("de-DE")}</time><span title={project.project_id}>{project.project_id.replace(/^network-project-/, "")}</span></div>
         </Link>
         {editing?.projectId === project.project_id && <form className={styles.renameForm} onSubmit={event => { event.preventDefault(); void rename(project); }}>

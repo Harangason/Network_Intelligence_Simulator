@@ -30,7 +30,7 @@ def snapshot(project_id):
     """
     with get_connection() as conn:
         row = conn.execute(
-            "SELECT state - 'ui_history' AS state FROM engineering_agent_conversations WHERE project_id=%s",
+            "SELECT state - 'ui_history' - 'wizard_intake' AS state FROM engineering_agent_conversations WHERE project_id=%s",
             (project_id,),
         ).fetchone()
     return _state_defaults(project_id, row['state'] if row else {})
@@ -469,6 +469,8 @@ def begin(prompt, context, raw_input=None, wizard_command=None):
         workflow.set_context(updates, summary=True)
         state['current_requirement'] = prompt = descriptor['prompt']
         state['wizard_request'] = {key: descriptor[key] for key in ('run_id', 'revision', 'target')}
+        if command.action == 'START' and state.get('wizard_intake'):
+            state['wizard_intake'] = {**state['wizard_intake'], 'status': 'STARTED', 'run_id': command.run_id}
         state['wizard_operations'] = dict(list({**(state.get('wizard_operations') or {}),
             command.operation_id: {**receipt(command, descriptor), 'command_fingerprint': operation_fingerprint}}.items())[-100:])
     elif ('Strukturierte Vorgaben fuer den Engineering-Agenten:' in prompt
