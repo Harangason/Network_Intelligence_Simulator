@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.1 – 2026-11-27
+- KI über das gemeinsame AI-Gateway der KI-Schicht ai-core: Der Container hängt im Netz ai-nis und nutzt ai-gateway:11436. Der alte Weg über host.docker.internal:11436 bleibt erreichbar.
+
 ## 1.1.0 – 2026-11-27
 - START-Wiederholungen behalten den vollständigen ursprünglichen Auftrag; Projekt- und Moduswechsel verwerfen verspätete UI-Aktivierungen. Quellenplanung pausiert bei Texteingabe; Geräteangaben folgen dem Parservertrag.
 - Wizard zeigt einen gestarteten Auftrag erst nach bestätigtem START; Wiederholungen erhalten ihre Lauf- und Operationskennung.

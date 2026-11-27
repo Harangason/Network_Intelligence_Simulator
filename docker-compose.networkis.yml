@@ -44,7 +44,8 @@ services:
       SIMULATOR_BACKEND_API_URL: http://127.0.0.1:15050/api
       NEXT_TELEMETRY_DISABLED: "1"
       AI_PROVIDER: ${AI_PROVIDER:-hybrid-demand}
-      LOCAL_AI_BASE_URL: ${LOCAL_AI_BASE_URL:-http://host.docker.internal:11436/v1}
+      # KI ueber das gemeinsame AI-Gateway der KI-Schicht "ai-core" (Netz ai-nis), seit 27.11.2026.
+      LOCAL_AI_BASE_URL: ${LOCAL_AI_BASE_URL:-http://ai-gateway:11436/v1}
       LOCAL_AI_MODEL: ${LOCAL_AI_MODEL:-qwen3.5:9b}
       LOCAL_AI_FAST_MODEL: ${LOCAL_AI_FAST_MODEL:-llama3.1:8b}
       LOCAL_AI_VISION_MODEL: ${LOCAL_AI_VISION_MODEL:-qwen3.5:9b}
@@ -77,12 +78,18 @@ services:
         target: /trace-output
         bind:
           create_host_path: false
+    networks: [default, ai]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:15050/api/ready', timeout=5).read()"]
       interval: 30s
       timeout: 8s
       retries: 3
       start_period: 60s
+
+networks:
+  ai:
+    name: ai-nis
+    external: true
 
 volumes:
   networkis-db-data:
