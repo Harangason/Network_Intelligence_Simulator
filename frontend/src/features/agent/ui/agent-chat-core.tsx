@@ -2812,18 +2812,6 @@ export function EngineeringAgentWizard({
     const startLifecycle: WizardStartLifecycle = { generation: wizardStartLifecycleRef.current, projectId, mode };
     const startSubmissionSequence = ++startSubmissionSequenceRef.current;
     setSubmitting(true);
-    try { await flushIntake(); }
-    catch {
-      if (startSubmissionSequence === startSubmissionSequenceRef.current) setSubmitting(false);
-      return;
-    }
-    if (!wizardStartLifecycleMatches(startLifecycle, { generation: wizardStartLifecycleRef.current,
-        projectId: readActiveProjectId(), mode })) {
-      if (startSubmissionSequence === startSubmissionSequenceRef.current) setSubmitting(false);
-      return;
-    }
-    setResumePassive(false);
-    setStatusError("");
     const selectedTechnologyValues = technologyGroup.options
       .filter((option) => selectedTechnologies.includes(option.id))
       .map((option) => option.value);
@@ -2838,7 +2826,6 @@ export function EngineeringAgentWizard({
       : "";
     const confirmedTaskText = acceptedReference ? taskText : selectSensorMeasurements(taskText, resolvedSensorMeasurements);
     const confirmedTaskSource = `${confirmedTaskText}\n${primaryFiles.map(formatTaskAttachment).join("\n")}`;
-    setTaskText(confirmedTaskText);
     const concreteTask = `${confirmedTaskText.trim() || "Aufgabe wurde als Datei uebergeben."}${attachments}${activeDocumentEquipment ? `\n${DOCUMENT_EQUIPMENT_MARKER}${JSON.stringify(activeDocumentEquipment)}` : ""}${referenceMarker ? `\n${referenceMarker}` : ""}`;
     let nextRunId = crypto.randomUUID();
     let confirmedAt = new Date().toISOString();
@@ -2878,6 +2865,20 @@ export function EngineeringAgentWizard({
     const attempt = reuseWizardStartAttempt(wizardStartIntent(nextContext, concreteTask, target), startAttemptRef.current,
       { runId: nextRunId, confirmedAt });
     const newStartAttempt = attempt !== startAttemptRef.current;
+    const retryingFrozenStart = !newStartAttempt && attempt.packet !== undefined;
+    try {
+      if (!retryingFrozenStart) await flushIntake();
+    } catch {
+      if (startSubmissionSequence === startSubmissionSequenceRef.current) setSubmitting(false);
+      return;
+    }
+    if (!wizardStartLifecycleMatches(startLifecycle, { generation: wizardStartLifecycleRef.current,
+        projectId: readActiveProjectId(), mode })) {
+      if (startSubmissionSequence === startSubmissionSequenceRef.current) setSubmitting(false);
+      return;
+    }
+    setResumePassive(false);
+    setStatusError('');
     startAttemptRef.current = attempt;
     nextRunId = attempt.runId;
     confirmedAt = attempt.confirmedAt;
@@ -2950,6 +2951,7 @@ export function EngineeringAgentWizard({
             throw new Error('Der Auftrag wurde angenommen. Der aktuelle Projekt- oder Moduskontext hat sich geändert; zum Fortsetzen den Auftrag erneut öffnen.');
           const startedPacket = attempt.packet as WizardStartPacket | undefined;
           if (!startedPacket) throw new Error('Der bestätigte START-Auftrag enthält kein gespeichertes Versandpaket.');
+          setTaskText(confirmedTaskText);
           setRunId(startedPacket.runId);
           stepNavigationIntentRef.current += 1;
           workflowEpochRef.current += 1;

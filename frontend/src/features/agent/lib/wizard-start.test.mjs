@@ -166,6 +166,9 @@ test('actual submit and sender retain the complete START packet across a missing
   let generated = 0;
   let currentProject = 'project-a';
   let matchingReceipt = false;
+  let flushIntakeCalls = 0;
+  let rejectIntakeFlush = false;
+  const normalizedTasks = [];
   const transmitted = [];
   const activations = [];
   const submittedContexts = [];
@@ -176,10 +179,11 @@ test('actual submit and sender retain the complete START packet across a missing
     wizardTargets, wizardReceipt, wizardRequestRevision, normalizeEngineeringWizardSettings,
     projectId: 'project-a', runId: 'old-run', mode: 'full', startBlockers: [], effectiveBusy: false, selectedArchitecture,
     commandInFlightRef: { current: false }, setSubmitting() {}, setStatusError() {},
+    flushIntake: async () => { flushIntakeCalls++; if (rejectIntakeFlush) throw new Error('latched draft conflict'); },
     technologyGroup: { options: [] }, selectedTechnologies: [], SCOPE_GROUP: { options: [] }, scope: ['engineering_model'],
     PROCESS_GROUP: { options: [] }, process: [], parameterMode: 'defaults', customParameters: {}, notes: '',
     primaryFiles: [], formatTaskAttachment: () => '', acceptedReference: null, taskText: 'Temperature controller task',
-    resolvedSensorMeasurements: {}, selectSensorMeasurements: value => value, setTaskText() {}, referenceMarker: '',
+    resolvedSensorMeasurements: {}, selectSensorMeasurements: value => value, setTaskText(value) { normalizedTasks.push(value); }, referenceMarker: '',
     activeDocumentEquipment: null, DOCUMENT_EQUIPMENT_MARKER: '\n- equipment: ', taskFiles: [], projectName: 'Project Alpha',
     selectedDomain: { id: 'automotive', label: 'Automotive' }, selectedIndustry: 'automotive', networkArchitecture: 'sensor_ecu_actuator',
     architectureOption: () => selectedArchitecture, architectureAiProposal: '',
@@ -218,6 +222,8 @@ test('actual submit and sender retain the complete START packet across a missing
   };
   const run = actualWizardFunctions(ui)(env);
   await run.submitQuestionnaire();
+  assert.equal(flushIntakeCalls, 1, 'a fresh START persists the current intake first');
+  assert.equal(normalizedTasks.length, 0, 'START-derived task normalization waits for server acceptance');
   assert.equal(transmitted.length, 1);
   assert.equal(activations.length, 0);
   const first = transmitted[0];
@@ -225,11 +231,20 @@ test('actual submit and sender retain the complete START packet across a missing
   assert.match(first.message.text, /RAG-Controller-Zuordnungen: 1 wiederverwendet aus 1 Projekt/);
   const originalOperation = first.body.wizard_command.operation_id;
   const originalRun = first.body.wizard_command.run_id;
+  env.taskText = 'Changed task';
+  rejectIntakeFlush = true;
+  await run.submitQuestionnaire();
+  assert.equal(flushIntakeCalls, 2, 'a changed START intent still attempts the durable draft flush');
+  assert.equal(transmitted.length, 1, 'a changed intent cannot reuse the frozen packet after a draft conflict');
+  assert.equal(env.startAttemptRef.current.packet.command.operation_id, originalOperation, 'the blocked changed intent leaves the uncertain original attempt intact');
+  env.taskText = 'Temperature controller task';
   workflow.context.engineering_wizard_settings.bus_participant_limits = { can: 20 };
   env.learnedEquipmentAssignments.push({ controller: 'Control2' });
   env.assignmentLearningCorpusSize = 2;
   matchingReceipt = true;
   await run.submitQuestionnaire();
+  assert.equal(flushIntakeCalls, 2, 'an identical retry with a frozen packet bypasses the latched draft conflict');
+  assert.deepEqual(normalizedTasks, ['Temperature controller task'], 'task normalization occurs only after acceptance');
   assert.equal(transmitted.length, 2);
   assert.deepEqual(transmitted[1], first);
   assert.equal(transmitted[1].body.wizard_command.operation_id, originalOperation);

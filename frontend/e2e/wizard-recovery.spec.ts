@@ -136,16 +136,15 @@ async function readyBoundaryStart(page: Page, project: string) {
   await dialog.getByTitle('Geräteumfang', { exact: true }).click();
   for (const [label, value] of [['Gateways', '1'], ['Controller', '2'], ['Sensoren', '1'], ['Aktoren', '1']])
     await dialog.getByLabel(`${label}: verbindliche Anzahl`, { exact: true }).fill(value);
-  for (let count = 0; count < 10; count++) {
-    const next = dialog.locator('.eng-agent-questionnaire-head').getByRole('button');
-    await expect(next).toBeEnabled();
-    if (await next.innerText() === 'Auftrag starten') {
-      await expectPrestartOverview(dialog);
-      return { dialog, start: next };
-    }
-    await next.click();
-  }
-  throw new Error('The normal questionnaire did not reach its ready START control');
+  await expect(dialog.getByTitle('Geräteumfang', { exact: true })).toHaveClass(/active/);
+  await expect(dialog.getByRole('group', { name: 'Geräteumfang prüfen', exact: true })).toBeVisible();
+  const next = dialog.locator('.eng-agent-questionnaire-head').getByRole('button', { name: 'Weiter', exact: true });
+  await expect(next).toBeEnabled();
+  await next.click();
+  await expectPrestartOverview(dialog);
+  const start = dialog.locator('.eng-agent-questionnaire-head').getByRole('button', { name: 'Auftrag starten', exact: true });
+  await expect(start).toBeEnabled();
+  return { dialog, start };
 }
 
 type BoundaryCommand = { action: string; run_id: string; operation_id: string;

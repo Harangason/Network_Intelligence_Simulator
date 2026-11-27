@@ -128,7 +128,34 @@ test('document network failure retains the complete attachment and permits only 
   expect(requests[1].source).toBe(requests[0].source);
   expect(requests[1].source_request_id).not.toBe(requests[0].source_request_id);
   await dialog.getByRole('button', { name: '4', exact: true }).click();
+  await expect(dialog.getByRole('spinbutton', { name: 'Gateways: verbindliche Anzahl', exact: true })).toBeVisible();
+  const navigationProjectId = new URL(page.url()).searchParams.get('project');
+  let equipmentStepRevision = 0;
+  await expect.poll(async () => {
+    if (!navigationProjectId) return null;
+    const response = await page.request.get('/api/engineering/agent/wizard-intake?mode=full', {
+      headers: { 'X-Project-ID': navigationProjectId },
+    });
+    if (!response.ok()) return { status: response.status() };
+    const result = await response.json();
+    const revision = result.data?.revision;
+    if (result.data?.step === 3 && Number.isInteger(revision)) equipmentStepRevision = revision;
+    return { status: response.status(), step: result.data?.step, revision };
+  }, { timeout: 15000, message: 'The equipment view is saved before returning to project description' })
+    .toMatchObject({ status: 200, step: 3, revision: expect.any(Number) });
   await dialog.getByRole('button', { name: '1', exact: true }).click();
+  await expect(description).toBeVisible();
+  await expect(notes).toBeVisible();
+  await expect.poll(async () => {
+    if (!navigationProjectId) return false;
+    const response = await page.request.get('/api/engineering/agent/wizard-intake?mode=full', {
+      headers: { 'X-Project-ID': navigationProjectId },
+    });
+    if (!response.ok()) return false;
+    const result = await response.json();
+    return result.data?.step === 0 && Number.isInteger(result.data?.revision)
+      && result.data.revision > equipmentStepRevision;
+  }, { timeout: 15000, message: 'Reload waits for the newer project-description step acknowledgement' }).toBe(true);
   await expect(dialog.getByRole('button', { name: 'Dokument erneut prüfen', exact: true })).toBeEnabled();
   expect(requests).toHaveLength(2);
   await expect.poll(async () => page.evaluate(async () => {
@@ -863,7 +890,8 @@ Klima 1 s`;
         const url = new URL(request?.url ?? String(input), location.href);
         const method = String(init?.method ?? request?.method ?? 'GET').toUpperCase();
         targeted = url.origin === location.origin && method === 'GET'
-          && url.pathname === '/api/engineering/agent/review-session';
+          && url.pathname === '/api/engineering/agent/review-session'
+          && !new Headers(init?.headers ?? request?.headers).has('X-Project-ID');
       } catch { /* Keep native fetch validation and errors authoritative. */ }
       const pending = Reflect.apply(originalFetch, this, args) as ReturnType<typeof window.fetch>;
       if (targeted) {
@@ -884,7 +912,8 @@ Klima 1 s`;
     const request = response.request();
     const url = new URL(response.url());
     return request.method() === 'GET' && url.origin === expectedOrigin
-      && url.pathname === '/api/engineering/agent/review-session';
+      && url.pathname === '/api/engineering/agent/review-session'
+      && !Object.keys(request.headers()).some(name => name.toLowerCase() === 'x-project-id');
   }).catch(error => {
     browserResponseWaitError = error instanceof Error ? error.name : 'Error';
     return undefined;
@@ -897,6 +926,14 @@ Klima 1 s`;
     }
   });
   await page.route('**/api/engineering/agent/review-session', async route => {
+    const request = route.request();
+    const requestUrl = new URL(request.url());
+    const hasProjectId = Object.keys(request.headers()).some(name => name.toLowerCase() === 'x-project-id');
+    if (request.method() !== 'GET' || requestUrl.origin !== expectedOrigin
+      || requestUrl.pathname !== '/api/engineering/agent/review-session' || hasProjectId) {
+      await route.continue();
+      return;
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       calls += 1;
