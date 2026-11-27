@@ -485,7 +485,15 @@ test('questionnaire navigation remains available while automatic document review
     const gatewayCount = dialog.getByLabel('Gateways: verbindliche Anzahl', { exact: true });
     await expect(gatewayCount).toBeVisible();
     await expect(gatewayCount).toBeDisabled();
-    await expect(dialog.getByRole('button', { name: 'Weiter', exact: true })).toBeDisabled();
+    const heldRequestSnapshot = { ...requests[0] };
+    await expectIntakeStartReady(dialog, false);
+    await expect(gatewayCount).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: 'Weiter', exact: true })).toBeEnabled();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toEqual(heldRequestSnapshot);
+    expect(heldRequestSnapshot.source).toContain(source);
+    expect(heldRequestSnapshot.source_request_id).toBeTruthy();
+    expect(starts).toEqual([]);
   } finally {
     releaseIntake();
   }
@@ -981,9 +989,17 @@ test('source planning timer respects task focus after accepted source findings @
   await page.goto('/studio/engineering?assistant=project&project=nis-e2e-source-plan-focus-' + randomUUID());
   const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
   await expect(dialog).toBeVisible();
-  // Load naturally, then pause before entering source; no wall-time race with the 700 ms timer.
-  await page.clock.pauseAt(new Date('2026-11-27T00:10:00Z'));
-  await dialog.locator('#engineering-project-name').fill('Quellenplan Fokusprüfung');
+  const projectName = dialog.locator('#engineering-project-name');
+  await expect(projectName).toBeVisible();
+  await expect(projectName).toBeEnabled();
+  const workbench = page.locator('.engineering-workspace');
+  await expect(workbench).toBeVisible();
+  await expect(workbench.locator('.empty-result, .eng-table-scroll')).toBeVisible();
+  await expect(page.getByText('Engineering-API nicht erreichbar', { exact: true })).toHaveCount(0);
+  // Let the real app finish loading first, then pause close to the browser's current clock.
+  const pauseAt = await page.evaluate(() => Date.now() + 1_000);
+  await page.clock.pauseAt(pauseAt);
+  await projectName.fill('Quellenplan Fokusprüfung');
   const description = dialog.getByLabel('Projektbeschreibung', { exact: true });
   const notes = dialog.getByLabel('Weitere Hinweise', { exact: true });
   await description.fill(source);
