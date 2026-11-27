@@ -48,6 +48,27 @@ export function documentRequestSource(description: string, attachments: string[]
   return `${documentReviewSource(description)}\n${attachments.join('\n')}`;
 }
 
+export type RestoredDocumentSourceIdentity = { projectId: string; mode: string; source: string };
+export type RestoredDocumentSourceEditIntent = RestoredDocumentSourceIdentity & { baselineSource: string };
+
+/** A source edit may enable source-only analysis/planning inside the restored project/mode while execution remains passive. */
+export function restoredDocumentSourceEditIntent(
+  baseline: RestoredDocumentSourceIdentity | null,
+  current: RestoredDocumentSourceIdentity,
+): RestoredDocumentSourceEditIntent | null {
+  if (!baseline || baseline.projectId !== current.projectId || baseline.mode !== current.mode || baseline.source === current.source) return null;
+  return { ...current, baselineSource: baseline.source };
+}
+
+export function restoredDocumentSourceEditIsCurrent(
+  baseline: RestoredDocumentSourceIdentity | null,
+  intent: RestoredDocumentSourceEditIntent | null,
+  current: RestoredDocumentSourceIdentity,
+): boolean {
+  return Boolean(baseline && intent && baseline.projectId === current.projectId && baseline.mode === current.mode
+    && intent.projectId === current.projectId && intent.mode === current.mode && intent.baselineSource === baseline.source
+    && baseline.source !== current.source && intent.source === current.source);
+}
 export function documentDeviceQuestions(source: string, proposal?: DocumentIntakeProposal | null): DocumentDeviceQuestion[] {
   const result: DocumentDeviceQuestion[] = [];
   const add = (label: string, role: DeviceRole | 'OTHER', quote: string, context: string[] = []) => {

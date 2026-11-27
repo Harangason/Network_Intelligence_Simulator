@@ -4,6 +4,7 @@
 - Angefangene Wizardaufträge werden im Projekt gespeichert und über Projektkarte oder Direktlink am gesicherten Schritt fortgesetzt.
 - Quellen, Entscheidungen und Auswahlen bleiben nach Browser- und NIS-Neustart erhalten; Speicherfehler und konkurrierende Änderungen werden angezeigt.
 - Das Wiederöffnen startet keine neue KI-Auswertung und erteilt keine Modellfreigabe.
+- Eine bewusst geänderte Quelle kann nach der Wiederaufnahme geprüft werden; die Ausführung bleibt pausiert.
 - Der lokale Reasoner akzeptiert den vorgesehenen internen ai-core-Gateway-Endpunkt; fremde Hosts und abweichende Gatewayadressen bleiben gesperrt.
 
 ## 1.1.1 – 2026-11-27

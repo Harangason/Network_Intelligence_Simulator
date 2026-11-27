@@ -1,6 +1,6 @@
 "use client";
 
-import { DOCUMENT_EQUIPMENT_MARKER, documentSourceFunctionAssignments, documentFactIdentity, documentEvidenceCounts, documentDeviceQuestions, documentRequestSource, documentReviewSource, reviewDocumentEquipment, type ReviewedDocumentEquipment } from '@/features/agent/lib/document-clarification';
+import { DOCUMENT_EQUIPMENT_MARKER, documentSourceFunctionAssignments, documentFactIdentity, documentEvidenceCounts, documentDeviceQuestions, documentRequestSource, documentReviewSource, restoredDocumentSourceEditIntent, restoredDocumentSourceEditIsCurrent, type RestoredDocumentSourceEditIntent, type RestoredDocumentSourceIdentity, reviewDocumentEquipment, type ReviewedDocumentEquipment } from '@/features/agent/lib/document-clarification';
 import type { AgentInput } from "@/features/agent/lib/agent-response";
 import { readConversation, type ConversationSnapshot } from '@/features/agent/lib/conversation-client';
 import { wizardContextForRequest, wizardConversationMatches, wizardQuestionFromConversation, wizardReceipt, wizardRequestRevision, wizardTargets, type WizardCommand } from '@/features/agent/lib/wizard-protocol';
@@ -1210,6 +1210,8 @@ export function EngineeringAgentWizard({
   const [draftSaveState, setDraftSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [resumePassive, setResumePassive] = useState(false);
   const [localRecoveryAvailable, setLocalRecoveryAvailable] = useState(false);
+  const restoredDocumentSourceBaselineRef = useRef<RestoredDocumentSourceIdentity | null>(null);
+  const restoredDocumentSourceEditIntentRef = useRef<RestoredDocumentSourceEditIntent | null>(null);
   const restoredIntakeFailures = useRef<{
     source: string; documentError: string; referenceSignature: string; referenceError: string;
   } | null>(null);
@@ -1237,6 +1239,18 @@ export function EngineeringAgentWizard({
   const referenceFiles = taskFiles.filter(file => file.source === 'reference');
   const originalTaskSource = `${taskText}\n${primaryFiles.map(formatTaskAttachment).join("\n")}`;
   const documentSourceIdentity = documentRequestSource(taskText, primaryFiles.map(formatTaskAttachment));
+  const currentRestoredDocumentSource = { projectId, mode, source: documentSourceIdentity };
+  const restoredSourceEditIsCurrent = restoredDocumentSourceEditIsCurrent(
+    restoredDocumentSourceBaselineRef.current, restoredDocumentSourceEditIntentRef.current, currentRestoredDocumentSource);
+  const passiveSourceAutomationBlocked = resumePassive && !restoredSourceEditIsCurrent;
+  useEffect(() => {
+    restoredDocumentSourceBaselineRef.current = null;
+    restoredDocumentSourceEditIntentRef.current = null;
+    return () => {
+      restoredDocumentSourceBaselineRef.current = null;
+      restoredDocumentSourceEditIntentRef.current = null;
+    };
+  }, [projectId, mode]);
   useEffect(() => () => {
     taskAttachmentRequest.current?.abort();
     taskAttachmentRequest.current = null;
@@ -1638,6 +1652,8 @@ export function EngineeringAgentWizard({
         if (stored && (!intake || intake === stored.taskText)) {
           const restoredSource = documentRequestSource(stored.taskText,
             stored.taskFiles.filter(file => file.source !== 'reference').map(formatTaskAttachment));
+          restoredDocumentSourceBaselineRef.current = { projectId, mode, source: restoredSource };
+          restoredDocumentSourceEditIntentRef.current = null;
           restoredIntakeFailures.current = { source: restoredSource, documentError: stored.documentIntakeError ?? '',
             referenceSignature: stored.referenceSignature ?? '', referenceError: stored.referenceError ?? '' };
           if (stored.documentIntakeError) documentAttemptRef.current = JSON.stringify([projectId, restoredSource]);
@@ -1695,6 +1711,9 @@ export function EngineeringAgentWizard({
       setProcess(restored.process_ids.length ? restored.process_ids : preferences.process_ids);
       setProjectName(restored.project_name || preferences.project_name);
       setSelectedIndustry(restored.model_type || preferences.model_type);
+      const restoredSource = documentRequestSource(restored.task, []);
+      restoredDocumentSourceBaselineRef.current = { projectId, mode: restored.mode, source: restoredSource };
+      restoredDocumentSourceEditIntentRef.current = null;
       setTaskText(restored.task);
       setSubmittedAt(0);
       setPhase("status");
@@ -2375,20 +2394,20 @@ export function EngineeringAgentWizard({
     Boolean(plannedEquipment.documentReviewRequired));
   const documentAttemptKey = JSON.stringify([projectId, documentSourceIdentity]);
   useEffect(() => {
-    if (resumePassive || phase !== 'questionnaire' || documentInputFocused || !documentAnalysisRequired || !taskReady || taskAttachmentError || effectiveBusy
+    if (passiveSourceAutomationBlocked || phase !== 'questionnaire' || documentInputFocused || !documentAnalysisRequired || !taskReady || taskAttachmentError || effectiveBusy
         || currentDocumentProposal || activeDocumentEquipment || documentAttemptRef.current === documentAttemptKey) return;
     const timer = window.setTimeout(() => { void reviewDocumentWithQwen(); }, 700);
     return () => window.clearTimeout(timer);
   }, [phase, documentInputFocused, documentAnalysisRequired, taskReady, taskAttachmentError, effectiveBusy, currentDocumentProposal,
-    activeDocumentEquipment, documentAttemptKey, resumePassive]);
+    activeDocumentEquipment, documentAttemptKey, passiveSourceAutomationBlocked]);
   useEffect(() => {
-    if (resumePassive || phase !== 'questionnaire' || documentInputFocused || !activeDocumentEquipment || referenceExample
+    if (passiveSourceAutomationBlocked || phase !== 'questionnaire' || documentInputFocused || !activeDocumentEquipment || referenceExample
         || !plannedEquipment.sourcePlanningRequired || effectiveBusy || !communicationSystemReady
         || (domainMismatch && !domainMismatchAccepted) || currentReference || sourcePlanAttemptRef.current === referenceSignature) return;
     const timer = window.setTimeout(() => { void referenceAction(false, 'REAL_PROJECT'); }, 700);
     return () => window.clearTimeout(timer);
   }, [phase, documentInputFocused, activeDocumentEquipment, referenceExample, plannedEquipment.sourcePlanningRequired,
-    effectiveBusy, communicationSystemReady, domainMismatch, domainMismatchAccepted, currentReference, referenceSignature, resumePassive]);
+    effectiveBusy, communicationSystemReady, domainMismatch, domainMismatchAccepted, currentReference, referenceSignature, passiveSourceAutomationBlocked]);
   const selectedArchitecture = architectureOption(networkArchitecture);
   const plannedNetworkConnections = plannedNetworkConnectionCount({
     architectureId: selectedArchitecture?.id,
@@ -2480,7 +2499,6 @@ export function EngineeringAgentWizard({
   }
 
   async function reviewDocumentWithQwen() {
-    setResumePassive(false);
     if (documentIntakeBusy || !taskSource.trim()) return;
     documentAttemptRef.current = documentAttemptKey;
     documentRequestRef.current?.abort();
@@ -2522,7 +2540,6 @@ export function EngineeringAgentWizard({
   }
 
   async function referenceAction(accept = false, mode: 'REAL_PROJECT' | 'EXAMPLE_PROJECT' = currentReference?.request.mode ?? 'EXAMPLE_PROJECT') {
-    setResumePassive(false);
     if (effectiveBusy || !activeDocumentEquipment || (mode === 'EXAMPLE_PROJECT' && !referenceExample)) return;
     if (!accept && mode === 'REAL_PROJECT') sourcePlanAttemptRef.current = referenceSignature;
     referenceRequestRef.current?.abort();
@@ -2651,6 +2668,10 @@ export function EngineeringAgentWizard({
       }
       const merged = mergeTaskAttachments(taskFiles, attachments);
       completeWizardDocumentText(merged.map(file => file.content ?? '').join('\n'));
+      if (source !== 'reference') {
+        const nextSource = documentRequestSource(taskText, merged.filter(file => file.source !== 'reference').map(formatTaskAttachment));
+        restoredDocumentSourceEditIntentRef.current = restoredDocumentSourceEditIntent(restoredDocumentSourceBaselineRef.current, { projectId, mode, source: nextSource });
+      }
       setTaskFiles(merged);
       setTaskAttachmentError('');
     } catch (error) {
@@ -3654,7 +3675,11 @@ export function EngineeringAgentWizard({
         : draftSaveState === 'saving' ? 'Entwurf wird im Projekt gespeichert …' : ''}</p>}
       {draftStorageError && phase === 'questionnaire' && <p role="alert">{draftStorageError}
         <button type="button" onClick={() => void flushIntake().catch(() => undefined)}>Speichern erneut versuchen</button></p>}
-      {resumePassive && <p role="status">Gespeicherten Wizard wiederhergestellt. Es wurde keine neue Auswertung gestartet.
+      {resumePassive && <p role="status">{restoredSourceEditIsCurrent
+        ? documentAnalysisRequired
+          ? 'Die Ausführung bleibt pausiert. Die bewusst geänderte Quelle wird nach der Eingabe erneut geprüft.'
+          : 'Die Ausführung bleibt pausiert. Die geänderte Eingabe startet keine Ausführung.'
+        : 'Gespeicherten Wizard wiederhergestellt. Es wurde keine neue Auswertung gestartet.'}
         <button type="button" disabled={effectiveBusy} onClick={() => setResumePassive(false)}>Auswertung fortsetzen</button></p>}
       {localRecoveryAvailable && phase === 'questionnaire' && <details><summary>Abweichende lokale Sicherung vorhanden</summary>
         <p>Der Projektstand wurde geladen. Eine abweichende Eingabe aus diesem Browser wurde nicht überschrieben.</p>
@@ -3731,6 +3756,8 @@ export function EngineeringAgentWizard({
                 const requirement = event.target.value;
                 const reviewedChoices = taskText.split(/\r?\n/).filter(line => /^[ \t]*- (?:Sensor-Messgrößen|Aktor-Befehle|Geräteanschlüsse|Gerätezuordnungen|Geräte-Spezifikationen):/.test(line));
                 const nextTaskText = [requirement, ...reviewedChoices].filter(Boolean).join('\n');
+                const nextSource = documentRequestSource(nextTaskText, primaryFiles.map(formatTaskAttachment));
+                restoredDocumentSourceEditIntentRef.current = restoredDocumentSourceEditIntent(restoredDocumentSourceBaselineRef.current, { projectId, mode, source: nextSource });
                 setTaskText(nextTaskText);
                 if (nextTaskText) window.sessionStorage.setItem(projectIntakeKey(projectId), JSON.stringify({ projectId, requirement: nextTaskText }));
                 else window.sessionStorage.removeItem(projectIntakeKey(projectId));
