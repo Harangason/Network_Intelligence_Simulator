@@ -113,22 +113,30 @@ export class WizardIntakeStore<T> {
 
   private async sendPending() {
     const pending = this.pending!;
+    const body = JSON.stringify({ mode: this.mode, operation_id: pending.operation_id, revision: pending.revision,
+      state: pending.state, request_revision: pending.request_revision });
     try {
-      if (!this.csrf) {
-        const session = await fetch('/api/engineering/agent/review-session', {
-          headers: { 'X-Project-ID': this.project }, cache: 'no-store', signal: AbortSignal.timeout(15000),
+      const send = async () => {
+        if (!this.csrf) {
+          const session = await fetch('/api/engineering/agent/review-session', {
+            headers: { 'X-Project-ID': this.project }, cache: 'no-store', signal: AbortSignal.timeout(15000),
+          });
+          const value = await session.json();
+          if (!session.ok || typeof value.csrf_token !== 'string' || !value.csrf_token)
+            throw new Error('Die Projektsitzung ist nicht verfügbar.');
+          this.csrf = value.csrf_token;
+        }
+        return fetch('/api/engineering/agent/wizard-intake', {
+          method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Project-ID': this.project,
+            'X-Review-CSRF': this.csrf, 'X-Human-Review': 'confirmed' },
+          body, signal: AbortSignal.timeout(15000),
         });
-        const value = await session.json();
-        if (!session.ok || typeof value.csrf_token !== 'string') throw new Error('Die Projektsitzung ist nicht verfügbar.');
-        this.csrf = value.csrf_token;
+      };
+      let response = await send();
+      if (response.status === 403) {
+        this.csrf = '';
+        response = await send();
       }
-      const response = await fetch('/api/engineering/agent/wizard-intake', {
-        method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Project-ID': this.project,
-          'X-Review-CSRF': this.csrf, 'X-Human-Review': 'confirmed' },
-        body: JSON.stringify({ mode: this.mode, operation_id: pending.operation_id, revision: pending.revision,
-          state: pending.state, request_revision: pending.request_revision }),
-        signal: AbortSignal.timeout(15000),
-      });
       if (response.status === 403) this.csrf = '';
       const accepted = await this.result(response);
       if (!accepted || accepted.operation_id !== pending.operation_id) throw new Error('Die Speicherung wurde nicht bestätigt.');

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.1.2 – 2026-11-27
+- CSRF-Sitzungswechsel wiederholen genau einmal denselben ausstehenden Wizard-Entwurf.
 - Angefangene Wizardaufträge werden im Projekt gespeichert und über Projektkarte oder Direktlink am gesicherten Schritt fortgesetzt.
 - Quellen, Entscheidungen und Auswahlen bleiben nach Browser- und NIS-Neustart erhalten; Speicherfehler und konkurrierende Änderungen werden angezeigt.
 - Das Wiederöffnen startet keine neue KI-Auswertung und erteilt keine Modellfreigabe.

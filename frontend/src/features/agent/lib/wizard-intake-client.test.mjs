@@ -3,26 +3,90 @@ import test from 'node:test';
 import { WizardIntakeStore, wizardProjectDestination } from './wizard-intake-client.ts';
 
 function fakeServer(t) {
-  let stored = null, failRead = false, loseResponse = false;
-  const writes = [];
+  let stored = null, failRead = false, loseResponse = false, sessionRevision = 0, currentSession = '';
+  let rejectedWrites = 0, failedSessions = 0;
+  const writes = [], attempts = [];
   t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
     const reply = (data, status = 200) => new Response(JSON.stringify({ success: status === 200, data,
-      status: status === 409 ? 'CONFLICT' : undefined }), { status });
-    if (url.includes('review-session')) return new Response(JSON.stringify({ csrf_token: 'session' }));
+      error: status === 403 ? 'forbidden' : undefined, status: status === 409 ? 'CONFLICT' : undefined }), { status });
+    if (url.includes('review-session')) {
+      if (failedSessions) { failedSessions -= 1; return reply(null, 503); }
+      currentSession = 'session-' + (++sessionRevision);
+      return new Response(JSON.stringify({ csrf_token: currentSession }));
+    }
     if (init.method !== 'PUT') {
       if (failRead) throw new Error('offline');
       return reply(stored);
     }
     const body = JSON.parse(init.body); writes.push(body);
-    if (stored?.operation_id !== body.operation_id && body.revision !== (stored?.revision ?? 0)) return reply(null, 409);
-    stored = { schema_version: 1, project_id: init.headers['X-Project-ID'], mode: body.mode,
+    const attempt = { body, csrf: init.headers['X-Review-CSRF'], project: init.headers['X-Project-ID'], status: 0 };
+    attempts.push(attempt);
+    if (rejectedWrites) { rejectedWrites -= 1; attempt.status = 403; return reply(null, 403); }
+    if (attempt.csrf !== currentSession) { attempt.status = 403; return reply(null, 403); }
+    if (stored?.operation_id !== body.operation_id && body.revision !== (stored?.revision ?? 0)) {
+      attempt.status = 409; return reply(null, 409);
+    }
+    stored = { schema_version: 1, project_id: attempt.project, mode: body.mode,
       revision: body.revision + 1, operation_id: body.operation_id, state: body.state, status: 'EDITING' };
+    attempt.status = 200;
     if (loseResponse) { loseResponse = false; throw new Error('lost response'); }
     return reply(stored);
   });
-  return { writes, get stored() { return stored; }, set stored(value) { stored = value; },
-    failRead() { failRead = true; }, loseResponse() { loseResponse = true; } };
+  return { writes, attempts, get stored() { return stored; }, set stored(value) { stored = value; },
+    failRead() { failRead = true; }, loseResponse() { loseResponse = true; },
+    rotateSession() { currentSession = 'session-' + (++sessionRevision); },
+    rejectNextWrites(count) { rejectedWrites = count; }, failNextSession() { failedSessions += 1; },
+    get sessionRevision() { return sessionRevision; } };
 }
+
+test('a rotated CSRF session retries the identical pending save once', async t => {
+  const server = fakeServer(t);
+  const store = new WizardIntakeStore('project-a', 'full', false);
+  await store.read();
+  store.bindRequest('request-revision-7');
+  await store.save({ taskText: 'Gespeicherte Quelle', step: 1 });
+  server.rotateSession();
+  const prior = server.attempts.at(-1);
+  await store.save({ taskText: 'Gespeicherte Quelle', step: 2 });
+  const retry = server.attempts.slice(-2);
+  assert.deepEqual(retry.map(item => item.status), [403, 200]);
+  assert.equal(retry[0].csrf, prior.csrf);
+  assert.notEqual(retry[1].csrf, prior.csrf);
+  assert.deepEqual(retry[0].body, retry[1].body);
+  assert.equal(retry[0].body.operation_id, retry[1].body.operation_id);
+  assert.equal(retry[0].body.revision, retry[1].body.revision);
+  assert.equal(retry[0].body.request_revision, 'request-revision-7');
+  assert.equal(retry[1].body.request_revision, 'request-revision-7');
+  assert.equal(retry[0].project, retry[1].project);
+  assert.equal(server.stored.operation_id, retry[0].body.operation_id);
+  assert.equal(server.stored.state.step, 2);
+});
+
+test('a second CSRF rejection stops after one identical retry', async t => {
+  const server = fakeServer(t);
+  const store = new WizardIntakeStore('project-a', 'full', false);
+  await store.read();
+  server.rejectNextWrites(2);
+  await assert.rejects(store.save({ step: 2 }), /forbidden/);
+  assert.deepEqual(server.attempts.map(item => item.status), [403, 403]);
+  assert.deepEqual(server.attempts[0].body, server.attempts[1].body);
+  assert.equal(server.attempts[0].body.operation_id, server.attempts[1].body.operation_id);
+  assert.equal(server.attempts.length, 2);
+  assert.equal(server.stored, null);
+});
+
+test('a failed session refresh does not repeat the rejected save', async t => {
+  const server = fakeServer(t);
+  const store = new WizardIntakeStore('project-a', 'full', false);
+  await store.read();
+  await store.save({ step: 1 });
+  server.rotateSession();
+  server.failNextSession();
+  await assert.rejects(store.save({ step: 2 }), /Projektsitzung/);
+  assert.equal(server.attempts.at(-1).status, 403);
+  assert.equal(server.attempts.length, 2);
+  assert.equal(server.stored.state.step, 1);
+});
 
 test('fresh browser restores saved step, sources and choices from the project', async t => {
   fakeServer(t);

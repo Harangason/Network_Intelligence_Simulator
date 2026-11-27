@@ -148,6 +148,29 @@ test('document network failure retains the complete attachment and permits only 
       };
     });
   })).toBe(source.length);
+  const projectId = new URL(page.url()).searchParams.get('project');
+  const sourceSha256 = createHash('sha256').update(source, 'utf8').digest('hex');
+  await expect.poll(async () => {
+    if (!projectId) return null;
+    const response = await page.request.get('/api/engineering/agent/wizard-intake?mode=full', {
+      headers: { 'X-Project-ID': projectId },
+    });
+    if (!response.ok()) return { status: response.status() };
+    const result = await response.json();
+    const state = result.data?.state;
+    const file = state?.taskFiles?.[0];
+    return {
+      status: response.status(), projectId: result.data?.project_id, mode: result.data?.mode,
+      taskText: state?.taskText, notes: state?.notes, error: state?.documentIntakeError,
+      fileLength: typeof file?.content === 'string' ? file.content.length : 0,
+      fileSha256: typeof file?.content === 'string' ? createHash('sha256').update(file.content, 'utf8').digest('hex') : '',
+    };
+  }, { timeout: 15000, message: 'The exact failed-intake state is acknowledged by the project draft before reload' }).toEqual({
+    status: 200, projectId, mode: 'full', taskText: 'Vollständige Anlage prüfen.',
+    notes: 'Freigaben erst nach vollständiger Prüfung.',
+    error: expect.stringContaining('Verbindung zur lokalen Dokumentauswertung wurde unterbrochen'),
+    fileLength: source.length, fileSha256: sourceSha256,
+  });
   await page.reload();
   await expect(description).toHaveValue('Vollständige Anlage prüfen.');
   await expect(notes).toHaveValue('Freigaben erst nach vollständiger Prüfung.');
