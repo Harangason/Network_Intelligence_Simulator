@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.1.2 – 2026-11-28
+- Die Geräteplanung wertet Abschnittskontexte einmal je Originalquelle aus und lädt für Identitätsprüfungen nur benötigte Registerfelder; Quellenzitate und Konfliktprüfungen bleiben vollständig erhalten.
 - Technologiequellen bewahren Originalbelege mit korrekter Abschnittszuordnung und behandeln Mengen je nach belegtem Objekt und Systembereich.
 - Nach verlorenem START-Beleg bleibt eine identische Wiederholung am eingefrorenen Auftrag; geänderte Eingaben benötigen weiterhin einen erfolgreichen Entwurfsabgleich.
 - CSRF-Sitzungswechsel wiederholen genau einmal denselben ausstehenden Wizard-Entwurf.

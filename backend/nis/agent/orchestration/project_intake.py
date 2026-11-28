@@ -317,7 +317,7 @@ def _document_context_heading(text: str) -> bool:
             return False
         from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY
         try:
-            DEFAULT_TECHNOLOGY_REGISTRY.profile(re.sub(r'^\d+\s+', '', text).strip())
+            DEFAULT_TECHNOLOGY_REGISTRY.profile(re.sub(r'^\d+\s+', '', text).strip(), fields=('id',))
         except KeyError:
             pass
         else:
@@ -680,15 +680,20 @@ def document_registered_transport_citation(name: str, quote: str, *, profiles=No
     except KeyError:
         return False
     text = normalize(quote)
-    if profiles is None:
-        profiles = DEFAULT_TECHNOLOGY_REGISTRY.profiles()
-    other_aliases = {normalize(alias) for other in profiles
-                     if other['id'] != profile['id'] for alias in [other['id'], *other.get('aliases', [])]}
+    other_aliases = None
     for alias in [profile['id'], *profile.get('aliases', [])]:
         label = normalize(alias)
         for match in re.finditer(r'(?<![\w])' + re.escape(label) + r'(?![\w])', text):
             if re.match(_DOCUMENT_TRANSPORT_QUALIFIER, text[match.end():]):
                 continue
+            # Most source rows contain no alias for this technology. Expand the
+            # ambiguity check only for a real match, retaining every variant.
+            if other_aliases is None:
+                if profiles is None:
+                    profiles = DEFAULT_TECHNOLOGY_REGISTRY.profiles()
+                other_aliases = {normalize(alias) for other in profiles
+                                 if other['id'] != profile['id']
+                                 for alias in [other['id'], *other.get('aliases', [])]}
             if not any(label in other and len(other) > len(label)
                        and any(outer.start() <= match.start() and outer.end() >= match.end()
                                for outer in re.finditer(r'(?<![\w])' + re.escape(other) + r'(?![\w])', text))
@@ -1005,9 +1010,13 @@ def document_technology_source_evidence(source: str, *, scope_prefix='') -> list
     """Rebuild every eligible transport citation from the complete source."""
     import hashlib
     import json
+    from bisect import bisect_right
     from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY
     profiles = DEFAULT_TECHNOLOGY_REGISTRY.profiles()
     aliases = document_device_aliases(source)
+    # One immutable lookup per source invocation; each row keeps its exact
+    # original offset and context without rescanning the complete document.
+    context_offsets, context_values = document_source_contexts(scope_prefix + source)
     evidence = {}
     cursor = 0
     for row in document_source_references(source):
@@ -1026,7 +1035,7 @@ def document_technology_source_evidence(source: str, *, scope_prefix='') -> list
         if citation_start < 0:
             continue
         cursor = row_end
-        context = _document_source_context_for_row(source, citation_start, scope_prefix=scope_prefix)
+        context = list(context_values[bisect_right(context_offsets, len(scope_prefix) + citation_start) - 1])
         line_start = source.rfind('\n', 0, citation_start) + 1
         preceding = source[max(0, line_start - 240):line_start]
         for profile in document_transport_candidates(quote, profiles, context_aliases=aliases, scope_prefix=scope_prefix):
