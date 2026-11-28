@@ -61,3 +61,58 @@ Rohbelege und Workload liegen unter
 `F:/CodexOrdner/visualizations/2026/11/23/01a20983-66d8-78d3-a2b4-c6ded9c3c915/resume-20261125/known-errors-repair-20261126/cluster-planning-repair-20261128`.
 Budgetgrenze: 50 Prozent Wochenverbrauch; Abstimmung mit anderen Chats nur
 über den Nutzer. Historische PASS-Belege werden nicht auf neue Quellen übertragen.
+
+## Reale native Wiederholung und Owner-ID-Korrektur
+
+Der isolierte Kandidat `cb79191ef088` (Commit `00ab382e`, Image
+`19b2424319d6…`) hat die unveränderte Originaldatei vollständig in 15 Abschnitten
+ausgewertet. Beide LIN-Zitate und die bestätigte Auswahl 25 LIN-Netze blieben
+erhalten. 50 funktional benannte Controller wurden anschließend in sieben
+realen Modellantworten validiert. Das ist noch kein gespeichertes Gesamtmodell.
+
+Das erste Sensorpaket scheiterte in beiden tatsächlichen Versuchen:
+`owner_device_id` enthielt Controllernamen statt vorhandener Geräte-IDs.
+Die bestehende öffentliche Prüfung lehnte diese Antwort korrekt ab. Das
+interne native Ausgabeschema ließ zuvor beliebige Zeichenfolgen zu. Der exakte
+gesicherte Fehlerbody bestand dieses alte Schema; eine Gegenprobe mit dem
+korrigierten Decoder weist ihn ab. Eine synthetische Ersetzung durch die
+zugehörigen gültigen IDs ist ausschließlich eine positive Gegenprobe und kein
+erfolgreicher neuer Modelllauf.
+
+Der native Decoder begrenzt separate Inventarrollen und einzelne neue
+Hardwareentscheidungen auf vorhandene Controller-/Gateway-IDs desselben
+Quellenprofils. Ohne passenden Host bleibt null möglich. Eine gemischte
+Sammelantwort kann weiterhin ihren eigenen Controller enthalten; die strenge
+öffentliche Identitätsprüfung bleibt dort erhalten. Kein Anzeigename wird
+automatisch in eine ID umgeschrieben. Modellinstruktion, kompakter Codec und
+öffentliche Prüfung verwenden denselben Identitätsvertrag.
+
+Gezielte RED-Gegenproben: 10 Fehler und 2 positive Kontrollen am alten Schema.
+Der vollständige lokale Reasoner-Nachlauf ergab 144 PASS und zwei Fehler in
+alten Schema-Erwartungen. Diese erwarteten ohne vorhandenen Controller noch
+eine freie Owner-Zeichenfolge; die Erwartungen wurden auf ausschließlich null
+verschärft. Abschließender fokussierter Nachtest: 18 PASS, 131 nicht ausgewählt,
+einschließlich gültiger/falscher Rollen und Profile, fehlender Hosts,
+Batch-/Codec-Erhaltung und derselben Antwort als Controllerquelle. Ein neuer
+Test hatte zunächst vorbereitete Fakten statt der Originalquelle geändert;
+die öffentliche Quellenprüfung wies diese Fixture korrekt ab. Das Original
+bleibt erhalten, die korrigierte Probe verwendet eine echte generische Quelle.
+
+Der parallel begonnene vollständige Releasegate `4dbc7674210e` wurde nach dem
+zweiten nativen Fehler vor weiteren Codeänderungen kontrolliert beendet.
+Sein Backendlauf gilt nicht als PASS. Originalreceipt und Logs bleiben erhalten;
+die eigene Wegwerf-Datenbank wurde durch den kanonischen Launcher entfernt
+und ihre Abwesenheit bestätigt.
+
+CB791 ist vollständig lesend archiviert: 29 Dateien, Datenbankdump mit TOC,
+vier Laufzeitwurzeln und Inhaltsprüfsummen; ein unabhängiger Leser bestätigte
+alle 42 Wurzeleinträge. Ein tatsächlicher Restore wurde nicht ausgeführt.
+Originalreceipt bleibt PREPARED, Images bleiben erhalten. Die spezifische
+Zustimmung für dessen Stack-only-Entfernung ist noch offen. Vor ihrem Eingang
+erfolgt kein Ersatz des geschützten Stacks.
+
+Die Owner-Korrektur ist noch nicht produktiv. Weiter offen: korrigierter
+nativer Originallauf bis zu gespeicherten Geräten/Clustern und erfolgreicher
+Simulation, die vollständigen vorgeschriebenen Prüfungen, exakter PASS-Beleg,
+Produktübernahme und Push. Die unveränderte Frontendprüfung mit 802 PASS und
+TypeScript Exit 0 ersetzt diese Nachweise nicht.

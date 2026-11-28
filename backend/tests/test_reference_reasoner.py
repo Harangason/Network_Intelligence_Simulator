@@ -1054,9 +1054,10 @@ def test_existing_binding_schema_excludes_incompatible_immutable_identities(mism
     new_choice = schema['properties']['inventory_choices']['items']
     alternatives = new_choice.get('anyOf', [new_choice])
     role = prepared['facts'][target['fact_id']]['role']
-    assert len(alternatives) == (1 if role == 'CONTROLLER' else 2)
-    assert {row['properties']['owner_device_id']['type'] for row in alternatives} == (
-        {'null'} if role == 'CONTROLLER' else {'null', 'string'})
+    # Only a sensor is supplied; no controller/gateway can be selected as
+    # owner. A free string here would admit an invented or wrong-role owner.
+    assert len(alternatives) == 1
+    assert {row['properties']['owner_device_id']['type'] for row in alternatives} == {'null'}
     for row in alternatives:
         assert row['properties']['choice_kind']['enum'] == ['NEW_' + role]
         assert 'device_id' not in row['properties']
