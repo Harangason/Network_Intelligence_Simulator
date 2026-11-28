@@ -415,6 +415,19 @@ async function completeThroughWizard(page: Page, project: string, restart: boole
   let runId: string | undefined;
   const reviewed = new Set<string>();
   let restartedJobId: string | undefined;
+  let restoredExecution: { projectId: string; runId: string; requestRevision: string } | undefined;
+  const reopenWizardForSameExecution = async (before: any) => {
+    expect(before.project_id).toBe(project);
+    const expected = before.context.agent_execution;
+    expect(expected?.run_id).toBeTruthy();
+    expect(expected?.request_revision).toBeTruthy();
+    await openWizard(page, project);
+    const restored = await readProject(page, project, '/api/engineering/workflow?view=summary');
+    expect(restored.project_id).toBe(before.project_id);
+    expect(restored.context.agent_execution?.run_id).toBe(expected.run_id);
+    expect(restored.context.agent_execution?.request_revision).toBe(expected.request_revision);
+    restoredExecution = { projectId: project, runId: expected.run_id, requestRevision: expected.request_revision };
+  };
   let watchdog = new WizardProgressWatchdog(performance.now());
   for (let checkpoint = 0; checkpoint < 16; checkpoint++) {
     let workflow: any;
@@ -426,6 +439,12 @@ async function completeThroughWizard(page: Page, project: string, restart: boole
       await assertEngineeringPageHealthy(page);
       workflow = await readProject(page, project, '/api/engineering/workflow?view=summary');
       const progress = watchdog.observe(workflow, performance.now());
+      const execution = workflow.context.agent_execution;
+      const restoredExecutionMatches = Boolean(restoredExecution
+        && workflow.project_id === restoredExecution.projectId
+        && execution?.run_id === restoredExecution.runId
+        && execution?.request_revision === restoredExecution.requestRevision);
+      if (restoredExecution && (!restoredExecutionMatches || !['RUNNING', 'READY_TO_CONTINUE', 'REVIEW_REQUIRED'].includes(execution?.state))) restoredExecution = undefined;
       if (progress.advanced) progressMilestones.get(test.info().testId)!.push({
         at: new Date().toISOString(), frontier: progress.frontier,
         completedThrough: steps[progress.frontier - 1],
@@ -437,12 +456,11 @@ async function completeThroughWizard(page: Page, project: string, restart: boole
         if (running) {
           restartedJobId = running.id;
           await restartApplication(page, true);
-          await openWizard(page, project);
+          await reopenWizardForSameExecution(workflow);
           return false;
         }
       }
       if (steps.every(step => done.has(workflow.statuses[step]))) return true;
-      const execution = workflow.context.agent_execution;
       if (execution?.state === 'REVIEW_REQUIRED') {
         const conversation = await readProject(page, project, '/api/engineering/agent/conversation');
         proposalId = conversation.data.active_proposal;
@@ -456,8 +474,9 @@ async function completeThroughWizard(page: Page, project: string, restart: boole
         }
         // While a large continuation is generating, the last committed server
         // checkpoint can still be READY. Act only when the UI offers it too.
+        const buttonName = execution?.state === 'READY_TO_CONTINUE' && restoredExecutionMatches ? 'Auswertung fortsetzen' : 'Auftrag fortsetzen';
         const button = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' })
-          .getByRole('button', { name: 'Auftrag fortsetzen', exact: true });
+          .getByRole('button', { name: buttonName, exact: true });
         return Date.now() - readySince > 5000 && await button.evaluateAll(buttons => buttons.some(button => !(button as HTMLButtonElement).disabled && button.getClientRects().length > 0 && getComputedStyle(button).visibility !== "hidden"));
       }
       return ['BLOCKED', 'FAILED', 'INCOMPLETE'].includes(execution?.state);
@@ -515,20 +534,45 @@ async function completeThroughWizard(page: Page, project: string, restart: boole
       throw new Error(`Wizard ${execution.state} at ${execution.step}: ${execution.message}`);
     }
     if (execution?.state === 'READY_TO_CONTINUE' || (execution?.state === 'BLOCKED' && execution.recoverable === true)) {
-      const button = dialog.getByRole('button', { name: 'Auftrag fortsetzen', exact: true });
+      const restoredResume = execution?.state === 'READY_TO_CONTINUE' && restoredExecution
+        && workflow.project_id === restoredExecution.projectId
+        && execution?.run_id === restoredExecution.runId
+        && execution?.request_revision === restoredExecution.requestRevision;
+      const buttonName = restoredResume ? 'Auswertung fortsetzen' : 'Auftrag fortsetzen';
+      const button = dialog.getByRole('button', { name: buttonName, exact: true });
+      const continuationStarted = performance.now();
+      const continuationDeadline = continuationStarted + Math.min(60_000, watchdog.remaining(continuationStarted));
+      const restoredContinueRequest = restoredResume ? page.waitForRequest(request => request.url().endsWith('/api/agent/chat')
+        && request.method() === 'POST' && request.postDataJSON()?.wizard_command?.action === 'CONTINUE', { timeout: Math.max(1, continuationDeadline - performance.now()) }) : undefined;
+      if (restoredContinueRequest) void restoredContinueRequest.catch(() => undefined);
       try {
         await button.click({ timeout: 2000 });
+        if (restoredResume) {
+          const request = await restoredContinueRequest!;
+          const command = request.postDataJSON()?.wizard_command;
+          expect(new URL(page.url()).searchParams.get('project')).toBe(project);
+          expect(command?.run_id).toBe(runId);
+          expect(command?.request_revision).toBe(execution.request_revision);
+        }
       } catch (error) {
         const latest = await readProject(page, project, '/api/engineering/workflow?view=summary');
+        if (restoredResume) throw error;
         if (latest.context.agent_execution?.updated_at === execution.updated_at && await button.evaluateAll(buttons => buttons.some(button => !(button as HTMLButtonElement).disabled && button.getClientRects().length > 0 && getComputedStyle(button).visibility !== "hidden"))) throw error;
         continue;
       }
       await expect.poll(async () => {
         const latest = await readProject(page, project, '/api/engineering/workflow?view=summary');
+        if (restoredResume) {
+          expect(performance.now(), 'Restored continuation must remain inside the existing operation deadline.').toBeLessThan(continuationDeadline);
+          expect(latest.project_id).toBe(project);
+          expect(latest.context.agent_execution?.run_id).toBe(runId);
+          expect(latest.context.agent_execution?.request_revision).toBe(execution.request_revision);
+        }
         return latest.context.agent_execution?.updated_at !== execution.updated_at
           || latest.context.agent_execution?.state === 'RUNNING'
           || latest.statuses?.[execution.step] === 'IN_PROGRESS';
-      }, { timeout: 60_000 }).toBe(true);
+      }, { timeout: restoredResume ? Math.max(1, continuationDeadline - performance.now()) : 60_000 }).toBe(true);
+      if (restoredResume) restoredExecution = undefined;
       continue;
     }
     const candidate = await readProject(page, project, `/api/engineering/agent/proposals/${proposalId}`);
@@ -569,10 +613,16 @@ async function completeThroughWizard(page: Page, project: string, restart: boole
       expect(amended.context.agent_execution?.run_id).toBe(runId);
       watchdog = new WizardProgressWatchdog(performance.now(), amended);
     }
-    if (reviewCount === 1) await openWizard(page, project); // Durable reload after a real commit.
+    if (reviewCount === 1) {
+      const beforeRestore = await readProject(page, project, '/api/engineering/workflow?view=summary');
+      expect(beforeRestore.context.agent_execution?.run_id).toBe(runId);
+      await reopenWizardForSameExecution(beforeRestore); // Explicit restore path after a real commit.
+    }
     if (restart && reviewCount === 2) {
+      const beforeRestart = await readProject(page, project, '/api/engineering/workflow?view=summary');
+      expect(beforeRestart.context.agent_execution?.run_id).toBe(runId);
       await restartApplication(page);
-      await openWizard(page, project);
+      await reopenWizardForSameExecution(beforeRestart);
     }
     await expect.poll(async () => {
       const current = await readProject(page, project, '/api/engineering/workflow?view=summary');
@@ -613,19 +663,15 @@ test('new small wizard traverses all nine stages and survives reload/restart @sm
   for (const [label, value] of [['Gateways', '1'], ['Controller', '2'], ['Sensoren', '1'], ['Aktoren', '1']]) await dialog.getByLabel(`${label}: verbindliche Anzahl`, { exact: true }).fill(value);
   const startRequest = page.waitForRequest(request => request.url().endsWith('/api/agent/chat')
     && request.method() === 'POST' && request.postDataJSON()?.wizard_command?.action === 'START');
-  // Use the same visible questionnaire navigation a user uses; never inject generated model rows.
-  for (let step = 0; step < 10; step++) {
-    const submit = dialog.locator('.eng-agent-questionnaire-head').getByRole('button');
-    await expect(submit).toBeEnabled();
-    const name = await submit.innerText();
-    if (name === 'Auftrag starten') {
-      await expectPrestartOverview(dialog);
-      await testInfo.attach('prestart-overview', { body: await dialog.screenshot(), contentType: 'image/png' });
-    }
-    await submit.click();
-    if (name === 'Auftrag starten') break;
-    if (step === 9) throw new Error('Questionnaire did not offer submit.');
-  }
+  // Use named controls so an asynchronous step change cannot turn this click into START.
+  const next = dialog.locator('.eng-agent-questionnaire-head').getByRole('button', { name: 'Weiter', exact: true });
+  await expect(next).toBeEnabled();
+  await next.click();
+  await expectPrestartOverview(dialog);
+  await testInfo.attach('prestart-overview', { body: await dialog.screenshot(), contentType: 'image/png' });
+  const start = dialog.getByRole('button', { name: 'Auftrag starten', exact: true });
+  await expect(start).toBeEnabled();
+  await start.click();
   const requested = (await startRequest).postDataJSON().wizard_command.wizard_context;
   expect(requested.technologies, 'An explicit CAN-FD task must not silently request LIN and SOME/IP.').toEqual(['CAN-FD (can_fd)']);
   // Preserve a real pending model through parameter save and renewed review.
