@@ -468,6 +468,8 @@ def test_repeated_bus_cannot_replace_other_explicitly_cited_registered_transport
     data['technologies'].extend([{'name': 'CAN-FD', 'kind': 'TRANSPORT', 'source_quote': 'CAN-FD'}] * 3)
     with pytest.raises(ValueError, match='ethernet, lin'):
         validate_document_interpretation(data, source)
+    data['technologies'] = [item for item in data['technologies'] if item['source_quote'] != 'CAN-FD']
+    data['technologies'].append({'name': 'CAN-FD', 'kind': 'TRANSPORT', 'source_quote': 'CAN-FD'})
     data['technologies'].extend({'name': name, 'kind': 'TRANSPORT', 'source_quote': name} for name in ['Ethernet', 'LIN'])
     validate_document_interpretation(data, source)
 
@@ -655,8 +657,13 @@ def test_bounded_local_repair_uses_validation_feedback_and_original_source():
 
 def test_an_actual_adc_input_is_not_hidden_by_a_same_named_controller():
     data = interpretation()
-    data['technologies'].append({'name': 'ADC', 'kind': 'TRANSPORT', 'source_quote': 'Anschluss: ADC Eingang'})
-    assert validate_document_interpretation(data, SOURCE)['technologies'][1]['kind'] == 'TRANSPORT'
+    result = validate_document_interpretation(data, SOURCE)
+    assert any(item['kind'] == 'DEVICE_ALIAS' and item['name'] == 'ADC'
+               and item['source_quote'] == '1.1 ADAS Domain Controller (ADC)'
+               for item in result['technologies'])
+    assert any(item['kind'] == 'TRANSPORT' and item['name'] == 'ADC'
+               and item['source_quote'] == 'Anschluss: ADC Eingang'
+               for item in result['technologies'])
 
 
 def test_unicode_hyphen_transport_labels_preserve_the_original_source_quote():
@@ -1194,12 +1201,17 @@ def test_functional_partner_aliases_and_direct_sensor_links_are_not_false_protoc
     assert set(unknown) == {'GMSL', 'FPD-Link', 'GigE'}
 
 
-def test_unicode_transport_spelling_has_one_registry_identity_and_merged_fact():
+def test_unicode_transport_spellings_keep_one_registry_identity_and_both_source_facts():
     from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY
     from backend.nis.agent.orchestration.project_intake import compose_document_proposal
     assert {DEFAULT_TECHNOLOGY_REGISTRY.normalize_id(name) for name in ['CAN-FD', 'CAN‑FD', 'can_fd']} == {'can_fd'}
     parts = [{'components': [], 'technologies': [{'name': name, 'kind': 'TRANSPORT', 'source_quote': name}]} for name in ['CAN‑FD', 'can_fd']]
-    assert len(compose_document_proposal(parts)['technologies']) == 1
+    technologies = compose_document_proposal(parts)['technologies']
+    assert len({DEFAULT_TECHNOLOGY_REGISTRY.normalize_id(item['name']) for item in technologies}) == 1
+    assert {item['source_quote'] for item in technologies} == {'CAN‑FD', 'can_fd'}
+    reverse = compose_document_proposal(list(reversed(parts)))['technologies']
+    assert {item['source_quote'] for item in reverse} == {'CAN‑FD', 'can_fd'}
+    assert len(compose_document_proposal([*parts, parts[0]])['technologies']) == 2
 
 
 def test_robotics_markdown_preserves_all_ten_function_scopes_and_110_requirements_without_test_hardware():
@@ -2019,3 +2031,309 @@ def test_transport_declarations_remain_technology_evidence_not_functions(declara
     grounding = document_technology_grounding(document_output_schema(declaration, DocumentInterpretation.model_json_schema()))
     assert identity in grounding[field]
     assert ''.join(row['text'] for row in rows) == declaration
+
+def test_document_technology_questions_rebuild_all_citations_and_require_bound_meaning_and_scope():
+    import hashlib
+    from backend.nis.agent.orchestration.project_intake import (
+        document_technology_quantity_conflicts, document_technology_source_evidence,
+        validate_document_technology_answers,
+    )
+    source = 'Kommunikationssysteme:\n25 LIN\n## Kapitel 31\n20 LIN'
+    digest = hashlib.sha256(source.encode()).hexdigest()
+    technologies = [{'name': row['technology_id'], 'kind': 'TRANSPORT',
+                     'source_quote': row['source_quote'], 'source_context': row['source_context']}
+                    for row in document_technology_source_evidence(source)]
+    questions = document_technology_quantity_conflicts(technologies, digest, source)
+    assert questions == document_technology_quantity_conflicts(list(reversed(technologies)), digest, source)
+    assert len(questions) == 1
+    question = questions[0]
+    assert {row['quantity'] for row in question['evidence']} == {20, 25}
+    assert set(question['required_confirmations']) == {'QUANTITY_MEANING_NETWORK_COUNT', 'SAME_PROJECT_TOTAL'}
+    selected = next(row for row in question['evidence'] if row['quantity'] == 25)
+    answer = {'question_id': question['id'], 'selected_evidence_id': selected['id'],
+              'quantity_meaning_confirmation': 'NETWORK_COUNT', 'scope_confirmation': 'SAME_PROJECT_TOTAL'}
+    accepted = validate_document_technology_answers(technologies, questions, [answer], digest, source)
+    assert accepted[0]['quantity'] == 25 and accepted[0]['quantity_meaning_basis'] == 'USER_CONFIRMED'
+    with pytest.raises(ValueError):
+        validate_document_technology_answers(technologies, questions,
+            [{**answer, 'quantity_meaning_confirmation': None}], digest, source)
+    with pytest.raises(ValueError):
+        document_technology_quantity_conflicts(technologies[:1], digest, source)
+
+
+def test_reviewed_document_rebuilds_full_source_evidence_and_binds_authorized_project():
+    import copy
+    import hashlib
+    from backend.nis.agent.orchestration.project_intake import (
+        document_technology_quantity_conflicts, document_technology_source_evidence,
+        reviewed_document_evidence,
+    )
+    source = 'Kommunikationssysteme:\n25 LIN\n## Kapitel 31\n20 LIN'
+    digest = hashlib.sha256(source.encode()).hexdigest()
+    technologies = [{'name': row['technology_id'], 'kind': 'TRANSPORT',
+                     'source_quote': row['source_quote'], 'source_context': row['source_context']}
+                    for row in document_technology_source_evidence(source)]
+    questions = document_technology_quantity_conflicts(technologies, digest, source)
+    selected = next(row for row in questions[0]['evidence'] if row['quantity'] == 25)
+    envelope = {'source_text': source, 'source_sha256': digest, 'source_chars': len(source),
+        'source_name': 'neu9.txt', 'facts': [], 'technologies': technologies, 'questions': [], 'answers': [],
+        'project_id': 'project-a', 'technology_conflicts': questions,
+        'technology_answers': [{'question_id': questions[0]['id'], 'selected_evidence_id': selected['id'],
+            'quantity_meaning_confirmation': 'NETWORK_COUNT', 'scope_confirmation': 'SAME_PROJECT_TOTAL'}],
+        'function_assignments': {}, 'devices': []}
+    prompt = source + '\n- Dokument-Geräte: ' + json.dumps(envelope, ensure_ascii=False)
+    reviewed = reviewed_document_evidence(prompt, expected_project_id='project-a')
+    assert reviewed['technology_decisions'][0]['quantity'] == 25
+    with pytest.raises(ValueError, match='autorisierte Projekt gebunden'):
+        reviewed_document_evidence(prompt, expected_project_id='project-b')
+    dropped = copy.deepcopy(envelope)
+    dropped['technologies'].pop()
+    dropped_prompt = source + '\n- Dokument-Geräte: ' + json.dumps(dropped, ensure_ascii=False)
+    with pytest.raises(ValueError):
+        reviewed_document_evidence(dropped_prompt, expected_project_id='project-a')
+    omitted = copy.deepcopy(envelope)
+    omitted['technology_conflicts'] = []
+    omitted_prompt = source + '\n- Dokument-Geräte: ' + json.dumps(omitted, ensure_ascii=False)
+    with pytest.raises(ValueError):
+        reviewed_document_evidence(omitted_prompt, expected_project_id='project-a')
+
+
+def test_technology_quantity_units_are_local_and_collect_every_occurrence():
+    import hashlib
+    from backend.nis.agent.orchestration.project_intake import document_technology_quantity_conflicts, document_technology_source_evidence
+    participants = '25 LIN Teilnehmer\n20 LIN Teilnehmer'
+    participant_rows = document_technology_source_evidence(participants)
+    participant_techs = [{'name': row['technology_id'], 'kind': 'TRANSPORT', 'source_quote': row['source_quote'], 'source_context': row['source_context']} for row in participant_rows]
+    assert document_technology_quantity_conflicts(participant_techs, hashlib.sha256(participants.encode()).hexdigest(), participants) == []
+    mixed = 'Systemumfang:\n25 LIN Netze bei 19.2 kbit/s\n20 LIN Netze bei 9.6 kbit/s'
+    mixed_rows = document_technology_source_evidence(mixed)
+    mixed_techs = [{'name': row['technology_id'], 'kind': 'TRANSPORT', 'source_quote': row['source_quote'], 'source_context': row['source_context']} for row in mixed_rows]
+    mixed_questions = document_technology_quantity_conflicts(mixed_techs, hashlib.sha256(mixed.encode()).hexdigest(), mixed)
+    assert len(mixed_questions) == 1
+    assert 'SAME_PROJECT_TOTAL' in mixed_questions[0]['required_confirmations']
+    single_quote = 'Systemumfang: 25 LIN Netze; alternativ 20 LIN Netze'
+    single_rows = document_technology_source_evidence(single_quote)
+    single_techs = [{'name': row['technology_id'], 'kind': 'TRANSPORT', 'source_quote': row['source_quote'], 'source_context': row['source_context']} for row in single_rows]
+    single_questions = document_technology_quantity_conflicts(single_techs, hashlib.sha256(single_quote.encode()).hexdigest(), single_quote)
+    assert len(single_questions) == 1 and {row['quantity'] for row in single_questions[0]['evidence']} == {20, 25}
+    assert 'SAME_PROJECT_TOTAL' in single_questions[0]['required_confirmations']
+
+
+def test_source_scope_is_unknown_until_explicitly_separate_and_count_gate_is_project_total_only(monkeypatch):
+    import hashlib
+    from backend.nis.agent.orchestration.project_intake import (
+        _validate_reference_design, _validate_source_technology_network_counts,
+        document_technology_quantity_conflicts, document_technology_source_evidence,
+    )
+    unknown = '## Abschnitt A\n25 LIN Netze\n## Abschnitt B\n20 LIN Netze'
+    rows = document_technology_source_evidence(unknown)
+    techs = [{'name': row['technology_id'], 'kind': 'TRANSPORT', 'source_quote': row['source_quote'], 'source_context': row['source_context']} for row in rows]
+    questions = document_technology_quantity_conflicts(techs, hashlib.sha256(unknown.encode()).hexdigest(), unknown)
+    assert len(questions) == 1 and 'SAME_PROJECT_TOTAL' in questions[0]['required_confirmations']
+    separate = '## Getrennte Systeme A\n25 LIN Netze\n## Getrennte Systeme B\n20 LIN Netze'
+    rows = document_technology_source_evidence(separate)
+    techs = [{'name': row['technology_id'], 'kind': 'TRANSPORT', 'source_quote': row['source_quote'], 'source_context': row['source_context']} for row in rows]
+    assert document_technology_quantity_conflicts(techs, hashlib.sha256(separate.encode()).hexdigest(), separate) == []
+    decision = [{'question_id': 'TQ', 'technology_id': 'lin', 'quantity': 2}]
+    incomplete = {'a': {'technology': 'LIN', 'network_scope': 'A'}}
+    # Inventory-only and per-profile phases must not enforce a project total.
+    from backend.nis.agent.orchestration.project_intake import _validate_source_technology_network_counts
+    assert _validate_source_technology_network_counts(incomplete, [], partial_inventory=True) == []
+    with pytest.raises(ValueError, match='fordert 2 getrennte lin-Netze'):
+        _validate_source_technology_network_counts(incomplete, decision)
+    prepared = {'request': {}, 'request_sha256': 'request-hash'}
+    current = {'request': {}, 'request_sha256': 'request-hash', 'facts': {}, 'reference_sources': {},
+        'catalog': {}, 'source_evidence': {'answers': [], 'technology_decisions': decision, 'function_assignments': {}}}
+    monkeypatch.setattr('backend.nis.agent.orchestration.project_intake.prepare_reference_design', lambda request: current)
+    # The actual inventory-only validator returns before project-total network
+    # enforcement; the complete validator applies the same bound decision.
+    assert _validate_reference_design({}, prepared, inventory_only=True) == []
+    with pytest.raises(ValueError, match='fordert 2 getrennte lin-Netze'):
+        _validate_reference_design({}, prepared)
+
+
+def test_quantity_object_binding_and_named_subsystem_partition_are_local(monkeypatch):
+    import hashlib
+    from backend.nis.agent.orchestration.project_intake import (
+        _validate_reference_design, _validate_source_technology_network_counts, document_technology_quantity_conflicts,
+        document_technology_source_evidence, prepare_reference_design, validate_document_technology_answers,
+    )
+
+    participant = 'Systemumfang:\n25 LIN Teilnehmer im Netz\n20 LIN Teilnehmer im Netz'
+    rows = document_technology_source_evidence(participant)
+    technologies = [{'name': row['technology_id'], 'kind': 'TRANSPORT',
+        'source_quote': row['source_quote'], 'source_context': row['source_context']} for row in rows]
+    assert document_technology_quantity_conflicts(
+        technologies, hashlib.sha256(participant.encode()).hexdigest(), participant) == []
+
+    ports = 'Systemumfang:\n25 LIN Ports pro Netzwerk\n20 LIN Ports pro Netzwerk'
+    rows = document_technology_source_evidence(ports)
+    technologies = [{'name': row['technology_id'], 'kind': 'TRANSPORT',
+        'source_quote': row['source_quote'], 'source_context': row['source_context']} for row in rows]
+    assert document_technology_quantity_conflicts(
+        technologies, hashlib.sha256(ports.encode()).hexdigest(), ports) == []
+
+    explicit = 'Systemumfang:\n25 LIN Netze mit 16 Teilnehmern\n20 LIN Netze mit 16 Teilnehmern'
+    rows = document_technology_source_evidence(explicit)
+    technologies = [{'name': row['technology_id'], 'kind': 'TRANSPORT',
+        'source_quote': row['source_quote'], 'source_context': row['source_context']} for row in rows]
+    questions = document_technology_quantity_conflicts(
+        technologies, hashlib.sha256(explicit.encode()).hexdigest(), explicit)
+    assert len(questions) == 1
+    assert {row['quantity'] for row in questions[0]['evidence']} == {20, 25}
+    assert {row['quantity_object'] for row in questions[0]['evidence']} == {'NETWORK'}
+    assert all(row['quantity_kind'] == 'NETWORK_COUNT' for row in questions[0]['evidence'])
+
+    same_subsystem = '## Getrennte Systeme A\n25 LIN Netze\n20 LIN Netze\n## Getrennte Systeme B\n10 LIN Netze'
+    rows = document_technology_source_evidence(same_subsystem)
+    technologies = [{'name': row['technology_id'], 'kind': 'TRANSPORT',
+        'source_quote': row['source_quote'], 'source_context': row['source_context']} for row in rows]
+    questions = document_technology_quantity_conflicts(
+        technologies, hashlib.sha256(same_subsystem.encode()).hexdigest(), same_subsystem)
+    assert len(questions) == 1
+    question = questions[0]
+    assert {row['quantity'] for row in question['evidence']} == {20, 25}
+    assert 'SAME_PROJECT_TOTAL' not in question['required_confirmations']
+    chosen = next(row for row in question['evidence'] if row['quantity'] == 25)
+    decision = validate_document_technology_answers(technologies, questions, [{
+        'question_id': question['id'], 'selected_evidence_id': chosen['id'],
+    }], hashlib.sha256(same_subsystem.encode()).hexdigest(), same_subsystem)
+    assert decision[0]['quantity_scope'] == {
+        'kind': 'NAMED_SUBSYSTEM', 'source_scope': ['a'], 'mapping_status': 'UNKNOWN'}
+    findings = _validate_source_technology_network_counts(
+        {'one': {'technology': 'LIN', 'network_scope': 'A'},
+         'two': {'technology': 'LIN', 'network_scope': 'B'}}, decision)
+    assert len(findings) == 1 and findings[0]['code'] == 'REFERENCE_TECHNOLOGY_QUANTITY_SCOPE_UNKNOWN'
+    monkeypatch.setattr('backend.nis.engineering.projects.project_context.current_project_id', lambda: 'project-a')
+    chosen = next(row for row in question['evidence'] if row['quantity'] == 25)
+    answers = [{'question_id': question['id'], 'selected_evidence_id': chosen['id']}]
+    envelope = {
+        'source_text': same_subsystem, 'source_sha256': hashlib.sha256(same_subsystem.encode()).hexdigest(),
+        'source_chars': len(same_subsystem), 'source_name': 'same-subsystem.txt',
+        'facts': [], 'technologies': technologies, 'questions': [], 'answers': [],
+        'project_id': 'project-a', 'technology_conflicts': questions,
+        'technology_answers': answers,
+        'function_assignments': {}, 'devices': [],
+    }
+    prompt = same_subsystem + '\n- Dokument-Geräte: ' + json.dumps(envelope, ensure_ascii=False)
+    prepared = prepare_reference_design({'mode': 'REAL_PROJECT', 'prompt': prompt})
+    result = _validate_reference_design({}, prepared)
+    assert any(item['code'] == 'REFERENCE_TECHNOLOGY_QUANTITY_SCOPE_UNKNOWN'
+               for item in result['proposal']['unresolved'])
+
+
+def test_mixed_named_and_unknown_scopes_never_merge_or_accept_global_confirmation():
+    import hashlib
+    import pytest
+    from backend.nis.agent.orchestration.project_intake import (
+        document_technology_quantity_conflicts, document_technology_source_evidence,
+        validate_document_technology_answers,
+    )
+
+    def source_review(source):
+        rows = document_technology_source_evidence(source)
+        technologies = [{'name': row['technology_id'], 'kind': 'TRANSPORT',
+            'source_quote': row['source_quote'], 'source_context': row['source_context']} for row in rows]
+        questions = document_technology_quantity_conflicts(
+            technologies, hashlib.sha256(source.encode()).hexdigest(), source)
+        return technologies, questions
+
+    named_control = ('## Getrennte Systeme A\n25 LIN Netze\n'
+                     '## Getrennte Systeme B\n20 LIN Netze')
+    technologies, questions = source_review(named_control)
+    assert questions == []
+
+    mixed = ('## Getrennte Systeme A\n25 LIN Netze\n'
+             '## Getrennte Systeme B\n20 LIN Netze\n'
+             '## Kapitel 31\n30 LIN Netze')
+    technologies, questions = source_review(mixed)
+    assert len(questions) == 1
+    blocker = questions[0]
+    assert blocker['kind'] == 'QUANTITY_SCOPE_UNKNOWN'
+    assert blocker['required_confirmations'] == []
+    assert [row['quantity'] for row in blocker['evidence']] == [30]
+    forged_global_answer = [{'question_id': blocker['id'],
+        'selected_evidence_id': blocker['evidence_ids'][0], 'scope_confirmation': 'SAME_PROJECT_TOTAL'}]
+    with pytest.raises(ValueError, match='UNKNOWN'):
+        validate_document_technology_answers(technologies, questions, forged_global_answer,
+            hashlib.sha256(mixed.encode()).hexdigest(), mixed)
+
+    same_subsystem = ('## Getrennte Systeme A\n25 LIN Netze\n20 LIN Netze\n'
+                      '## Getrennte Systeme B\n10 LIN Netze\n## Kapitel 31\n30 LIN Netze')
+    technologies, questions = source_review(same_subsystem)
+    same_scope = next(row for row in questions if row['kind'] == 'QUANTITY_CONFLICT')
+    unknown_scope = next(row for row in questions if row['kind'] == 'QUANTITY_SCOPE_UNKNOWN')
+    assert {row['quantity'] for row in same_scope['evidence']} == {20, 25}
+    assert [row['quantity'] for row in unknown_scope['evidence']] == [30]
+    with pytest.raises(ValueError, match='UNKNOWN'):
+        validate_document_technology_answers(technologies, questions, [],
+            hashlib.sha256(same_subsystem.encode()).hexdigest(), same_subsystem)
+
+    # Preserve the ordinary all-unknown neu9-style decision path.
+    all_unknown = '## Kommunikationssysteme\n25 LIN\n## Kapitel 31\n20 LIN'
+    technologies, questions = source_review(all_unknown)
+    assert len(questions) == 1 and questions[0]['kind'] == 'QUANTITY_CONFLICT'
+    question = questions[0]
+    assert {'SAME_PROJECT_TOTAL', 'QUANTITY_MEANING_NETWORK_COUNT'} <= set(question['required_confirmations'])
+    selected_25 = next(row for row in question['evidence'] if row['quantity'] == 25)
+    decisions = validate_document_technology_answers(technologies, questions, [{
+        'question_id': question['id'], 'selected_evidence_id': selected_25['id'],
+        'scope_confirmation': 'SAME_PROJECT_TOTAL', 'quantity_meaning_confirmation': 'NETWORK_COUNT',
+    }], hashlib.sha256(all_unknown.encode()).hexdigest(), all_unknown)
+    assert decisions[0]['quantity_scope'] == {'kind': 'PROJECT_TOTAL', 'basis': 'USER_CONFIRMED'}
+
+def test_one_registered_technology_selection_expands_to_every_grounded_quote():
+    from bisect import bisect_right
+    from backend.nis.agent.orchestration.project_intake import (
+        DocumentInterpretation, document_model_output_schema, document_output_schema,
+        document_source_contexts, document_source_references, resolve_document_references,
+    )
+    source = '## Fahrzeugbus\n25 LIN Teilnehmer\n## Steuergeräte\n20 LIN Teilnehmer'
+    rows = document_source_references(source)
+    schema = document_model_output_schema(document_output_schema(source, DocumentInterpretation.model_json_schema()), rows)
+    choices = schema['properties']['technologies']['properties']
+    key = next(name for name in choices if name.upper().startswith('TRANSPORT:LIN'))
+    references = choices[key]['enum']
+    assert len(references) == 2
+    value = {'summary': 'Quellen prüfen', 'proposed_task': 'Netze prüfen', 'components': {},
+             'technologies': {key: references[0]}, 'assumptions': [], 'open_questions': []}
+    resolved = resolve_document_references(value, rows, model_schema=schema)
+    assert {item['source_quote'] for item in resolved['technologies']} == {'25 LIN Teilnehmer', '20 LIN Teilnehmer'}
+    context_offsets, context_values = document_source_contexts(source)
+    expected_contexts = {
+        tuple(context_values[bisect_right(context_offsets, source.index(quote)) - 1])
+        for quote in ('25 LIN Teilnehmer', '20 LIN Teilnehmer')
+    }
+    assert {tuple(item['source_context']) for item in resolved['technologies']} == expected_contexts
+
+
+def test_technology_context_uses_trimmed_quote_offset_after_preserved_blanklines():
+    from bisect import bisect_right
+    from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY
+    from backend.nis.agent.orchestration.project_intake import (
+        DocumentInterpretation, document_model_output_schema, document_output_schema,
+        document_source_contexts, document_source_references, resolve_document_references,
+        validate_document_interpretation,
+    )
+    source = '\n\n## System A\n\nCAN-FD\n\n## System B\n\nCAN-FD'
+    rows = document_source_references(source)
+    schema = document_model_output_schema(document_output_schema(source, DocumentInterpretation.model_json_schema()), rows)
+    choices = schema['properties']['technologies']['properties']
+    key = 'TRANSPORT:' + DEFAULT_TECHNOLOGY_REGISTRY.normalize_id('CAN-FD')
+    assert key in choices
+    references = choices[key]['enum']
+    assert len(references) == 2
+    value = {'summary': 'Quellen prüfen', 'proposed_task': 'Transport prüfen', 'components': {},
+             'technologies': {key: references[0]}, 'assumptions': [], 'open_questions': []}
+    resolved = resolve_document_references(value, rows, model_schema=schema)
+    offsets, contexts = document_source_contexts(source)
+    positions = []
+    cursor = 0
+    while (position := source.find('CAN-FD', cursor)) >= 0:
+        positions.append(position)
+        cursor = position + len('CAN-FD')
+    expected = {tuple(contexts[bisect_right(offsets, position) - 1]) for position in positions}
+    actual = {tuple(item['source_context']) for item in resolved['technologies']}
+    assert actual == expected
+    checked = validate_document_interpretation(resolved, source)
+    assert {tuple(item['source_context']) for item in checked['technologies']} == expected

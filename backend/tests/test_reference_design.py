@@ -475,8 +475,11 @@ def profiled_fixture():
     original = json.loads(request['prompt'].split('\n- Dokument-Geräte: ')[1])
     labels = ['054. Roboterbeispiel', '055. Zellenbeispiel']
     source = '\n'.join('# ' + label + '\n' + original['source_text'] for label in labels)
+    technologies = [{**technology, 'source_context': [label]}
+                    for label in labels for technology in original['technologies']]
     envelope = {**original, 'source_text': source, 'source_chars': len(source),
                 'source_sha256': hashlib.sha256(source.encode()).hexdigest(),
+                'technologies': technologies,
                 'devices': [{**device, 'source_context': [label]} for label in labels for device in original['devices']],
                 'facts': [{**fact, 'source_context': [label]} for label in labels for fact in original['facts']]}
     prepared = intake.prepare_reference_design({'mode': 'EXAMPLE_PROJECT',

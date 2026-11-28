@@ -259,7 +259,10 @@ def test_saved_v28_model_proposal_cannot_bypass_new_source_communication_block(m
     monkeypatch.setattr(wizard_generation.proposal_store, 'list_proposals', lambda limit: [stored_proposal])
     from backend.nis.agent.orchestration import project_intake
     from backend.nis.agent.tools import project_draft
-    monkeypatch.setattr(project_intake, 'reviewed_document_evidence', lambda _prompt: None)
+    def reject_unreviewed_document(_prompt, *, expected_project_id):
+        assert expected_project_id == project_id
+        return None
+    monkeypatch.setattr(project_intake, 'reviewed_document_evidence', reject_unreviewed_document)
     monkeypatch.setattr(project_draft, 'reference_design_for_prompt', lambda _prompt: None)
     monkeypatch.setattr(wizard_generation, 'extract_specification', lambda _prompt: {
         'unresolvedCommunication': ['Signal source binding requires review']})

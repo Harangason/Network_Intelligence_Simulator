@@ -1184,7 +1184,7 @@ def generate(arguments: dict, *, source_evidence: list[dict] | None = None) -> d
     from backend.nis.agent.orchestration.project_intake import reviewed_document_evidence
     from backend.nis.agent.tools.project_draft import reference_design_for_prompt
     reference = reference_design_for_prompt(arguments.get('prompt', ''))
-    document_evidence = reviewed_document_evidence(arguments.get('prompt', ''))
+    document_evidence = reviewed_document_evidence(arguments.get('prompt', ''), expected_project_id=current_project_id())
     if document_evidence is not None:
         source_evidence = [*(source_evidence or []), document_evidence]
     if reference:

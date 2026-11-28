@@ -1,6 +1,7 @@
 # Changelog
 
-## 1.1.2 – 2026-11-27
+## 1.1.2 – 2026-11-28
+- Technologiequellen bewahren Originalbelege mit korrekter Abschnittszuordnung und behandeln Mengen je nach belegtem Objekt und Systembereich.
 - Nach verlorenem START-Beleg bleibt eine identische Wiederholung am eingefrorenen Auftrag; geänderte Eingaben benötigen weiterhin einen erfolgreichen Entwurfsabgleich.
 - CSRF-Sitzungswechsel wiederholen genau einmal denselben ausstehenden Wizard-Entwurf.
 - Angefangene Wizardaufträge werden im Projekt gespeichert und über Projektkarte oder Direktlink am gesicherten Schritt fortgesetzt.
@@ -8,6 +9,8 @@
 - Das Wiederöffnen startet keine neue KI-Auswertung und erteilt keine Modellfreigabe.
 - Eine bewusst geänderte Quelle kann nach der Wiederaufnahme geprüft werden; die Ausführung bleibt pausiert.
 - Der lokale Reasoner akzeptiert den vorgesehenen internen ai-core-Gateway-Endpunkt; fremde Hosts und abweichende Gatewayadressen bleiben gesperrt.
+- Technologiequellen behalten getrennte Originalzitate; widersprüchliche Projektmengen benötigen eine belegte Auswahl und ausdrückliche Scopebestätigung.
+- Mehrdeutige Technologieanzahlen bleiben von Teilnehmerzahlen und Raten getrennt; ihre Bedeutung wird nur bei Bedarf ausdrücklich bestätigt.
 
 ## 1.1.1 – 2026-11-27
 - KI über das gemeinsame AI-Gateway der KI-Schicht ai-core: Der Container hängt im Netz ai-nis und nutzt ai-gateway:11436. Der alte Weg über host.docker.internal:11436 bleibt erreichbar.

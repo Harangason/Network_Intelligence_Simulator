@@ -40,6 +40,8 @@ class DocumentTechnology(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     kind: Literal['TRANSPORT', 'DEVICE_ALIAS', 'UNRESOLVED']
     source_quote: str = Field(min_length=1, max_length=1200)
+    source_context: list[str] = Field(default_factory=list, max_length=64)
+    source_context: list[str] = Field(default_factory=list, max_length=64)
 
 
 class DocumentInterpretation(BaseModel):
@@ -78,8 +80,11 @@ def compose_document_proposal(parts: list[dict]):
 
     components = list({json.dumps(item, sort_keys=True, ensure_ascii=False): item
                        for part in parts for item in part['components']}.values())
+    # Registry identity selects a technology; literal quote and source context
+    # identify independent evidence. Never let a later section overwrite an earlier citation.
     technologies = list({(item['kind'], DEFAULT_TECHNOLOGY_REGISTRY.normalize_id(item['name'])
-                          if item['kind'] == 'TRANSPORT' else item['name'].casefold()): item
+                          if item['kind'] == 'TRANSPORT' else item['name'].casefold(),
+                          item['source_quote'], tuple(item.get('source_context', []))): item
                          for part in parts for item in part['technologies']}.values())
     instances = [item for item in components if item['kind'] == 'INSTANCE']
     instance_count = sum(item.get('quantity') or 1 for item in instances)
@@ -180,9 +185,25 @@ def resolve_document_references(value: dict, rows: list, *, model_schema=None, s
             if key not in allowed or reference not in allowed[key]['enum']:
                 raise ValueError('Nicht belegter Technologie-Schlüssel oder Quellenbezug: ' + key)
             kind, name = key.split(':', 1)
-            claims.append({'kind': kind, 'name': name, 'source_ref': reference})
+            # The model chooses the registered identity. Expand only to the exact
+            # source references independently grounded for this same schema key.
+            for source_ref in allowed[key]['enum']:
+                claims.append({'kind': kind, 'name': name, 'source_ref': source_ref})
         result['technologies'] = claims
     references = {row['source_ref']: row['text'].strip() for row in rows}
+    full_source = ''.join(row['text'] for row in rows)
+    from bisect import bisect_right
+    context_offsets, context_values = document_source_contexts(scope_prefix + full_source)
+    positions = {}
+    cursor = 0
+    for row in rows:
+        position = full_source.find(row['text'], cursor)
+        if position < 0:
+            position = full_source.find(row['text'])
+        row_start = max(position, 0)
+        citation_start = row_start + len(row['text']) - len(row['text'].lstrip())
+        positions[row['source_ref']] = citation_start
+        cursor = row_start + len(row['text'])
     component_units = {row['source_ref']: row for row in document_component_sources(rows, scope_prefix=scope_prefix)}
     component_references = {key: row['text'].strip() for key, row in component_units.items()}
     seen_components = set()
@@ -206,6 +227,9 @@ def resolve_document_references(value: dict, rows: list, *, model_schema=None, s
             item['source_quote'] = component_units[reference].get('source_quote', selected[reference]) if field == 'components' else selected[reference]
             if field == 'components':
                 item['source_context'] = component_units[reference].get('source_context', [])
+            else:
+                offset = len(scope_prefix) + positions[reference]
+                item['source_context'] = context_values[bisect_right(context_offsets, offset) - 1]
     return result
 
 
@@ -971,6 +995,253 @@ def document_output_schema(source: str, base_schema: dict, *, context_aliases=No
     return schema
 
 
+def _document_source_context_for_row(source: str, row_start: int, *, scope_prefix='') -> list[str]:
+    from bisect import bisect_right
+    offsets, contexts = document_source_contexts(scope_prefix + source)
+    return list(contexts[bisect_right(offsets, len(scope_prefix) + row_start) - 1])
+
+
+def document_technology_source_evidence(source: str, *, scope_prefix='') -> list[dict]:
+    """Rebuild every eligible transport citation from the complete source."""
+    import hashlib
+    import json
+    from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY
+    profiles = DEFAULT_TECHNOLOGY_REGISTRY.profiles()
+    aliases = document_device_aliases(source)
+    evidence = {}
+    cursor = 0
+    for row in document_source_references(source):
+        quote = row['text'].strip()
+        if not quote:
+            continue
+        row_start = source.find(row['text'], cursor)
+        if row_start >= 0:
+            citation_start = row_start + len(row['text']) - len(row['text'].lstrip())
+            row_end = row_start + len(row['text'])
+        else:
+            citation_start = source.find(quote, cursor)
+            if citation_start < 0:
+                citation_start = source.find(quote)
+            row_end = citation_start + len(quote) if citation_start >= 0 else -1
+        if citation_start < 0:
+            continue
+        cursor = row_end
+        context = _document_source_context_for_row(source, citation_start, scope_prefix=scope_prefix)
+        line_start = source.rfind('\n', 0, citation_start) + 1
+        preceding = source[max(0, line_start - 240):line_start]
+        for profile in document_transport_candidates(quote, profiles, context_aliases=aliases, scope_prefix=scope_prefix):
+            identity = profile['id']
+            key = (identity, quote, tuple(context))
+            evidence[key] = {'technology_id': identity, 'source_quote': quote, 'source_context': context,
+                             'source_offset': citation_start, 'preceding_source': preceding}
+    return [evidence[key] for key in sorted(evidence)]
+
+
+def _document_count_occurrences(evidence: dict, source: str) -> list[dict]:
+    """Bind a number to its immediate counted object, not a later location."""
+    import hashlib
+    import json
+    from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY
+    try:
+        profile = DEFAULT_TECHNOLOGY_REGISTRY.profile(evidence['technology_id'])
+    except (KeyError, ValueError):
+        return []
+    quote = evidence['source_quote']
+    aliases = sorted(set([profile['id'], *(profile.get('aliases') or [])]), key=len, reverse=True)
+    participant_object = re.compile(
+        r'^(?:teilnehmer|participants?|station(?:en)?|nodes?|ger\xe4te|devices?|controller|ecus?|ports?|endpunkte)\b', re.I)
+    network_object = re.compile(r'^(?:netze?|netzwerke?|buses?|busse|kommunikationsnetze?)\b', re.I)
+    excluded_numeric_context = re.compile(
+        r'\b(?:adresse|address|version|rev(?:ision)?|frequenz|frequency|zyklus|cycle)\b', re.I)
+    found = {}
+    for alias in aliases:
+        for alias_match in re.finditer(r'(?<![\w])' + re.escape(alias) + r'(?![\w])', quote, re.I):
+            prefix = quote[:alias_match.start()]
+            number_match = re.search(r'(?<![\w.,/])(?P<number>[1-9]\d{0,3})(?![\d.,/])\s*$', prefix)
+            if not number_match:
+                continue
+            number_start, number_end = number_match.span('number')
+            if (number_start and quote[number_start - 1] in '.,/'
+                    or quote[number_end:number_end + 1] in '.,/'):
+                continue
+            if excluded_numeric_context.search(quote[max(0, number_start - 20):number_start]):
+                continue
+
+            # Only the first local counted noun determines the number's object.
+            # Thus "25 LIN Teilnehmer im Netz" is participants, while
+            # "25 LIN Netze mit 16 Teilnehmern" is networks.
+            continuation = quote[alias_match.end():].lstrip()
+            continuation = re.sub(r'^[-\u2010-\u2014]\s*', '', continuation)
+            object_match = participant_object.match(continuation)
+            explicit = False
+            object_end = alias_match.end()
+            object_kind = 'UNSPECIFIED'
+            if object_match:
+                # A later "im Netz" is a relation/location, not the counted noun.
+                continue
+            network_match = network_object.match(continuation)
+            if network_match:
+                explicit = True
+                object_kind = 'NETWORK'
+                object_end += len(quote[alias_match.end():]) - len(continuation) + network_match.end()
+            quantity = int(number_match.group('number'))
+            span = [number_start, object_end]
+            basis = 'SOURCE_EXPLICIT' if explicit else 'USER_CONFIRMED_REQUIRED'
+            payload = [evidence['technology_id'], evidence['source_quote'],
+                       evidence.get('source_context', []), span, quantity, object_kind, basis]
+            evidence_id = 'TE-' + hashlib.sha256(
+                json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()
+            found[evidence_id] = {
+                'id': evidence_id, 'technology_id': evidence['technology_id'],
+                'source_quote': evidence['source_quote'], 'source_context': evidence.get('source_context', []),
+                'quantity': quantity, 'quantity_object': object_kind,
+                'quantity_kind': 'NETWORK_COUNT' if explicit else 'AMBIGUOUS_COUNT',
+                'quantity_meaning_basis': basis, 'quantity_span': span,
+            }
+    return list(found.values())
+
+
+def _document_explicit_subsystem_scope(context: list[str]) -> tuple[str, ...] | None:
+    """Return a source scope only when the heading names a separated subsystem."""
+    scoped_context = document_system_scope(context)
+    pattern = re.compile(
+        r'^\s*(?:getrennte|separate|unabh\xe4ngige|unabhaengige)\s+'
+        r'(?:(?:kommunikations)?systeme?)\s*[:\-\u2010-\u2014]?\s+(?P<label>.+?)\s*$', re.I)
+    for index, caption in enumerate(scoped_context):
+        match = pattern.fullmatch(caption)
+        if not match:
+            continue
+        label = re.sub(r'\s+', ' ', unicodedata.normalize('NFKC', match.group('label'))).strip(' .:-\u2010-\u2014').casefold()
+        if label:
+            parent = tuple(re.sub(r'\s+', ' ', unicodedata.normalize('NFKC', item)).strip().casefold()
+                           for item in scoped_context[:index])
+            return (*parent, label)
+    return None
+
+
+def document_technology_quantity_conflicts(technologies: list[dict], source_sha256: str, source: str) -> list[dict]:
+    """Derive source-bound count questions without merging separate named systems."""
+    import hashlib
+    import json
+    grounded = {(item['technology_id'], item['source_quote'], tuple(item['source_context']))
+                for item in document_technology_source_evidence(source)}
+    quoted = {(item['name'], item['source_quote'], tuple(item.get('source_context', [])))
+              for item in technologies if item.get('kind') == 'TRANSPORT'}
+    from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY
+    normalized = set()
+    for name, quote, context in quoted:
+        try:
+            normalized.add((DEFAULT_TECHNOLOGY_REGISTRY.normalize_id(name), quote, context))
+        except (KeyError, ValueError):
+            continue
+    if not grounded <= normalized:
+        raise ValueError('Nicht alle passenden Originalzitate der Technologie wurden übernommen.')
+
+    all_evidence = []
+    for row in document_technology_source_evidence(source):
+        all_evidence.extend(_document_count_occurrences(row, source))
+    grouped = {}
+    for item in all_evidence:
+        grouped.setdefault(item['technology_id'], []).append(item)
+
+    questions = []
+    for identity, evidence in sorted(grouped.items()):
+        scope_keys = [_document_explicit_subsystem_scope(item['source_context']) for item in evidence]
+        partitions = {}
+        unknown_scope_evidence = []
+        for item, key in zip(evidence, scope_keys):
+            if key is None:
+                unknown_scope_evidence.append(item)
+            else:
+                # Positive subsystem identity is monotonic: an unrelated
+                # unknown citation must never merge two known partitions.
+                partitions.setdefault(key, []).append(item)
+        if unknown_scope_evidence and partitions:
+            evidence_by_id = {item['id']: item for item in unknown_scope_evidence}
+            evidence_ids = sorted(evidence_by_id)
+            contexts = {tuple(item['source_context']) for item in unknown_scope_evidence}
+            blocker_id = 'TQ-' + hashlib.sha256(json.dumps(
+                ['technology-scope-blocker-v4', source_sha256, identity, evidence_ids],
+                ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()
+            questions.append({
+                'id': blocker_id, 'technology_id': identity, 'kind': 'QUANTITY_SCOPE_UNKNOWN',
+                'required_confirmations': [],
+                'source_scopes': [list(value) for value in sorted(contexts)],
+                'evidence_ids': evidence_ids,
+                'evidence': [evidence_by_id[key] for key in evidence_ids],
+            })
+        elif unknown_scope_evidence:
+            # Preserve the ordinary all-unknown source flow. Only a mixture of
+            # named and unknown scopes adds the blocking review item above.
+            partitions[None] = unknown_scope_evidence
+
+        for scope_key, scope_evidence in sorted(partitions.items(), key=lambda item: str(item[0])):
+            if len({item['quantity'] for item in scope_evidence}) < 2:
+                continue
+            contexts = {tuple(item['source_context']) for item in scope_evidence}
+            required = []
+            if any(item['quantity_kind'] == 'AMBIGUOUS_COUNT' for item in scope_evidence):
+                required.append('QUANTITY_MEANING_NETWORK_COUNT')
+            if scope_key is None:
+                required.append('SAME_PROJECT_TOTAL')
+            evidence_by_id = {item['id']: item for item in scope_evidence}
+            evidence_ids = sorted(evidence_by_id)
+            question_id = 'TQ-' + hashlib.sha256(json.dumps(
+                ['technology-conflict-v3', source_sha256, identity, scope_key, required, evidence_ids],
+                ensure_ascii=False, separators=(',', ':')).encode('utf-8')).hexdigest()
+            questions.append({
+                'id': question_id, 'technology_id': identity, 'kind': 'QUANTITY_CONFLICT',
+                'required_confirmations': required,
+                'source_scopes': [list(value) for value in sorted(contexts)],
+                'evidence_ids': evidence_ids,
+                'evidence': [evidence_by_id[key] for key in evidence_ids],
+            })
+    return questions
+
+def validate_document_technology_answers(technologies: list[dict], questions: list[dict], answers: list[dict], source_sha256: str, source: str) -> list[dict]:
+    """Rebuild every source-bound question and require its exact typed confirmations."""
+    expected = document_technology_quantity_conflicts(technologies, source_sha256, source)
+    if questions != expected:
+        raise ValueError('Technologie-Rückfragen gehören nicht exakt zu allen aktuellen Quellenbefunden.')
+    if any(question.get('kind') == 'QUANTITY_SCOPE_UNKNOWN' for question in expected):
+        raise ValueError('Technologiequellen mit unklarem Bezug zu positiv benannten Systembereichen bleiben UNKNOWN; eine Projektgesamtbestätigung kann diesen Scope nicht auflösen.')
+    if not isinstance(answers, list):
+        raise ValueError('Gebundene Technologieentscheidungen fehlen.')
+    by_id = {row['id']: row for row in expected}
+    if len(answers) != len(by_id) or len({row.get('question_id') for row in answers if isinstance(row, dict)}) != len(answers):
+        raise ValueError('Jeder Technologiequellenkonflikt benötigt genau eine gebundene Entscheidung.')
+    selected = []
+    for answer in answers:
+        if not isinstance(answer, dict) or set(answer) - {'question_id', 'selected_evidence_id', 'scope_confirmation', 'quantity_meaning_confirmation'}:
+            raise ValueError('Unbekannte Felder in einer Technologieentscheidung.')
+        question = by_id.get(answer.get('question_id'))
+        if not question or answer.get('selected_evidence_id') not in question['evidence_ids']:
+            raise ValueError('Technologieentscheidung verweist auf einen fremden Konflikt oder Beleg.')
+        if (answer.get('scope_confirmation') not in (None, 'SAME_PROJECT_TOTAL')
+                or answer.get('quantity_meaning_confirmation') not in (None, 'NETWORK_COUNT')):
+            raise ValueError('Unbekannte Bedeutung oder Reichweite einer Technologieentscheidung.')
+        required = set(question['required_confirmations'])
+        if ('SAME_PROJECT_TOTAL' in required) != (answer.get('scope_confirmation') == 'SAME_PROJECT_TOTAL'):
+            raise ValueError('Projektgesamtmenge muss genau dann bestätigt werden, wenn der Quellenbereich unbekannt ist.')
+        if ('QUANTITY_MEANING_NETWORK_COUNT' in required) != (answer.get('quantity_meaning_confirmation') == 'NETWORK_COUNT'):
+            raise ValueError('Netzanzahl-Bedeutung muss genau dann ausdrücklich bestätigt werden, wenn die Quelle sie offenlässt.')
+        evidence = next(row for row in question['evidence'] if row['id'] == answer['selected_evidence_id'])
+        if answer.get('scope_confirmation') == 'SAME_PROJECT_TOTAL':
+            quantity_scope = {'kind': 'PROJECT_TOTAL', 'basis': 'USER_CONFIRMED'}
+        else:
+            subsystem_scope = _document_explicit_subsystem_scope(evidence['source_context'])
+            quantity_scope = ({'kind': 'NAMED_SUBSYSTEM', 'source_scope': list(subsystem_scope), 'mapping_status': 'UNKNOWN'}
+                              if subsystem_scope is not None else
+                              {'kind': 'SOURCE_CONTEXT', 'source_scope': list(evidence['source_context']), 'mapping_status': 'UNKNOWN'})
+        selected.append({'question_id': question['id'], 'technology_id': question['technology_id'],
+            'evidence_id': evidence['id'], 'source_quote': evidence['source_quote'],
+            'source_context': evidence['source_context'], 'quantity': evidence['quantity'],
+            'quantity_meaning_basis': ('USER_CONFIRMED' if evidence['quantity_kind'] == 'AMBIGUOUS_COUNT' else 'SOURCE_EXPLICIT'),
+            'quantity_meaning_confirmation': answer.get('quantity_meaning_confirmation'),
+            'scope_confirmation': answer.get('scope_confirmation'), 'quantity_scope': quantity_scope})
+    return selected
+
+
 def validate_document_interpretation(value, source: str, *, context_aliases=None, scope_prefix='', aggregate=False):
     """Reject invented source claims before displaying a local-model proposal."""
     model = DocumentProposalInterpretation if aggregate else DocumentInterpretation
@@ -990,9 +1261,24 @@ def validate_document_interpretation(value, source: str, *, context_aliases=None
         return bool(document_transport_candidates(item.source_quote, profiles, context_aliases=context_aliases, candidates=target))
     eligible_source = document_technology_source(source, scope_prefix=scope_prefix)
     semantic_errors = []
+    technology_contexts = {}
+    from bisect import bisect_right
+    technology_context_offsets, technology_context_values = document_source_contexts(scope_prefix + source)
     for technology in result.technologies:
         if technology.source_quote not in eligible_source:
             semantic_errors.append(f'{technology.name}: Test-/Indexzitat belegt keine Projektschnittstelle.')
+        positions = []
+        position = source.find(technology.source_quote)
+        while position >= 0:
+            positions.append(technology_context_values[bisect_right(technology_context_offsets, len(scope_prefix) + position) - 1])
+            position = source.find(technology.source_quote, position + 1)
+        allowed_contexts = {tuple(context) for context in positions}
+        if technology.source_context and tuple(technology.source_context) not in allowed_contexts:
+            semantic_errors.append(f'{technology.name}: unbelegter oder veralteter Technologie-Abschnittskontext.')
+        elif not technology.source_context and len(allowed_contexts) == 1:
+            technology.source_context = list(next(iter(allowed_contexts)))
+        elif not technology.source_context and len(allowed_contexts) > 1:
+            semantic_errors.append(f'{technology.name}: Abschnittskontext fehlt bei mehrdeutigem Technologiezitat.')
     citation_errors = []
     quote_suggestions = {}
     source_punctuation = source.translate(punctuation)
@@ -1069,6 +1355,38 @@ def validate_document_interpretation(value, source: str, *, context_aliases=None
             key = count_keys.get(component.role)
             if not key or quantities(component.source_quote).get(key, 0) != component.quantity:
                 raise ValueError(f'{component.name}: Die Stückzahl ist nicht ausdrücklich belegt.')
+    technology_context_offsets, technology_context_values = document_source_contexts(scope_prefix + source)
+    for technology in result.technologies:
+        contexts = []
+        position = source.find(technology.source_quote)
+        while position >= 0:
+            contexts.append(technology_context_values[bisect_right(technology_context_offsets, len(scope_prefix) + position) - 1])
+            position = source.find(technology.source_quote, position + 1)
+        unique_contexts = {tuple(context) for context in contexts}
+        if not technology.source_context and len(unique_contexts) == 1:
+            technology.source_context = list(next(iter(unique_contexts)))
+        elif not technology.source_context and len(unique_contexts) > 1:
+            semantic_errors.append(f'{technology.name}: Abschnittskontext fehlt bei mehrdeutiger Quellenangabe.')
+        if technology.source_context and technology.source_context not in contexts:
+            semantic_errors.append(f'{technology.name}: unbelegter oder veralteter Abschnittskontext.')
+    expected_transport_evidence = {
+        (row['technology_id'], row['source_quote'], tuple(row['source_context']))
+        for row in document_technology_source_evidence(source, scope_prefix=scope_prefix)}
+    actual_transport_evidence = set()
+    actual_transport_count = 0
+    for technology in result.technologies:
+        if technology.kind != 'TRANSPORT':
+            continue
+        try:
+            identity = DEFAULT_TECHNOLOGY_REGISTRY.normalize_id(normalized_label(technology.name))
+        except (KeyError, ValueError):
+            continue
+        actual_transport_count += 1
+        actual_transport_evidence.add((identity, technology.source_quote, tuple(technology.source_context)))
+    if (actual_transport_evidence != expected_transport_evidence
+            or actual_transport_count != len(actual_transport_evidence)):
+        semantic_errors.append('Alle verschiedenen geeigneten Transportzitate und Kontexte der vollständigen Originalquelle erhalten; gleiche Zitate nur innerhalb gleicher Identität und Fundstelle deduplizieren.')
+
     unknown_transports = []
     for technology in result.technologies:
         if technology.kind != 'TRANSPORT':
@@ -1302,7 +1620,7 @@ def document_fact_identity(fact: dict) -> str:
                       ensure_ascii=False, separators=(',', ':'))
 
 
-def reviewed_document_evidence(prompt: str, *, include_source: bool = False):
+def reviewed_document_evidence(prompt: str, *, include_source: bool = False, expected_project_id: str | None = None):
     """Validate the reviewed source snapshot before ordinary model proposal use.
 
     The original source, typed facts and review answers share the existing
@@ -1337,6 +1655,17 @@ def reviewed_document_evidence(prompt: str, *, include_source: bool = False):
         'proposed_task': 'Quellenbefunde im normalen Modellvorschlag prüfen; offene Zuordnungen und Mengen nicht ergänzen.',
         'assumptions': [], 'open_questions': ['Offene Angaben bleiben vor Modellfreigabe zu klären.'],
     }, source, aggregate=True)
+    technology_questions = value.get('technology_conflicts', [])
+    technology_answers = value.get('technology_answers', [])
+    derived_questions = document_technology_quantity_conflicts(interpretation['technologies'], digest, source)
+    from backend.nis.engineering.projects.project_context import normalize_context_project_id
+    if derived_questions and (not expected_project_id or not value.get('project_id')
+            or normalize_context_project_id(value.get('project_id')) != normalize_context_project_id(expected_project_id)):
+        raise ValueError('Technologieentscheidungen sind nicht an das aktuell autorisierte Projekt gebunden.')
+    if value.get('project_id') is not None and expected_project_id and normalize_context_project_id(value['project_id']) != normalize_context_project_id(expected_project_id):
+        raise ValueError('Dokumententscheidungen gehören zu einem anderen Projekt.')
+    technology_decisions = validate_document_technology_answers(
+        interpretation['technologies'], technology_questions, technology_answers, digest, source)
     assignments = value.get('function_assignments', {})
     function_ids = {document_fact_identity(fact) for fact in interpretation['components'] if fact['kind'] == 'FUNCTION'}
     if (not isinstance(assignments, dict) or any(key not in function_ids or not isinstance(host, str)
@@ -1347,6 +1676,8 @@ def reviewed_document_evidence(prompt: str, *, include_source: bool = False):
             **({'source_text': source} if include_source else {}),
             'components': interpretation['components'], 'technologies': interpretation['technologies'],
             'questions': value.get('questions', []), 'answers': value.get('answers', []),
+            'technology_conflicts': derived_questions, 'technology_answers': technology_answers,
+            'technology_decisions': technology_decisions,
             'excluded_questions': value.get('excluded_questions', []), 'function_assignments': assignments,
             'canonical_writes': False, 'approval_required': True}
 
@@ -1541,6 +1872,7 @@ def _reference_digest(value) -> str:
 def prepare_reference_design(arguments: dict) -> dict:
     """Validate full primary evidence and field-scoped supplements without writes."""
     import hashlib
+    from copy import deepcopy
     from backend.nis.agent.context.limits import MAX_REQUIREMENT_LENGTH
     from backend.nis.agent.tools.wizard_generation import reference_design_catalog
     from backend.nis.engineering.projects.project_context import current_project_id
@@ -1550,7 +1882,8 @@ def prepare_reference_design(arguments: dict) -> dict:
         raise ValueError('Der vollständige Referenzauftrag überschreitet die Auftragsgrenze.')
     if sum(len(source.text) for source in request.reference_sources) > MAX_REQUIREMENT_LENGTH:
         raise ValueError('Die vollständigen Referenzquellen überschreiten die Auftragsgrenze.')
-    evidence = reviewed_document_evidence(request.prompt, include_source=True)
+    project_id = current_project_id()
+    evidence = reviewed_document_evidence(request.prompt, include_source=True, expected_project_id=project_id)
     if evidence is None:
         raise ValueError('Eine vollständig geprüfte unveränderte Dokumentquelle ist erforderlich.')
     references = {}
@@ -1578,8 +1911,8 @@ def prepare_reference_design(arguments: dict) -> dict:
     catalog['technology_catalog_sha256'] = _reference_digest(technology_profiles)
     catalog['technology_parameter_roles_sha256'] = _reference_digest({
         profile['id']: DEFAULT_TECHNOLOGY_REGISTRY.parameter_roles(profile['id']) for profile in technology_profiles})
+    catalog['source_technology_decisions'] = deepcopy(evidence['technology_decisions'])
     catalog_digest = _reference_digest(catalog)
-    project_id = current_project_id()
     return {'request': payload, 'project_id': project_id,
             'request_sha256': _reference_digest({'project_id': project_id, 'request': payload, 'catalog': catalog_digest}),
             'catalog': catalog, 'catalog_sha256': catalog_digest,
@@ -1823,6 +2156,35 @@ def validate_reference_function_hosts(functions: list[dict], devices: list[dict]
             raise ValueError('Referenzentwurf überschreitet ursprüngliche System-/Profilgrenzen.')
 
 
+def _validate_source_technology_network_counts(ports: dict, decisions: list[dict], *, partial_inventory=False) -> list[dict]:
+    """Apply reviewed source counts to distinct registered technology network scopes."""
+    from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY
+    findings = []
+    for decision in decisions:
+        identity = decision['technology_id']
+        scope = decision.get('quantity_scope')
+        if scope is not None:
+            if not isinstance(scope, dict) or scope.get('kind') not in {'PROJECT_TOTAL', 'NAMED_SUBSYSTEM', 'SOURCE_CONTEXT'}:
+                raise ValueError('Technologiemengenentscheidung besitzt keine gültige Quellenreichweite.')
+            if scope.get('kind') != 'PROJECT_TOTAL':
+                findings.append({'code': 'REFERENCE_TECHNOLOGY_QUANTITY_SCOPE_UNKNOWN',
+                    'target_ref': decision['question_id'],
+                    'message': 'Die gebundene Quellenmenge ist nicht auf die erzeugten Netzwerkbereiche abbildbar; Gesamtprojektvergleich bleibt UNKNOWN.'})
+                continue
+        identity = decision['technology_id']
+        expected_count = decision['quantity']
+        actual_scopes = {port['network_scope'] for port in ports.values()
+                         if DEFAULT_TECHNOLOGY_REGISTRY.normalize_id(port['technology']) == identity}
+        if len(actual_scopes) == expected_count:
+            continue
+        if partial_inventory and len(actual_scopes) < expected_count:
+            findings.append({'code': 'REFERENCE_TECHNOLOGY_QUANTITY_PENDING', 'target_ref': decision['question_id'],
+                'message': f'Gebundene Quellenentscheidung fordert {expected_count} getrennte {identity}-Netze; aktuell sind {len(actual_scopes)} nachgewiesen.'})
+        else:
+            raise ValueError(f'Gebundene Quellenentscheidung fordert {expected_count} getrennte {identity}-Netze; Vorschlag enthält {len(actual_scopes)}.')
+    return findings
+
+
 def _validate_reference_design(result: dict, prepared: dict, *, profile=None, inventory_only=False, partial_inventory=False) -> dict | list[dict]:
     """Stamp a detached review candidate; no approval, model writes or readiness."""
     from copy import deepcopy
@@ -2016,6 +2378,13 @@ def _validate_reference_design(result: dict, prepared: dict, *, profile=None, in
 
     if inventory_only:
         return findings
+
+    # This is a project-total contract. Inventory and per-profile passes run
+    # before the complete network set exists and must not apply it locally.
+    if profile is None:
+        # Preserve an unprovable source-to-network mapping as a blocking unresolved finding.
+        findings.extend(_validate_source_technology_network_counts(
+            ports, current['source_evidence'].get('technology_decisions', []), partial_inventory=False))
 
     validate_reference_function_hosts(list(functions.values()), list(devices.values()), current)
     for fact_id, function in functions.items():

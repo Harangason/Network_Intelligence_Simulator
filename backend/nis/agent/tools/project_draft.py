@@ -510,8 +510,8 @@ def reference_design_for_prompt(prompt):
         raise ConcurrentUpdateError('Der Referenzentwurf ist nicht aktuell bestätigt. Seine normale Review-Revision übernehmen.')
     if any(marker.get(key) != record.get(key) for key in ('proposal', 'fact_id_map', 'decision_evidence', 'protected_fields', 'source_sha256')):
         raise ValueError('Der Auftrag darf die serverseitig geprüften Referenzannahmen nicht ersetzen.')
-    evidence = reviewed_document_evidence(prompt)
-    original = reviewed_document_evidence(record['request']['prompt'])
+    evidence = reviewed_document_evidence(prompt, expected_project_id=current_project_id())
+    original = reviewed_document_evidence(record['request']['prompt'], expected_project_id=current_project_id())
     if evidence is None or evidence != original or evidence['source_sha256'] != record['source_sha256']:
         raise ConcurrentUpdateError('Die ursprüngliche Dokumentquelle wurde nach der Referenzplanung geändert.')
     from backend.nis.agent.tools.wizard_generation import reference_design_catalog

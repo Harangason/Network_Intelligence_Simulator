@@ -4,6 +4,8 @@ import type { DocumentIntakeProposal } from './engineering-agent.ts';
 type DeviceRole = 'CONTROLLER' | 'GATEWAY' | 'SENSOR' | 'ACTUATOR';
 type DocumentFact = DocumentIntakeProposal['interpretation']['components'][number];
 export type DocumentDeviceQuestion = { id: string; label: string; role: DeviceRole | 'OTHER'; source_quote: string; source_context?: string[]; covered_by?: string[] };
+export type DocumentTechnologyConflict = NonNullable<DocumentIntakeProposal['technology_conflicts']>[number];
+export type DocumentTechnologyDecision = { selected_evidence_id: string; scope_confirmation?: 'SAME_PROJECT_TOTAL'; quantity_meaning_confirmation?: 'NETWORK_COUNT' };
 export type ReviewedDocumentEquipment = {
   source_sha256?: string;
   source_text?: string;
@@ -11,7 +13,10 @@ export type ReviewedDocumentEquipment = {
   source_chars?: number;
   facts?: DocumentFact[];
   function_assignments?: Record<string, string>;
+  project_id?: string;
   technologies?: DocumentIntakeProposal['interpretation']['technologies'];
+  technology_conflicts?: DocumentTechnologyConflict[];
+  technology_answers?: { question_id: string; selected_evidence_id: string; scope_confirmation?: 'SAME_PROJECT_TOTAL'; quantity_meaning_confirmation?: 'NETWORK_COUNT' }[];
   questions: DocumentDeviceQuestion[];
   excluded_questions?: string[];
   devices: { name: string; role: DeviceRole; quantity: number; source_quote: string; source_context?: string[]; minimum: boolean }[];
@@ -123,7 +128,8 @@ export function documentDeviceQuestions(source: string, proposal?: DocumentIntak
 
 /** Build inventory only from reviewed, literal facts and explicit user answers. */
 export function reviewDocumentEquipment(source: string, proposal: DocumentIntakeProposal | null,
-  values: Record<string, string>, minimum: boolean, roleAnswers: Record<string, string> = {}, functionAnswers: Record<string, string> = {}): ReviewedDocumentEquipment {
+  values: Record<string, string>, minimum: boolean, roleAnswers: Record<string, string> = {}, functionAnswers: Record<string, string> = {},
+  projectId = '', technologyValues: Record<string, DocumentTechnologyDecision> = {}): ReviewedDocumentEquipment {
   const answers = documentDeviceQuestions(source, proposal).flatMap<ReviewedDocumentEquipment['answers'][number]>(question => {
     const value = values[question.id];
     if (value === undefined || value === '') return [];
@@ -141,9 +147,37 @@ export function reviewDocumentEquipment(source: string, proposal: DocumentIntake
     }
     return [{ name: item.name, role: item.role as DeviceRole, quantity: item.quantity, source_quote: item.source_quote, source_context: item.source_context, minimum: false }];
   });
+  const technologyConflicts = structuredClone(proposal?.technology_conflicts ?? []);
+  if (technologyConflicts.some(question => question.kind === 'QUANTITY_SCOPE_UNKNOWN')) {
+    throw new Error('Technologiequellen mit unklarem Bezug zu positiv benannten Systembereichen bleiben UNKNOWN; vor der Übernahme ist eine Quellen-/Scopeklärung erforderlich.');
+  }
+  const technologyAnswers = technologyConflicts.map(question => {
+    const value = technologyValues[question.id];
+    if (!value?.selected_evidence_id || !question.evidence_ids.includes(value.selected_evidence_id)) {
+      throw new Error(`Quellenmenge für ${question.technology_id} ausdrücklich klären.`);
+    }
+    if (![undefined, 'SAME_PROJECT_TOTAL'].includes(value.scope_confirmation)
+        || ![undefined, 'NETWORK_COUNT'].includes(value.quantity_meaning_confirmation)) {
+      throw new Error(`Unbekannte Bestätigung für ${question.technology_id}.`);
+    }
+    const required = new Set(question.required_confirmations);
+    if (required.has('SAME_PROJECT_TOTAL') !== (value.scope_confirmation === 'SAME_PROJECT_TOTAL')) {
+      throw new Error(`Projektgesamtmenge für ${question.technology_id} passend zur Quellenfrage bestätigen.`);
+    }
+    if (required.has('QUANTITY_MEANING_NETWORK_COUNT') !== (value.quantity_meaning_confirmation === 'NETWORK_COUNT')) {
+      throw new Error(`Bedeutung der Mengenangabe für ${question.technology_id} passend zur Quellenfrage bestätigen.`);
+    }
+    return { question_id: question.id, selected_evidence_id: value.selected_evidence_id,
+      ...(value.scope_confirmation ? { scope_confirmation: value.scope_confirmation } : {}),
+      ...(value.quantity_meaning_confirmation ? { quantity_meaning_confirmation: value.quantity_meaning_confirmation } : {}) };
+  });
+  if (Object.keys(technologyValues).some(id => !technologyConflicts.some(question => question.id === id))) {
+    throw new Error('Technologieentscheidung gehört nicht zur aktuellen Quellenrevision.');
+  }
   return { source_sha256: proposal?.source_sha256, questions: documentDeviceQuestions(source, proposal), devices, answers,
     excluded_questions: documentDeviceQuestions(source, proposal).filter(question => question.role === 'OTHER' && values[question.id] === '0').map(question => question.id),
     ...(proposal ? { source_text: source, source_name: proposal.source_name, source_chars: proposal.source_chars,
+      project_id: projectId, technology_conflicts: technologyConflicts, technology_answers: technologyAnswers,
       function_assignments: Object.fromEntries(proposal.interpretation.components.filter(fact => fact.kind === 'FUNCTION')
         .map(fact => [documentFactIdentity(fact), functionAnswers[documentFactIdentity(fact)]?.trim() ?? '']).filter(([, host]) => host)),
       facts: structuredClone(proposal.interpretation.components), technologies: structuredClone(proposal.interpretation.technologies ?? []) } : {}) }; 
@@ -173,6 +207,39 @@ export function readReviewedDocumentEquipment(source: string): ReviewedDocumentE
     if (equipment.function_assignments !== undefined && (!equipment.function_assignments || typeof equipment.function_assignments !== 'object' || Array.isArray(equipment.function_assignments)
       || Object.entries(equipment.function_assignments).some(([id, host]) => typeof host !== 'string' || !host.trim() || !equipment.facts?.some(fact => fact.kind === 'FUNCTION' && documentFactIdentity(fact) === id)))) throw new Error('Unbelegte Funktionszuordnung.');
     if (!Array.isArray(equipment.technologies) || equipment.technologies.some(fact => typeof fact.source_quote !== 'string' || !fact.source_quote || !original.includes(fact.source_quote))) throw new Error('Unbelegte Dokument-Technikbefunde.');
+    const conflicts = equipment.technology_conflicts ?? [];
+    const decisions = equipment.technology_answers ?? [];
+    if (Array.isArray(conflicts) && conflicts.some(conflict => conflict.kind === 'QUANTITY_SCOPE_UNKNOWN')) {
+      throw new Error('Ungeklärte Technologie-Scopebefunde dürfen nicht als übernommene Wizardentscheidungen gespeichert werden.');
+    }
+    if (!Array.isArray(conflicts) || !Array.isArray(decisions) || decisions.length !== conflicts.length
+      || (conflicts.length > 0 && (!equipment.project_id || equipment.project_id.trim() === ''))) throw new Error('Technologieentscheidungen sind nicht vollständig projektgebunden.');
+    for (const conflict of conflicts) {
+      if (conflict.kind !== 'QUANTITY_CONFLICT' || typeof conflict.id !== 'string' || !conflict.id
+        || !Array.isArray(conflict.required_confirmations)
+        || conflict.required_confirmations.some(value => !['SAME_PROJECT_TOTAL', 'QUANTITY_MEANING_NETWORK_COUNT'].includes(value))
+        || !Array.isArray(conflict.source_scopes) || conflict.source_scopes.some(scope => !Array.isArray(scope) || scope.some(label => typeof label !== 'string'))
+        || !Array.isArray(conflict.evidence_ids) || conflict.evidence_ids.length < 2 || !Array.isArray(conflict.evidence)
+        || conflict.evidence.length !== conflict.evidence_ids.length
+        || conflict.evidence.some(evidence => !conflict.evidence_ids.includes(evidence.id) || !original.includes(evidence.source_quote)
+          || !equipment.source_text?.includes(evidence.source_quote) || !Number.isSafeInteger(evidence.quantity) || evidence.quantity < 1
+          || !['NETWORK_COUNT', 'AMBIGUOUS_COUNT'].includes(evidence.quantity_kind)
+          || !['SOURCE_EXPLICIT', 'USER_CONFIRMED_REQUIRED'].includes(evidence.quantity_meaning_basis)
+          || !Array.isArray(evidence.source_context) || evidence.source_context.some(label => typeof label !== 'string')
+          || !Array.isArray(evidence.quantity_span) || evidence.quantity_span.length !== 2
+          || evidence.quantity_span.some(value => !Number.isSafeInteger(value) || value < 0))) {
+        throw new Error('Technologie-Rückfrage ist nicht an sämtliche Originalzitate gebunden.');
+      }
+      const answer = decisions.find(item => item.question_id === conflict.id);
+      if (!answer || !conflict.evidence_ids.includes(answer.selected_evidence_id)
+        || ![undefined, 'SAME_PROJECT_TOTAL'].includes(answer.scope_confirmation)
+        || ![undefined, 'NETWORK_COUNT'].includes(answer.quantity_meaning_confirmation)
+        || (conflict.required_confirmations.includes('SAME_PROJECT_TOTAL') !== (answer.scope_confirmation === 'SAME_PROJECT_TOTAL'))
+        || (conflict.required_confirmations.includes('QUANTITY_MEANING_NETWORK_COUNT') !== (answer.quantity_meaning_confirmation === 'NETWORK_COUNT'))) {
+        throw new Error('Technologiequellenkonflikt benötigt eine gültige Auswahl und alle ausdrücklich geforderten Bestätigungen.');
+      }
+    }
+    if (decisions.some(answer => !conflicts.some(conflict => conflict.id === answer.question_id))) throw new Error('Veraltete Technologieentscheidung.');
   }
   for (const question of equipment.questions) {
     if (!questionRoles.has(question.role) || typeof question.source_quote !== 'string' || !question.source_quote

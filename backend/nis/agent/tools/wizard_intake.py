@@ -18,6 +18,7 @@ STATE_FIELDS = {
     'networkArchitecture', 'manualTechnologyScope', 'manualNetworkArchitecture',
     'acceptedDomainMismatch', 'equipmentEdits', 'communicationSystemEdits',
     'equipmentClusterEdits', 'documentIntake', 'reviewedDocument', 'documentAnswers',
+    'documentTechnologyAnswers',
     'documentFunctions', 'documentRoles', 'documentMinimum', 'referenceExample',
     'referenceClarification', 'referenceDesign', 'architectureAiProposal', 'parameterMode',
     'customParameters', 'documentIntakeError', 'referenceError', 'referenceSignature',
@@ -90,6 +91,25 @@ def save(arguments):
         for key in ('documentIntake', 'reviewedDocument', 'referenceDesign'):
             if value.get(key) is not None and not isinstance(value[key], dict):
                 raise ValueError(f'Ungültiger Quellenbefund im Wizardentwurf: {key}.')
+        technology_answers = value.get('documentTechnologyAnswers')
+        if technology_answers is not None:
+            if (not isinstance(technology_answers, dict)
+                    or set(technology_answers) != {'source', 'project', 'mode', 'values'}
+                    or not isinstance(technology_answers.get('source'), str)
+                    or not isinstance(technology_answers.get('project'), str)
+                    or technology_answers.get('mode') != command.mode
+                    or not isinstance(technology_answers.get('values'), dict)):
+                raise ValueError('Gebundene Technologieentscheidungen besitzen keinen gültigen Quellen-, Projekt- und Moduskontext.')
+            if technology_answers['values'] and (not technology_answers['source']
+                    or not technology_answers['project'].strip()):
+                raise ValueError('Nichtleere Technologieentscheidungen benötigen aktuelle Quellen- und Projektidentität.')
+            for question_id, decision in technology_answers['values'].items():
+                if (not isinstance(question_id, str) or not question_id or not isinstance(decision, dict)
+                        or set(decision) - {'selected_evidence_id', 'scope_confirmation', 'quantity_meaning_confirmation'}
+                        or not isinstance(decision.get('selected_evidence_id'), str)
+                        or decision.get('scope_confirmation') not in (None, 'SAME_PROJECT_TOTAL')
+                        or decision.get('quantity_meaning_confirmation') not in (None, 'NETWORK_COUNT')):
+                    raise ValueError('Ungültige gebundene Technologieentscheidung im Wizardentwurf.')
         if any(not isinstance(item, dict) or not isinstance(item.get('name'), str)
                or item.get('source') not in {'task', 'architecture', 'reference'}
                for item in value['taskFiles']):

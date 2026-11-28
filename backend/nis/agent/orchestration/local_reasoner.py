@@ -2031,6 +2031,7 @@ class LocalEngineeringReasoner:
         from backend.nis.agent.orchestration.project_intake import compose_document_proposal
         from backend.nis.agent.orchestration.project_intake import document_component_grounding
         from backend.nis.agent.orchestration.project_intake import document_model_output_schema, document_response_json
+        from backend.nis.agent.orchestration.project_intake import document_technology_quantity_conflicts
         import hashlib
         from datetime import datetime, timezone
         DocumentIntakeRequest(source=source, source_name=source_name)
@@ -2055,6 +2056,7 @@ class LocalEngineeringReasoner:
             'auch bei vielen Geräten erhalten. known_device_aliases sind Gerätekontext, keine neuen Geräte. '
             'technologies ist ein Objekt: Schlüssel TRANSPORT:<Identität>, DEVICE_ALIAS:<Kürzel> oder UNRESOLVED:<Name>; '
             'jeder Wert ist genau eine passende Quellenreferenz aus dem Grounding, kein freier Text. '
+            'Die Backendauflösung ergänzt danach deterministisch alle für denselben Schlüssel zulässigen Originalbelege; erfinde oder ändere keine Zitate. '
             'Alle registered_transports, device_aliases und unresolved_transports vollständig erfassen, jeden Schlüssel einmal. '
             'CAN und CAN-FD getrennt. Controller (ADC) ist DEVICE_ALIAS; ausdrücklich ADC Eingang ist TRANSPORT ADC. '
             'Aliasse und physische Anschlüsse desselben Kürzels benötigen getrennte Quellen. Nicht eindeutig registrierte '
@@ -2181,6 +2183,8 @@ class LocalEngineeringReasoner:
         interpretation = validate_document_interpretation(interpretation, source, aggregate=True)
         return {'proposal_type': 'DOCUMENT_INTERPRETATION', 'status': 'REVIEW_REQUIRED',
                 'interpretation': interpretation, 'source_name': source_name, 'source_sha256': source_hash,
+                'technology_conflicts': document_technology_quantity_conflicts(interpretation['technologies'], source_hash, source),
+                'technology_evidence_expansion': 'DETERMINISTIC_SOURCE_GROUNDING',
                 'source_chars': len(source), 'source_complete': True, 'model': self.model,
                 'segments': [{'start': part['start'], 'end': part['end'],
                               'sha256': hashlib.sha256(part['text'].encode()).hexdigest()} for part in segments],
@@ -2235,6 +2239,7 @@ class LocalEngineeringReasoner:
             'Keine Werkzeuge, Freigabe, Modelländerung oder Behauptung gemessener Verarbeitung. '
             'Ergänze fehlende Auslegungsdaten als sichtbare begründete REFERENCE_ASSUMPTION. '
             'Originalfakten, explizite Mengen, bestätigte Rückfragen, benannte Verantwortliche und physikalische Grenzen erhalten. '
+            'Gebundene Technologie-Mengenentscheidungen stehen in protected_review_decisions: die bestätigte registrierte Technologie-Netzanzahl exakt einhalten, alle Alternativzitate erhalten; ohne gültige Entscheidung bleibt der Vorschlag gesperrt. '
             'Referenzmengen ersetzen niemals das Originalinventar. field_references darf nur für die erlaubten Felder der jeweiligen Quelle gelten. '
             'Vorgaben und technische Optionen können widersprüchlich oder unmodelliert sein; dann konkrete unresolved-Findings ausgeben. '
             'Nur bereitgestellte Quellen-FactIDs und registrierte Technologie-/Messgrößen-IDs verwenden. '
@@ -2317,7 +2322,7 @@ class LocalEngineeringReasoner:
             content = {'original_source': profile_text, 'original_facts': visible_facts,
                        'source_profile': list(profile), 'reserved_project_device_names': [row['name'] for row in combined['devices']], 'reference_sources': prepared['reference_sources'],
                        'registered_catalogs': catalog,
-                       'protected_review_decisions': {key: prepared['source_evidence'].get(key) for key in ('answers', 'function_assignments', 'excluded_questions')}}
+                       'protected_review_decisions': {key: prepared['source_evidence'].get(key) for key in ('answers', 'technology_conflicts', 'technology_answers', 'technology_decisions', 'function_assignments', 'excluded_questions')}}
             def check_inventory(devices):
                 pending = _validate_reference_inventory({'devices': devices}, prepared, profile, partial=True)
                 blocking = [finding for finding in pending if finding['code'] not in {

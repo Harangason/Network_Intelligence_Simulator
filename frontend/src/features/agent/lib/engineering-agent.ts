@@ -21,10 +21,17 @@ export type DocumentIntakeProposal = {
       status: 'MATCH' | 'CONFLICT' | 'UNMATCHED'; objects: { id: string; name: string }[];
     }[];
   } | null;
+  technology_evidence_expansion?: 'DETERMINISTIC_SOURCE_GROUNDING';
+  technology_conflicts?: {
+    id: string; technology_id: string; kind: 'QUANTITY_CONFLICT' | 'QUANTITY_SCOPE_UNKNOWN'; required_confirmations: ('SAME_PROJECT_TOTAL' | 'QUANTITY_MEANING_NETWORK_COUNT')[];
+    source_scopes: string[][]; evidence_ids: string[];
+    evidence: { id: string; technology_id: string; source_quote: string; source_context: string[]; quantity: number;
+      quantity_kind: 'NETWORK_COUNT' | 'AMBIGUOUS_COUNT'; quantity_meaning_basis: 'SOURCE_EXPLICIT' | 'USER_CONFIRMED_REQUIRED'; quantity_span: number[] }[];
+  }[];
   interpretation: {
     summary: string;
     components: { name: string; kind: 'INSTANCE' | 'CATEGORY' | 'FUNCTION' | 'REQUIREMENT'; role: string; quantity: number | null; source_quote: string; source_context?: string[] }[];
-    technologies: { name: string; kind: 'TRANSPORT' | 'DEVICE_ALIAS' | 'UNRESOLVED'; source_quote: string }[];
+    technologies: { name: string; kind: 'TRANSPORT' | 'DEVICE_ALIAS' | 'UNRESOLVED'; source_quote: string; source_context?: string[] }[];
     proposed_task: string;
     assumptions: string[];
     open_questions: string[];

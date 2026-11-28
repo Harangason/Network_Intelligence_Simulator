@@ -1,6 +1,6 @@
 "use client";
 
-import { DOCUMENT_EQUIPMENT_MARKER, documentSourceFunctionAssignments, documentFactIdentity, documentEvidenceCounts, documentDeviceQuestions, documentRequestSource, documentReviewSource, restoredDocumentSourceEditIntent, restoredDocumentSourceEditIsCurrent, type RestoredDocumentSourceEditIntent, type RestoredDocumentSourceIdentity, reviewDocumentEquipment, type ReviewedDocumentEquipment } from '@/features/agent/lib/document-clarification';
+import { DOCUMENT_EQUIPMENT_MARKER, documentSourceFunctionAssignments, documentFactIdentity, documentEvidenceCounts, documentDeviceQuestions, documentRequestSource, documentReviewSource, restoredDocumentSourceEditIntent, restoredDocumentSourceEditIsCurrent, type RestoredDocumentSourceEditIntent, type RestoredDocumentSourceIdentity, reviewDocumentEquipment, type ReviewedDocumentEquipment, type DocumentTechnologyDecision } from '@/features/agent/lib/document-clarification';
 import type { AgentInput } from "@/features/agent/lib/agent-response";
 import { readConversation, type ConversationSnapshot } from '@/features/agent/lib/conversation-client';
 import { wizardContextForRequest, wizardConversationMatches, wizardQuestionFromConversation, wizardReceipt, wizardRequestRevision, wizardTargets, type WizardCommand } from '@/features/agent/lib/wizard-protocol';
@@ -1195,8 +1195,9 @@ export function EngineeringAgentWizard({
   }
   useEffect(() => () => { stepNavigationIntentRef.current += 1; }, []);
   const [acceptedDomainMismatch, setAcceptedDomainMismatch] = useState("");
-  const [reviewedDocument, setReviewedDocument] = useState<{ source: string; project: string; equipment: ReviewedDocumentEquipment } | null>(null);
+  const [reviewedDocument, setReviewedDocument] = useState<{ source: string; project: string; mode: typeof mode; equipment: ReviewedDocumentEquipment } | null>(null);
   const [documentAnswers, setDocumentAnswers] = useState<{ source: string; project: string; values: Record<string, string> }>({ source: '', project: '', values: {} });
+  const [documentTechnologyAnswers, setDocumentTechnologyAnswers] = useState<{ source: string; project: string; mode: typeof mode; values: Record<string, DocumentTechnologyDecision> }>({ source: '', project: '', mode, values: {} });
   const [documentMinimum, setDocumentMinimum] = useState(false);
   const [documentFunctions, setDocumentFunctions] = useState<{ source: string; project: string; values: Record<string, string> }>({ source: '', project: '', values: {} });
   const [documentRoles, setDocumentRoles] = useState<{ source: string; project: string; values: Record<string, string> }>({ source: '', project: '', values: {} });
@@ -1223,7 +1224,7 @@ export function EngineeringAgentWizard({
     communicationSystemEdits: typeof communicationSystemEdits;
     equipmentClusterEdits: typeof equipmentClusterEdits;
     documentIntake: typeof documentIntake; reviewedDocument: typeof reviewedDocument;
-    documentAnswers: typeof documentAnswers; documentFunctions: typeof documentFunctions;
+    documentAnswers: typeof documentAnswers; documentTechnologyAnswers?: typeof documentTechnologyAnswers; documentFunctions: typeof documentFunctions;
     documentRoles: typeof documentRoles; documentMinimum: boolean;
     referenceExample: boolean; referenceClarification: string;
     architectureAiProposal?: string; parameterMode?: typeof parameterMode; customParameters?: typeof customParameters;
@@ -1256,7 +1257,7 @@ export function EngineeringAgentWizard({
     taskAttachmentRequest.current = null;
   }, [projectId]);
   const currentDocumentProposal = documentIntake?.source === documentSourceIdentity && documentIntake.project === projectId ? documentIntake.proposal : null;
-  const activeDocumentEquipment = reviewedDocument?.source === documentSourceIdentity && reviewedDocument.project === projectId ? reviewedDocument.equipment : null;
+  const activeDocumentEquipment = reviewedDocument?.source === documentSourceIdentity && reviewedDocument.project === projectId && reviewedDocument.mode === mode ? reviewedDocument.equipment : null;
   const sourceTask = originalTaskSource + (activeDocumentEquipment ? `\n${DOCUMENT_EQUIPMENT_MARKER}${JSON.stringify({
     ...activeDocumentEquipment,
     function_assignments: { ...activeDocumentEquipment.function_assignments,
@@ -1300,11 +1301,12 @@ export function EngineeringAgentWizard({
   const documentQuestions = documentDeviceQuestions(originalTaskSource, currentDocumentProposal);
   const activeDocumentAnswers = documentAnswers.source === documentSourceIdentity && documentAnswers.project === projectId ? documentAnswers.values : {};
   const activeDocumentRoles = documentRoles.source === documentSourceIdentity && documentRoles.project === projectId ? documentRoles.values : {};
+  const activeDocumentTechnologyAnswers = documentTechnologyAnswers.source === documentSourceIdentity && documentTechnologyAnswers.project === projectId && documentTechnologyAnswers.mode === mode ? documentTechnologyAnswers.values : {};
   const activeDocumentFunctions = { ...(activeDocumentEquipment?.function_assignments ?? {}), ...(documentFunctions.source === documentSourceIdentity && documentFunctions.project === projectId ? documentFunctions.values : {}) };
   function adoptDocumentEquipment() {
     try {
-      const equipment = reviewDocumentEquipment(documentSourceIdentity, currentDocumentProposal, activeDocumentAnswers, documentMinimum, activeDocumentRoles, { ...documentScopedFunctionAssignments, ...activeDocumentFunctions });
-      setReviewedDocument({ source: documentSourceIdentity, project: projectId, equipment });
+      const equipment = reviewDocumentEquipment(documentSourceIdentity, currentDocumentProposal, activeDocumentAnswers, documentMinimum, activeDocumentRoles, { ...documentScopedFunctionAssignments, ...activeDocumentFunctions }, projectId, activeDocumentTechnologyAnswers);
+      setReviewedDocument({ source: documentSourceIdentity, project: projectId, mode, equipment });
       setDocumentIntakeError('');
     } catch (error) { setDocumentIntakeError(error instanceof Error ? error.message : 'Dokumentangaben konnten nicht übernommen werden.'); }
   }
@@ -1320,13 +1322,14 @@ export function EngineeringAgentWizard({
             <h3>Lokaler Dokumentvorschlag zur Prüfung</h3>
             <p>{currentDocumentProposal.interpretation.summary}</p>
             <p>{currentDocumentProposal.model} · vollständige Quelle ({currentDocumentProposal.source_chars.toLocaleString('de-DE')} Zeichen). Es wurde kein Modell geändert.</p>
+            {currentDocumentProposal.technology_evidence_expansion === 'DETERMINISTIC_SOURCE_GROUNDING' && <p>Alle passenden registrierten Technikbelege wurden deterministisch aus den validierten Originalquellen ergänzt; das ist keine zusätzliche Modellbehauptung.</p>}
             <details><summary>Erkannte Aussagen und Quellen</summary><ul>
               {currentDocumentProposal.interpretation.components.map((item, index) => <li key={index} data-document-kind={item.kind} data-document-role={item.role}>
                 <strong>{item.name}</strong> · {({ INSTANCE: 'konkretes Gerät', CATEGORY: 'Gerätekategorie ohne Stückzahl', FUNCTION: 'Funktion', REQUIREMENT: 'Anforderung' })[item.kind]}
                 {item.quantity !== null && ' · Anzahl ' + item.quantity}{item.source_context?.length ? <p>Kontext: {item.source_context.join(' / ')}</p> : null}<blockquote>{item.source_quote}</blockquote>
               </li>)}
               {currentDocumentProposal.interpretation.technologies.map((item, index) => <li key={'technology-' + index}>
-                {item.name} · {({ TRANSPORT: 'Kommunikationstechnik', DEVICE_ALIAS: 'Gerätekürzel', UNRESOLVED: 'Technik noch offen' })[item.kind]}<blockquote>{item.source_quote}</blockquote>
+                {item.name} · {({ TRANSPORT: 'Kommunikationstechnik', DEVICE_ALIAS: 'Gerätekürzel', UNRESOLVED: 'Technik noch offen' })[item.kind]}{item.source_context?.length ? <small>Kontext: {item.source_context.join(' / ')}</small> : null}<blockquote>{item.source_quote}</blockquote>
               </li>)}
             </ul></details>
             <h4>Entwurfsidee</h4><p style={{ whiteSpace: 'pre-wrap' }}>{currentDocumentProposal.interpretation.proposed_task}</p>
@@ -1344,6 +1347,35 @@ export function EngineeringAgentWizard({
             )}
             {currentDocumentProposal.interpretation.assumptions.length > 0 && <><h4>Annahmen zur Prüfung</h4><ul>{currentDocumentProposal.interpretation.assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul></>}
             {currentDocumentProposal.interpretation.open_questions.length > 0 && <><h4>Offene Angaben</h4><ul>{currentDocumentProposal.interpretation.open_questions.map((item, index) => <li key={index}>{item}</li>)}</ul></>}
+            {currentDocumentProposal.technology_conflicts?.map(conflict => <fieldset key={conflict.id} className="agent-device-choice">
+              <legend>{conflict.kind === 'QUANTITY_SCOPE_UNKNOWN' ? 'Ungeklärter Quellenbereich' : 'Konflikt in der Quellenmenge'}: {conflict.technology_id}</legend>
+              <p role={conflict.kind === 'QUANTITY_SCOPE_UNKNOWN' ? 'alert' : undefined}>{conflict.kind === 'QUANTITY_SCOPE_UNKNOWN'
+                ? 'Diese Quellenangaben lassen sich keinem positiv benannten Systembereich zuordnen. Sie bleiben UNKNOWN und können nicht durch eine allgemeine Projektgesamtbestätigung übernommen werden.'
+                : 'Die Originalquelle enthält mehrere Angaben. Wähle einen belegten Wert und gib nur die für diese Quellenfrage ausdrücklich verlangten Bestätigungen. Eine Auswahl allein ändert keinen Auftrag.'}</p>
+              {conflict.source_scopes?.length ? <p>Gebundene Quellenbereiche: {conflict.source_scopes.map(scope => scope.join(' / ') || 'ohne Überschrift').join(' · ')}</p> : null}
+              {conflict.evidence.map(evidence => <div key={evidence.id}>
+                {conflict.kind === 'QUANTITY_SCOPE_UNKNOWN' ? <strong>{evidence.quantity} · {evidence.technology_id}</strong> : <label>
+                  <input type="radio" name={`technology-${conflict.id}`} value={evidence.id} disabled={effectiveBusy}
+                    checked={activeDocumentTechnologyAnswers[conflict.id]?.selected_evidence_id === evidence.id}
+                    onChange={() => setDocumentTechnologyAnswers({ source: documentSourceIdentity, project: projectId, mode, values: { ...activeDocumentTechnologyAnswers, [conflict.id]: { ...activeDocumentTechnologyAnswers[conflict.id], selected_evidence_id: evidence.id } } })} />
+                  {evidence.quantity} · {evidence.technology_id}
+                </label>}
+                {evidence.source_context.length ? <small>Kontext: {evidence.source_context.join(' / ')}</small> : null}
+                <blockquote>{evidence.source_quote}</blockquote>
+              </div>)}
+              {conflict.required_confirmations.includes('QUANTITY_MEANING_NETWORK_COUNT') && <label><input type="checkbox" disabled={effectiveBusy}
+                checked={activeDocumentTechnologyAnswers[conflict.id]?.quantity_meaning_confirmation === 'NETWORK_COUNT'}
+                onChange={event => setDocumentTechnologyAnswers({ source: documentSourceIdentity, project: projectId, mode, values: { ...activeDocumentTechnologyAnswers, [conflict.id]: {
+                  ...activeDocumentTechnologyAnswers[conflict.id], selected_evidence_id: activeDocumentTechnologyAnswers[conflict.id]?.selected_evidence_id ?? '',
+                  quantity_meaning_confirmation: event.target.checked ? 'NETWORK_COUNT' : undefined,
+                } } })} /> Diese mehrdeutige Inventaranzahl bezeichnet Kommunikationsnetze</label>}
+              {conflict.required_confirmations.includes('SAME_PROJECT_TOTAL') && <label><input type="checkbox" disabled={effectiveBusy}
+                checked={activeDocumentTechnologyAnswers[conflict.id]?.scope_confirmation === 'SAME_PROJECT_TOTAL'}
+                onChange={event => setDocumentTechnologyAnswers({ source: documentSourceIdentity, project: projectId, mode, values: { ...activeDocumentTechnologyAnswers, [conflict.id]: {
+                  ...activeDocumentTechnologyAnswers[conflict.id], selected_evidence_id: activeDocumentTechnologyAnswers[conflict.id]?.selected_evidence_id ?? '',
+                  scope_confirmation: event.target.checked ? 'SAME_PROJECT_TOTAL' : undefined,
+                } } })} /> Diese Werte als Gesamtmenge desselben Projekts behandeln</label>}
+            </fieldset>)}
             <p>Geräte, Funktionen und Anforderungen werden als getrennte Quellenbefunde in den Wizard übernommen. Fehlende Gerätearten und Stückzahlen klärst du im Geräteumfang. Modelländerungen benötigen weiterhin die normale Prüfung und Freigabe.</p>
             <button className="button secondary" type="button" disabled={effectiveBusy} onClick={adoptDocumentEquipment}>Geprüfte Dokumentangaben übernehmen</button>
             {activeDocumentEquipment && <p role="status">Dokumentangaben im Wizard übernommen. Offene Rückfragen und Anschlüsse bleiben zu prüfen.</p>}
@@ -1363,6 +1395,18 @@ export function EngineeringAgentWizard({
         {item.source_context?.length ? <p>Kontext: {item.source_context.join(' / ')}</p> : null}
         <blockquote>{item.source_quote}</blockquote>
       </li>)}</ul></details>
+      {!!activeDocumentEquipment.technology_conflicts?.length && <details><summary>Übernommene Technologie-Mengenentscheidungen</summary>
+        {activeDocumentEquipment.technology_conflicts.map(conflict => {
+          const answer = activeDocumentEquipment.technology_answers?.find(item => item.question_id === conflict.id);
+          return <section key={conflict.id} aria-label={`Mengenentscheidung ${conflict.technology_id}`}>
+            <h4>{conflict.technology_id}: ausdrücklich bestätigte Projektgesamtmenge</h4>
+            {conflict.evidence.map(evidence => <blockquote key={evidence.id}>
+              {evidence.quantity} · {evidence.source_context.join(' / ')} · {evidence.source_quote}
+              {answer?.selected_evidence_id === evidence.id ? ' · ausgewählter Beleg' : ''}
+            </blockquote>)}
+          </section>;
+        })}
+      </details>}
     </section>;
   }
   const detectedDomain = useMemo(() => engineeringDomainEvidence(taskSource), [taskSource]);
@@ -1675,8 +1719,9 @@ export function EngineeringAgentWizard({
           setCommunicationSystemEdits(stored.communicationSystemEdits);
           setEquipmentClusterEdits(stored.equipmentClusterEdits);
           setDocumentIntake(stored.documentIntake);
-          setReviewedDocument(stored.reviewedDocument);
+          setReviewedDocument(stored.reviewedDocument ? { ...stored.reviewedDocument, mode: stored.reviewedDocument.mode ?? mode } : null);
           setDocumentAnswers(stored.documentAnswers);
+          setDocumentTechnologyAnswers(stored.documentTechnologyAnswers ?? { source: '', project: '', mode, values: {} });
           setDocumentFunctions(stored.documentFunctions);
           setDocumentRoles(stored.documentRoles);
           setDocumentMinimum(stored.documentMinimum);
@@ -1742,7 +1787,7 @@ export function EngineeringAgentWizard({
       manualTechnologyScope: manualTechnologyScopeRef.current,
       manualNetworkArchitecture: manualNetworkArchitectureRef.current,
       acceptedDomainMismatch, equipmentEdits, communicationSystemEdits, equipmentClusterEdits,
-      documentIntake, reviewedDocument, documentAnswers, documentFunctions, documentRoles, documentMinimum,
+      documentIntake, reviewedDocument, documentAnswers, documentTechnologyAnswers, documentFunctions, documentRoles, documentMinimum,
       referenceExample, referenceClarification,
       architectureAiProposal, parameterMode, customParameters,
       documentIntakeError, referenceError, referenceSignature,
@@ -1756,7 +1801,7 @@ export function EngineeringAgentWizard({
   }, [projectId, mode, phase, wizardPreferencesReady, wizardRestoreError, taskText, notes, taskFiles, step,
     selectedIndustry, selectedTechnologies, networkArchitecture, acceptedDomainMismatch, equipmentEdits,
     communicationSystemEdits, equipmentClusterEdits, documentIntake, reviewedDocument, documentAnswers,
-    documentFunctions, documentRoles, documentMinimum, referenceExample, referenceClarification,
+    documentTechnologyAnswers, documentFunctions, documentRoles, documentMinimum, referenceExample, referenceClarification,
     architectureAiProposal, parameterMode, customParameters, documentIntakeError, referenceError, referenceSignature,
     referenceDesign, scope, process, intakeStore, projectName, linkedDraftId]);
 
