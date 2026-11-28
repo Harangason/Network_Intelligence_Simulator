@@ -1348,6 +1348,11 @@ def validate_document_interpretation(value, source: str, *, context_aliases=None
         if component.kind in {'INSTANCE', 'CATEGORY'} and component.source_quote not in eligible_source:
             semantic_errors.append(f'{component.name}: Test-/Indexzitat belegt keine installierte Hardware.')
         policy = document_component_policy(component.source_quote)
+        if re.match(r'^(?:#{1,6}\s+)?(?:PROJEKT|PROJECT)\s+\d{1,3}\b', component.source_quote, re.I):
+            semantic_errors.append(f'{component.name}: Projektüberschrift ist Metadatum, kein Geräte- oder Funktionsbefund.')
+        if (component.kind in {'INSTANCE', 'CATEGORY'}
+                and any(document_chapter_kind(caption) == 'requirements' for caption in component.source_context)):
+            semantic_errors.append(f'{component.name}: Anforderungsabschnitt bestätigt keine zusätzliche installierte Hardware.')
         if policy is None and component.kind in {'INSTANCE', 'CATEGORY'} and component.role != 'OTHER':
             semantic_errors.append(f'{component.name}: unbelegte Geräterolle; OTHER und explizite Klärung erforderlich.')
         if component.kind == 'INSTANCE' and policy is None:
@@ -1359,6 +1364,9 @@ def validate_document_interpretation(value, source: str, *, context_aliases=None
                 semantic_errors.append(f'{component.name}: role {policy["role"]} erforderlich.')
             elif component.kind == 'INSTANCE' and policy['kind'] == 'CATEGORY':
                 semantic_errors.append(f'{component.name}: Geräteart, Alternative oder Mengenbereich bestätigt keine individuelle Instanz; CATEGORY und quantity null erforderlich.')
+            elif (component.kind == 'CATEGORY' and policy['kind'] == 'INSTANCE'
+                  and quantities(component.source_quote).get(count_keys.get(component.role, ''), 0) > 0):
+                semantic_errors.append(f'{component.name}: Die ausdrücklich belegte Stückzahl darf nicht als unquantifizierte Kategorie entfallen; neue Quellenprüfung erforderlich.')
         logical = re.match(r'\s*(?:Funktion|Function)\s*:', component.source_quote, re.I) or re.search(r'\b[\w-]*(?:fusion|regelung|planung|kontrolle)\b', normalized_label(component.name))
         if component.kind == 'CATEGORY' and component.role == 'OTHER' and logical:
             semantic_errors.append(f'{component.name}: CATEGORY bezeichnet eine Gerätekategorie mit Geräterolle, keine logische Funktion. Funktionen als FUNCTION/OTHER einordnen; keine Hardware aus Funktionslisten ableiten.')

@@ -65,6 +65,12 @@ erhalten und gelten über Unterkapitel. Sie bilden keine neuen physischen
 Systemrahmen. Benannte Werke/Räume/Systeme bleiben getrennt. Die Frontendkopie
 ist weiterhin ausschließlich die Projektion derselben Registrydatei.
 
+Die öffentliche erneute Quellenvalidierung weist auch alte Kategorien zurück,
+wenn die aktuelle Originalquelle eine ausdrückliche Menge belegt. Alte
+Projektüberschriften oder Hardwarebehauptungen aus Anforderungsabschnitten
+werden nicht still als weiterhin gültig übernommen; eine neue ausdrückliche
+Quellenprüfung ist erforderlich. Es gibt keine automatische Wiederanalyse.
+
 ## Grundlagen und Liefergrenze
 
 ProjectContext, Rechte, Commands, CAS, Audit und öffentliche Validatoren bleiben
