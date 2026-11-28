@@ -820,13 +820,14 @@ function requestedCount(text: string, nounPattern: string, modifierPattern = "")
 function inventoryCount(text: string, nouns: string, modifiers: string, generic: RegExp) {
   const groups = new Map<string, number>();
   const before = new RegExp("\\b" + COUNT_TOKEN + "\\s+((?:(?:" + modifiers + ")\\s+){0,3}(?:" + nouns + "))\\b", "g");
+  const after = new RegExp("^((?:(?:" + modifiers + ")\\s+){0,3}(?:" + nouns + "))\\s+countsep\\s+" + COUNT_TOKEN + "$", "g");
   let declared = 0;
   for (const line of text.split(/\r?\n/)) {
     const source = normalized(line.replace(/^\s*\d+[.)]\s+/, "").replace(/\bVariante\s+\d+/gi, "Variante")
-      .replace(/([a-zäöü]+)-\/([a-zäöü]+)/gi, "$1$2"));
-    for (const match of source.matchAll(before)) {
-      const label = match[2];
-      const count = countValue(match[1]);
+      .replace(/([a-zäöü]+)-\/([a-zäöü]+)/gi, "$1$2").replace(/[:=]/g, " countsep "));
+    const claims = [...source.matchAll(before)].map(match => ({ label: match[2], count: countValue(match[1]) }));
+    claims.push(...[...source.matchAll(after)].map(match => ({ label: match[1], count: countValue(match[2]) })));
+    for (const { label, count } of claims) {
       if (generic.test(label)) declared = Math.max(declared, count);
       else groups.set(label, Math.max(groups.get(label) ?? 0, count));
     }

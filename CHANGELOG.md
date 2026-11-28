@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.1.2 – 2026-11-28
+- Dokumentmengen unterstützen eindeutige Angaben wie „Sensoren: 2“ und registrierte Recheneinheiten; Nullangaben, Projektüberschriften und normative Kapitel erzeugen keine zusätzlichen Geräte. Der Quellenreferenz-Decoder erhält nichtleere Überschriften wie „Gateway:“ beim Ableiten von Faktennamen. Diese Ergänzung wurde auf Nutzerwunsch noch nicht nachgetestet.
 - Die separate Geräteplanung wählt funktionale Controllerzuordnungen über gültige Geräte-IDs desselben Quellenprofils; Anzeigenamen, fremde Profile und Sensoren als Owner werden dabei bereits bei der nativen Auswahl ausgeschlossen.
 - Die Geräteplanung wertet Abschnittskontexte einmal je Originalquelle aus und lädt für Identitätsprüfungen nur benötigte Registerfelder; Quellenzitate und Konfliktprüfungen bleiben vollständig erhalten.
 - Technologiequellen bewahren Originalbelege mit korrekter Abschnittszuordnung und behandeln Mengen je nach belegtem Objekt und Systembereich.

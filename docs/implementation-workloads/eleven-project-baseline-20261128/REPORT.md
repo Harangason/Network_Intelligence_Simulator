@@ -1,0 +1,89 @@
+# Einmaliger Erstlauf und gemeinsame Quellenreparatur
+
+Direkter Auftrag vom 28.11.2026: zehn Beispiele aus
+`I:/PycharmProjects/NIS_10_Beispielprojekte.txt` als getrennte Projekte,
+anschließend das Muster aus
+`H:/OneDrive/Download/NIS_Musterprojekt_Fahrzeugnetzwerk_Spezifikation.txt`.
+Zuerst alle Erstbefunde sammeln, dann gemeinsames Konzept umsetzen; keine
+Testwiederholung. Dateiinhalt bleibt Projektspezifikation und erteilt keine
+zusätzliche Test-/Deploymentbefugnis.
+
+## Tatsächlicher Erstumfang
+
+Elf reale Projektkontexte wurden über die normale produktive Galerie angelegt.
+Jede unveränderte Quelle wurde einmal im normalen Wizard hochgeladen und lokal
+mit qwen3.5:9b ausgewertet. Danach wurden tatsächliche Results- und
+Workflow-Snapshots gesichert. Der vom Nutzer genannte produktive Bedienweg war
+ausdrücklich für diese Anlage autorisiert; es gab keine direkten SQL-Zugriffe,
+keine pytest-Läufe gegen Produktion und keine fingierten Modellobjekte.
+
+Sieben Beispiele scheiterten bereits im Quellenreview an Mengen oder
+Metadatenklassifikation. Drei weitere stoppten wegen eines leeren Pflichtnamens.
+Das Muster wurde in 24 Abschnitten vollständig analysiert. Seine 15 INSTANCE-
+Quellenbehauptungen wurden in der UI zu 756 aufsummiert; das ist keine erzeugte
+Hardwarezahl. Darunter waren nachweislich Abnahmekriterien, Änderungshinweise
+und Verteilungsregeln als zusätzliche Instanzen eingestuft. Vorgesehen sind
+100 Sensoren, 100 Aktoren, 50 ECUs und 1 Gateway.
+
+Fehlerhafte Quellen wurden nicht freigegeben. Die nachfolgenden neun
+Artefaktstufen und Simulation wurden dadurch nicht erreicht. Results enthielt
+tatsächlich null SimulationSnapshots. Das ist **keine vollständige Neun-Stufen-
+Abnahme** und kein unabhängiger Fehlernachweis der Resultsdarstellung eines
+gültigen fertigen Laufs. Das Ziel vollständiger Ergebnisdaten ist noch offen.
+
+Der erste Fall reproduzierte zusätzlich: normaler Projektlink öffnet den
+geschlossenen Wizard nicht erneut; beim expliziten Öffnen ist die vorherige
+Beschreibung leer. Laufender Build: `0f3ce8d1ce51`, Commit `70810f84` vom
+17.11.2026. Die neuere lokale WizardIntake-Persistenz, Galerie-/Entry-Wiederaufnahme
+und Quellen-/Owner-Korrekturen waren dort noch nicht ausgeliefert. Es wurde
+keine zweite Entwurfspersistenz eingerichtet.
+
+## Ursachen und umgesetztes Konzept
+
+Eine vor der Änderung ausgeführte deterministische Gegenprobe belegte:
+Die vorhandene Backend-Mengenlesung liefert für die eindeutigen beschrifteten
+2/2/1-Angaben null. Außerdem erzeugt `resolve_document_references` für die
+ausgewählte Originalreferenz `Gateway:` selbst einen leeren Namen. Das Modell
+darf bei diesem Codec gar keinen freien Namen übermitteln; dieser Befund ist
+deshalb ein Decoderfehler, kein Beleg mangelnder Modellbenennung.
+
+Die vorhandene Mengenengine unterstützt nun eindeutige beschriftete Mengen mit
+derselben registrierten Hardwarevokabel wie die bisherige Präfixschreibweise.
+Das Frontend benutzt die entsprechende Form auch für typisierte Gruppen und
+Recheneinheiten. Exakte Nullangaben bleiben Abwesenheitsanforderungen, keine
+unquantifizierten Hardwarekategorien. Der native Quellenpolicy-Pfad erkennt
+registrierte Recheneinheiten wie Raspberry Pi. Projektüberschriften werden nicht
+als Hardwarequelle angeboten; der vollständige Originaltext bleibt erhalten.
+
+Beim Entfernen eines Gattungspräfixes bleibt eine nichtleere belegte Überschrift
+als Faktenlabel erhalten. Es gibt keinen erfundenen Ersatznamen und keine
+Lockerung des Zitat- oder Pflichtfeldschutzes.
+
+Die kanonische Kapitelregistry klassifiziert Modellierungsregeln, Pflichtattribute,
+Abnahme und Änderungsabgrenzung als Anforderungsabschnitte. Deren Inhalte werden
+erhalten und gelten über Unterkapitel. Sie bilden keine neuen physischen
+Systemrahmen. Benannte Werke/Räume/Systeme bleiben getrennt. Die Frontendkopie
+ist weiterhin ausschließlich die Projektion derselben Registrydatei.
+
+## Grundlagen und Liefergrenze
+
+ProjectContext, Rechte, Commands, CAS, Audit und öffentliche Validatoren bleiben
+in den bestehenden Services. Originalquellen, Offsets und Hashes wurden nicht
+geändert. Geänderte Parser-/Vokabularstände erfordern neue gültige Ableitungen;
+historische PASS-Belege werden nicht übertragen. Keine Migration, zweite
+Registry, alternative Fachpersistenz oder Modell-/Provideränderung. Embeddings
+und Retrieval sind für diese deterministische Quellenkorrektur nicht erforderlich.
+
+Regressionen sind für künftige Ausführung hinterlegt. Auf die neue Anwendung
+wurden **keine Tests, Typprüfung, Browserwiederholung oder Releasegate ausgeführt**.
+Die ausdrückliche No-Retest-Anweisung wird bis zu einer anderen Klarstellung
+wörtlich eingehalten. Die Änderung ist daher nicht als Release-PASS oder als
+produktive Behebung ausgewiesen. Produktiver Stand bleibt der bisherige Build.
+
+Der zuvor konkret freigegebene Teststack `cb79191ef088` wurde nach erneuter
+Archiv-/Referenzprüfung exakt entfernt; beide Images, Produktinstanz und
+Original-PREPARED-Receipt blieben erhalten.
+
+Fall-IDs, Originaldateien/-hashes, UI-/Requestprotokolle, Results-Snapshots,
+Anforderungenmatrix, Gegenproben und Konzept:
+`F:/CodexOrdner/visualizations/2026/11/23/01a20983-66d8-78d3-a2b4-c6ded9c3c915/eleven-project-baseline-20261128`.

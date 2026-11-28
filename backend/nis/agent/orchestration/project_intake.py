@@ -222,8 +222,9 @@ def resolve_document_references(value: dict, rows: list, *, model_schema=None, s
                 lines = component_units[reference]['text'].splitlines()
                 display = next((line for line in lines if line.strip() and not re.match(r'^\s*(?:\d+(?:\.\d+)*[.)]?\s+)?(?:Aufgaben|Responsibilities|Funktionsbeschreibung|Functional description|Funktionen|Functions)\s*:?\s*$', line, re.I)), lines[0])
                 label = re.sub(r'^(?:\d+(?:\.\d+)*[.)]?\s+|#{1,6}\s+|[-*]\s+)', '', display)
+                literal_label = label.strip().rstrip(':.')
                 label = re.sub(r'^(?:Funktion|Function|Sensor|Aktor|Actuator|Controller|Gateway)\s*:\s*', '', label, flags=re.I)
-                item['name'] = label.rstrip('.')[:120]
+                item['name'] = (label.strip().rstrip('.') or literal_label)[:120]
             item['source_quote'] = component_units[reference].get('source_quote', selected[reference]) if field == 'components' else selected[reference]
             if field == 'components':
                 item['source_context'] = component_units[reference].get('source_context', [])
@@ -235,11 +236,15 @@ def resolve_document_references(value: dict, rows: list, *, model_schema=None, s
 
 def document_component_policy(text: str):
     """Source constraints for a claim, independent of industry or filename."""
-    from backend.nis.agent.tools.inventory_quantities import quantities
+    from backend.nis.agent.tools.inventory_quantities import quantities, explicit_zero_quantity
     text = text.translate(str.maketrans({char: '-' for char in '\u2010\u2011\u2012\u2013\u2014\u2212'}))
-    if re.search(r'^\s*(?:[\w-]*REQ[-_]|Anforderungen\s*:|Requirements\s*:)|\b(?:muss|müssen|must|shall|soll|sollen|should)\b', text, re.I):
+    if re.search(r'^\s*(?:[\w-]*REQ[-_]|AT[-_]\d+\b|Anforderungen\s*:|Requirements\s*:)|\b(?:muss|müssen|must|shall|soll|sollen|should)\b', text, re.I):
         return {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
     label = re.sub(r'^\s*(?:[-*]\s+)?\*{0,2}', '', text).strip().rstrip('*')
+    if (explicit_zero_quantity(label)
+            or re.match(r'^(?:je|pro|per|each)\b|^\d+\s+(?:der|of)\s+\d+\b', label, re.I)
+            or (re.search(r'(?:->|→)', label) and not any(quantities(label).values()))):
+        return {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
     if re.match(r'^(?:Sichtbare Verbindung|Sichtbare Gruppierung|Unklar im Bild)\s*:', label, re.I):
         return {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
     if (re.match(r'^(?:je|jede[rsnm]?|each|every)\b.*\b(?:erhält|erhalten|receives?|signals?|signale)\b', label, re.I)
@@ -281,9 +286,9 @@ def document_component_policy(text: str):
     if group and not any(quantities(text).values()):
         return {'kind': 'CATEGORY', 'role': 'SENSOR' if group[1].lower().startswith('sensor') else 'ACTUATOR', 'quantity': None}
     role = None
-    if re.search(r'[\w-]*gateway\b', text, re.I):
+    if re.search(r'[\w-]*gateways?\b', text, re.I) or quantities(text).get('gateways', 0):
         role = 'GATEWAY'
-    elif re.search(r'[\w-]*(?:controller|computer|rechner|steuergerät|steuerung|server|workstation)(?:s|n|en)?\b|\b(?:SPS|DCS|SIS|PLC|CNC|(?:Funktions-?)?ECUs?|HMI|BMS)\b', text, re.I):
+    elif re.search(r'[\w-]*(?:controller|computer|rechner|steuergerät|steuerung|server|workstation)(?:s|n|en)?\b|\b(?:SPS|DCS|SIS|PLC|CNC|(?:Funktions-?)?ECUs?|HMI|BMS)\b', text, re.I) or quantities(text).get('ecus', 0):
         role = 'CONTROLLER'
     elif re.match(r'\s*(?:Greifer|Greifarm|Endeffektor|[\w-]*motor(?:en)?|[\w-]*(?:aktuator|aktor)(?:en)?)\b', text, re.I):
         role = 'ACTUATOR'  # Integrated feedback does not change the actuator's hardware role.
@@ -405,6 +410,8 @@ def document_component_sources(rows: list, *, scope_prefix=''):
     context_rows = [{**row, 'source_ref': 'CTX-' + row['source_ref']} for row in document_source_references(scope_prefix)]
     for row in [*context_rows, *rows]:
         text = row['text'].strip()
+        if re.match(r'^(?:#{1,6}\s+)?(?:PROJEKT|PROJECT)\s+\d{1,3}\b', text, re.I):
+            continue  # Project metadata stays in the full source, never hardware.
         row_policy = document_component_policy(text)
         normative_row = row_policy and row_policy['kind'] == 'REQUIREMENT'
         literal_requirement_header = normative_row and text.endswith(':')
@@ -476,7 +483,8 @@ def document_component_sources(rows: list, *, scope_prefix=''):
             normative_row = True
         requirement_header = chapter == 'requirements'
         if requirement_header:
-            requirement_section = heading[1] if heading else ''
+            if not (heading and requirement_section and heading[1].startswith(requirement_section + '.')):
+                requirement_section = heading[1] if heading else ''
             requirement_lead = False
         elif heading and (requirement_section is not None or requirement_lead) and (not requirement_section or not heading[1].startswith(requirement_section + '.')):
             requirement_section = None
