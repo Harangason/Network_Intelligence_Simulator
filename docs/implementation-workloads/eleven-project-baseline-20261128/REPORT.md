@@ -124,3 +124,39 @@ neuer Vektorspeicher, Modellwechsel oder ungesicherter Dokumentindex eingerichte
 Dies sind lokale Prüfungen, kein nativer Projektdurchlauf, Release-PASS oder
 Produktivnachweis. Die erneuten Projektversuche, erfolgreiche Simulation und
 kanonische Freigabe des exakt geprüften Images bleiben offen.
+
+## Weitere Quellenkorrektur und Prüfung am 29.11.2026
+
+Die vollständige Gate-Runde `42a2c64f6345` wurde nach einem separat reproduzierten
+Produktfehler kontrolliert beendet. Ihr Status ist FAIL; die Backendrunde war nur
+teilweise ausgeführt, Browser- und HTTP-Gatephasen fanden nicht statt. Die
+Wegwerf-Datenbank wurde vom kanonischen Launcher regulär entfernt. Aus dieser
+Runde wird kein vollständiger Backend- oder Release-PASS abgeleitet.
+
+Der reproduzierte Fehler trennte Inventar und Technik nicht sauber: Die
+Anforderungsklassifizierung einer Pfeilkante unterdrückte ausdrücklich genannte
+ungeklärte Anschlussnamen. Der korrigierte Pfad erhält literale Portangaben im
+Schnittstellenkontext, schließt bekannte Gerätepartner und normative Aussagen aus
+und setzt Abschnittskontexte vor dem Überspringen von Anforderungen zurück.
+Registrierte reine Verbindungen behalten ihren Technikbeleg ohne redundante
+Hardwarebehauptung. Mehrdeutige Verbindungsbezüge bleiben Quellenanforderungen;
+das ist keine automatische Deutung beliebiger unbekannter Namen. Ein globaler
+Pflichtblock für jeden UNRESOLVED-Namen ist hier nicht nachgewiesen oder behauptet.
+
+Das vorhandene kanonische Gerätevokabular erkennt auch die zusammengeschriebene
+RaspberryPi-Variante; seine Frontendprojektion bleibt byteidentisch. Es gibt keine
+Sonderbehandlung von Projektnamen, konkreten Stückzahlen oder Quelldateien.
+
+Nach Erhalt aller Fehleroriginale bestehen die unveränderten bisherigen
+Gegenproben und neuen positiven/negativen Fälle: 292 Dokumenttests, darunter die
+35 gezielten Fälle; 803 Frontendtests und TypeScript Exit0. Die bekannte
+Pydantic-Feldnamenwarnung bleibt dokumentiert. Frühere fehlerhafte Entwürfe und
+Läufe wurden nicht als erfolgreich umgedeutet. Native Projektreisen, erfolgreiche
+Simulation und vollständiges Releasegate für diesen neuen Quellstand sind noch
+offen; Produktion und origin/main enthalten diese neue Lieferung noch nicht.
+
+Der separat ausdrücklich freigegebene Offline-Teststack `a85dcb334646` wurde nach
+frischer vollständiger Sicherung, regulärer Quieszenz und unabhängiger
+Abschlussprüfung exakt entfernt. Image und Original-PREPARED-Beleg blieben
+erhalten. Der notwendige nächste Build folgt der geänderten Anwendung, nicht
+einer bloßen Test- oder Konfigurationsänderung.

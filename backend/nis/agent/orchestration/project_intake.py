@@ -580,8 +580,25 @@ def document_component_sources(rows: list, *, scope_prefix=''):
             continue  # Unclassified document prose is not a component declaration.
         if heading and not normative_row and function_section is None and (document_component_policy(text) is None or re.search(r'(?:design|architecture|architektur|übersicht|overview)\s*$', structural, re.I)):
             continue
-        if re.search(r'→|\b(?:angebunden|angeschlossen|verbunden)\b', text, re.I) and function_section is None:
-            continue  # Connection statements are technology evidence, not additional hardware declarations.
+        if re.search(r'->|→|\b(?:angebunden|angeschlossen|verbunden)\b', text, re.I) and function_section is None:
+            if not normative_row:
+                continue  # Connection statements do not install additional hardware.
+            if (requirement_section is None and not requirement_lead
+                    and assurance_section is None and illustration_section is None):
+                edges = list(re.finditer(r'->|→', text))
+                if len(edges) == 1:
+                    left = text[:edges[0].start()].strip()
+                    right = text[edges[0].end():].strip().strip('*`')
+                    left_policy = document_component_policy(left)
+                    aliases = document_device_aliases(scope_prefix + ''.join(row['text'] for row in rows))
+                    if not (left_policy and left_policy['kind'] == 'REQUIREMENT') and right.casefold() not in {a.casefold() for a in aliases}:
+                        from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY
+                        try:
+                            DEFAULT_TECHNOLOGY_REGISTRY.profile(right, fields=('id',))
+                        except KeyError:
+                            pass
+                        else:
+                            continue  # The registered technology facet retains this literal quote.
         prefix = re.match(r'^\s*(?:(?:Architektur|Architecture|Hardwarekomponenten|Hardware components)\s*:\s*|(?:Die Architektur (?:wird aus|besteht aus)|The architecture (?:is composed of|consists of))\s+)', text, re.I)
         body = text[prefix.end():] if prefix else text
         clauses, start, depth = [], 0, 0
@@ -733,28 +750,62 @@ def document_declared_unknown_transports(rows: list, profiles, *, candidates=Non
     ignored = False
     aliases = {name.casefold() for name in document_device_aliases(scope_prefix + ''.join(row['text'] for row in rows))}
     context_rows = [{**row, 'source_ref': 'CTX-' + row['source_ref']} for row in document_source_references(scope_prefix)]
+    # Explicitly named device partners remain devices even when a later
+    # interface diagram refers to their names. This is source-local evidence,
+    # not another identity registry or a protocol-name heuristic.
+    partner_rows = set()
     for row in [*context_rows, *rows]:
+        declaration = re.fullmatch(r'([^:\r\n]{1,80}):\s*([^\r\n]{1,120})', row['text'].strip())
+        if declaration:
+            policy = document_component_policy(declaration[1])
+            if policy and policy['role'] != 'OTHER' and policy['kind'] in {'CATEGORY', 'INSTANCE'}:
+                aliases.add(declaration[2].strip().strip('*`').casefold())
+                partner_rows.add(row['source_ref'])
+    for row in [*context_rows, *rows]:
+        if row['source_ref'] in partner_rows:
+            continue  # A device declaration does not itself name a port type.
         text = row['text'].strip()
-        heading = re.match(r'^\d+(?:\.\d+)*[.)]?\s+(.+)', text)
-        body = heading[1] if heading else text
+        markdown = re.match(r'^#{1,6}\s+(.+?)(?:\s+#+)?$', text)
+        logical = (markdown[1] if markdown else text).strip().strip('*`')
+        heading = re.match(r'^\d+(?:\.\d+)*[.)]?\s+(.+)', logical)
+        body = heading[1] if heading else logical
+        # Section state must change even when the heading is itself classified
+        # as a requirement and its contents are skipped below.
+        if markdown or heading or re.fullmatch(r'(?:Architektur|Hardware|Anforderungen|Requirements|Energieversorgung)\s*:?\s*', body, re.I):
+            in_section = False
+            ignored = False
         row_policy = document_component_policy(text)
-        if row_policy and row_policy['kind'] == 'REQUIREMENT':
+        # Inventory relationships do not install hardware. A literal port
+        # declaration in an interface section still needs its own evidence.
+        arrows = list(re.finditer(r'->|→', text))
+        link = None
+        if in_section and len(arrows) == 1:
+            edge = arrows[0]
+            left, right = text[:edge.start()].strip(), text[edge.end():].strip()
+            left_policy = document_component_policy(left)
+            pieces = [part.strip() for part in re.split(r'[,;/]', right)]
+            literal_names = all(re.fullmatch(r'[^\W\d][\w-]*(?:\s*\([^()]*\))?', part) for part in pieces)
+            hints = [re.sub(r'[_-]?\d+$', '', re.sub(r'\s*\([^()]*\)\s*$', '', part)) for part in pieces]
+            if (left and right and literal_names
+                    and not (left_policy and left_policy['kind'] == 'REQUIREMENT')
+                    and not any(document_component_policy(hint) is not None for hint in hints)
+                    and not any(any(quantities('1 ' + hint).values()) for hint in hints)
+                    and not any(part.casefold() in aliases for part in pieces)):
+                link = (left, right)
+        if row_policy and row_policy['kind'] == 'REQUIREMENT' and link is None:
             continue
         if re.match(r'^(?:Testfälle|Test cases|Erweiterungen|Extensions|Software[- ]?Schnittstellen|Software interfaces|Funktionsbeschreibung|Systemfunktionen|Funktionen|Aufgaben|Responsibilities)\b', body, re.I):
             in_section = False
             ignored = True
             continue
-        if heading or re.match(r'^(?:Architektur|Hardware|Anforderungen|Requirements|Energieversorgung)\s*:?\s*$', body, re.I):
-            in_section = False
-            ignored = False
         caption = re.match(r'^(?:(?:Unbekannte|Elektrische|Physische)\s+)?(?:Schnittstellen?|Anschlüsse|Anschluss|Interfaces?|Kommunikation|Kommunikationsnetzwerke|Connectivity|Diagnosezugänge)\s*(?::|\(|$)\s*(.*)', body, re.I)
         content = None
         if caption:
             ignored = False
             content = caption[1].rstrip(').')
             in_section = not content.strip()
-        elif not ignored and '→' in text:
-            left, right = text.split('→', 1)
+        elif not ignored and link is not None:
+            left, right = link
             policy = document_component_policy(left)
             if in_section or (policy and policy['kind'] in {'CATEGORY', 'INSTANCE'}):
                 content = right
