@@ -856,23 +856,28 @@ def test_existing_native_parameter_aliases_keep_configurable_values_as_assumptio
 
 @pytest.mark.parametrize('change', ['profile', 'parameter_role'])
 def test_native_technology_and_role_revisions_invalidate_the_reference_request(monkeypatch, change):
-    from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY as registry
+    from backend.nis import communication
+    from backend.nis.communication.registry import TechnologyRegistry
+    registry = TechnologyRegistry()
+    registry.register_defaults(communication.DEFAULT_TECHNOLOGY_REGISTRY.profiles())
+    generated = {'id': 'reference_revision_bus', 'label': 'Revision Bus',
+                 'layer': 'DATA_LINK', 'implementation_status': 'PLANNED',
+                 'rate_model': {'fields': []}, 'knowledge_origin': 'GENERATED_TECHNOLOGY_PACK',
+                 'aliases': ['RVBUS'], 'parameter_schema': {'native_rate': {
+                     'label': 'Rate', 'type': 'number', 'max': 20000,
+                     'value_role': 'CONFIGURATION'}}}
+    registry.register_generated_profile(generated)
+    monkeypatch.setattr(communication, 'DEFAULT_TECHNOLOGY_REGISTRY', registry)
     prepared = intake.prepare_reference_design(fixture_request())
     candidate = fixture_design(prepared)
+    previous_revision = registry.revision
+    replacement = deepcopy(generated)
     if change == 'profile':
-        original = registry.profiles
-        def revised_profiles():
-            profiles = original()
-            next(row for row in profiles if row['id'] == 'lin')['parameter_schema']['lin_bitrate_bps']['max'] = 19000
-            return profiles
-        monkeypatch.setattr(registry, 'profiles', revised_profiles)
+        replacement['parameter_schema']['native_rate']['max'] = 19000
     else:
-        original = registry.parameter_roles
-        def revised_roles(technology):
-            roles = original(technology)
-            if technology == 'lin': roles['lin_tx_enabled'] = 'EVIDENCE'
-            return roles
-        monkeypatch.setattr(registry, 'parameter_roles', revised_roles)
+        replacement['parameter_schema']['native_rate']['value_role'] = 'EVIDENCE'
+    registry.register_generated_profile(replacement)
+    assert registry.revision > previous_revision
     current = intake.prepare_reference_design(prepared['request'])
     assert current['catalog_sha256'] != prepared['catalog_sha256']
     assert current['request_sha256'] != prepared['request_sha256']

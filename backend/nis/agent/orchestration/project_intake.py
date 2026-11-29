@@ -717,7 +717,7 @@ def document_registered_transport_citation(name: str, quote: str, *, profiles=No
             # ambiguity check only for a real match, retaining every variant.
             if other_aliases is None:
                 if profiles is None:
-                    profiles = DEFAULT_TECHNOLOGY_REGISTRY.profiles()
+                    profiles = DEFAULT_TECHNOLOGY_REGISTRY.profiles(fields=('id', 'aliases'))
                 other_aliases = {normalize(alias) for other in profiles
                                  if other['id'] != profile['id']
                                  for alias in [other['id'], *other.get('aliases', [])]}
@@ -901,7 +901,7 @@ def document_technology_grounding(schema: dict):
             target = {'TRANSPORT': 'registered_transports', 'DEVICE_ALIAS': 'device_aliases', 'UNRESOLVED': 'unresolved_transports'}[kind]
             choices[target][name] = claim['enum']
         return choices
-    qualifier_profiles = DEFAULT_TECHNOLOGY_REGISTRY.profiles()
+    qualifier_profiles = DEFAULT_TECHNOLOGY_REGISTRY.profiles(fields=('id', 'aliases'))
     for branch in schema['$defs']['DocumentTechnology'].get('oneOf', []):
         kind = branch['properties']['kind']['enum'][0]
         if kind == 'UNRESOLVED':
@@ -983,7 +983,7 @@ def document_output_schema(source: str, base_schema: dict, *, context_aliases=No
         schema['properties']['components']['maxItems'] = 0
         schema['properties']['technologies']['maxItems'] = 0
         return schema
-    profiles = DEFAULT_TECHNOLOGY_REGISTRY.profiles()
+    profiles = DEFAULT_TECHNOLOGY_REGISTRY.profiles(fields=('id', 'aliases'))
     source_aliases = document_device_aliases(source) if context_aliases is None else context_aliases
     available_profiles = document_transport_candidates(source, profiles, context_aliases=source_aliases, scope_prefix=scope_prefix)
     eligible_source = document_technology_source(source, scope_prefix=scope_prefix)
@@ -1073,7 +1073,7 @@ def document_technology_source_evidence(source: str, *, scope_prefix='') -> list
     import json
     from bisect import bisect_right
     from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY
-    profiles = DEFAULT_TECHNOLOGY_REGISTRY.profiles()
+    profiles = DEFAULT_TECHNOLOGY_REGISTRY.profiles(fields=('id', 'aliases'))
     aliases = document_device_aliases(source)
     # One immutable lookup per source invocation; each row keeps its exact
     # original offset and context without rescanning the complete document.
@@ -1113,7 +1113,7 @@ def _document_count_occurrences(evidence: dict, source: str) -> list[dict]:
     import json
     from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY
     try:
-        profile = DEFAULT_TECHNOLOGY_REGISTRY.profile(evidence['technology_id'])
+        profile = DEFAULT_TECHNOLOGY_REGISTRY.profile(evidence['technology_id'], fields=('id', 'aliases'))
     except (KeyError, ValueError):
         return []
     quote = evidence['source_quote']
@@ -1322,7 +1322,7 @@ def validate_document_interpretation(value, source: str, *, context_aliases=None
     punctuation = str.maketrans({char: '-' for char in '\u2010\u2011\u2012\u2013\u2014\u2212'})
     def normalized_label(text):
         return text.translate(punctuation).casefold()
-    profiles = DEFAULT_TECHNOLOGY_REGISTRY.profiles()
+    profiles = DEFAULT_TECHNOLOGY_REGISTRY.profiles(fields=('id', 'aliases'))
     if context_aliases is None:
         context_aliases = document_device_aliases(source)
     def transport_citation(item):
@@ -1992,11 +1992,7 @@ def prepare_reference_design(arguments: dict) -> dict:
     if not isinstance(catalog, dict) or not catalog.get('measurements'):
         raise ValueError('Der vorhandene Messgrößenkatalog ist nicht verfügbar.')
     _reference_unique(catalog['measurements'], 'id', 'Messgrößenkatalog')
-    technology_profiles = DEFAULT_TECHNOLOGY_REGISTRY.profiles()
-    catalog['technology_ids'] = sorted(profile['id'] for profile in technology_profiles)
-    catalog['technology_catalog_sha256'] = _reference_digest(technology_profiles)
-    catalog['technology_parameter_roles_sha256'] = _reference_digest({
-        profile['id']: DEFAULT_TECHNOLOGY_REGISTRY.parameter_roles(profile['id']) for profile in technology_profiles})
+    catalog.update(DEFAULT_TECHNOLOGY_REGISTRY.catalog_binding())
     catalog['source_technology_decisions'] = deepcopy(evidence['technology_decisions'])
     catalog_digest = _reference_digest(catalog)
     return {'request': payload, 'project_id': project_id,

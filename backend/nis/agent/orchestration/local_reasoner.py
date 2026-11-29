@@ -2706,6 +2706,10 @@ class LocalEngineeringReasoner:
                             raise ValueError('Eine Planungsstufe darf keine Felder anderer Stufen überschreiben.')
                         if producer_ids and any(row['producer_device_id'] not in producer_ids for row in result['communication']):
                             raise ValueError('Die Kommunikationsstufe enthält einen nicht ausgewählten Sender.')
+                        if producer_ids:
+                            from backend.nis.agent.orchestration.project_intake import _reference_unique
+                            _reference_unique([*current['communication'], *result['communication']],
+                                              'id', 'Kommunikation')
                         if device_ids and any(row['device_id'] not in device_ids
                                               for field in allowed for row in result[field]):
                             raise ValueError('Die IO-Stufe enthält Daten eines nicht ausgewählten Teilnehmers.')

@@ -2695,6 +2695,7 @@ export function EngineeringAgentWizard({
         {!activeDocumentEquipment && <p>Die vollständigen Dokumentbefunde zuerst prüfen und übernehmen.</p>}
         {referenceResultReview()}
       </>}
+      {!referenceExample && (referenceBusy || referenceError || currentReference) && referenceResultReview()}
     </section>;
   }
 

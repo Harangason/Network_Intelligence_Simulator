@@ -8,11 +8,22 @@ from contextvars import ContextVar
 import json
 from hashlib import sha256
 from math import isfinite
+from threading import RLock
+from functools import wraps
 from typing import Any, Iterable
 
 from backend.nis.communication.core.components import IdentityDecoder, IdentityEncoder, TechnologyBindingAdapter, TechnologyLoadCalculator, TechnologyTimingModel, TechnologyTransportGenerator, TechnologyValidator, required_rate_fields, _normalize_wide_integers, validate_parameter_rule_syntax
 from backend.nis.communication.core.models import ImplementationStatus, Layer, TechnologyCapability, TechnologyProfile, TechnologyStack, TransportRequirement
 from backend.nis.communication.core.physical import physical_profile, validate_physical_realization
+
+
+def _synchronized_registry_access(method):
+    """Keep catalog snapshots atomic with complete generated-profile mutations."""
+    @wraps(method)
+    def synchronized(self, *args, **kwargs):
+        with self._snapshot_lock:
+            return method(self, *args, **kwargs)
+    return synchronized
 
 
 LAYER_ORDER = {layer.value: index for index, layer in enumerate(Layer)}
@@ -49,6 +60,7 @@ def format_rate_bps(value: int) -> str:
 
 class TechnologyRegistry:
     def __init__(self) -> None:
+        self._snapshot_lock = RLock()
         self._profiles: dict[str, TechnologyProfile] = {}
         self._aliases: dict[str, str] = {}
         self._bindings: dict[str, Any] = {}
@@ -64,6 +76,7 @@ class TechnologyRegistry:
         self._parameter_validation_cache = ContextVar('technology_parameter_validation_cache', default=None)
 
     @property
+    @_synchronized_registry_access
     def revision(self) -> int:
         """Invalidate consumer snapshots after any successful registry change."""
         return self._revision
@@ -72,6 +85,7 @@ class TechnologyRegistry:
         token = _identity_token(value)
         return self._aliases.get(token, BUILTIN_INGRESS_ALIASES.get(token, token))
 
+    @_synchronized_registry_access
     def register_profile(self, technology_id: str, profile: dict[str, Any]) -> None:
         from backend.nis.communication.services.licensing import licensing_policy
         from backend.nis.communication.services.sources import additional_profile_references
@@ -111,6 +125,7 @@ class TechnologyRegistry:
         self._aliases.update(pending_aliases)
         self._revision += 1
 
+    @_synchronized_registry_access
     def register_generated_profile(self, profile: dict[str, Any]) -> None:
         """Register or update a validated generated pack without touching built-ins."""
         technology_id = self.normalize_id(profile.get("id"))
@@ -147,34 +162,42 @@ class TechnologyRegistry:
             self._revision += 1
             raise
 
+    @_synchronized_registry_access
     def register_binding(self, technology_id: str, binding: Any) -> None:
         self._bindings[self.normalize_id(technology_id)] = binding
         self._revision += 1
 
+    @_synchronized_registry_access
     def register_generator(self, technology_id: str, generator: Any) -> None:
         self._generators[self.normalize_id(technology_id)] = generator
         self._revision += 1
 
+    @_synchronized_registry_access
     def register_validator(self, technology_id: str, validator: Any) -> None:
         self._validators.setdefault(self.normalize_id(technology_id), []).append(validator)
         self._revision += 1
 
+    @_synchronized_registry_access
     def register_encoder(self, technology_id: str, encoder: Any) -> None:
         self._encoders[self.normalize_id(technology_id)] = encoder
         self._revision += 1
 
+    @_synchronized_registry_access
     def register_decoder(self, technology_id: str, decoder: Any) -> None:
         self._decoders[self.normalize_id(technology_id)] = decoder
         self._revision += 1
 
+    @_synchronized_registry_access
     def register_load_calculator(self, technology_id: str, calculator: Any) -> None:
         self._load_calculators[self.normalize_id(technology_id)] = calculator
         self._revision += 1
 
+    @_synchronized_registry_access
     def register_timing_model(self, technology_id: str, timing_model: Any) -> None:
         self._timing_models[self.normalize_id(technology_id)] = timing_model
         self._revision += 1
 
+    @_synchronized_registry_access
     def register_defaults(self, definitions: Iterable[dict[str, Any]]) -> None:
         for raw in definitions:
             technology_id = self.normalize_id(raw["id"])
@@ -227,6 +250,7 @@ class TechnologyRegistry:
     def get_capabilities(self, technology_id: str) -> dict[str, bool]:
         return deepcopy(self.profile(technology_id)["capabilities"])
 
+    @_synchronized_registry_access
     def profile(self, technology_id: str, *, fields: Iterable[str] | None = None) -> dict[str, Any]:
         key = self.normalize_id(technology_id)
         if key not in self._profiles:
@@ -239,8 +263,36 @@ class TechnologyRegistry:
             return deepcopy({name: definition[name] for name in fields if name in definition})
         return self._profiles[key].to_dict()
 
-    def profiles(self) -> list[dict[str, Any]]:
-        return [self._profiles[key].to_dict() for key in sorted(self._profiles)]
+    @_synchronized_registry_access
+    def profiles(self, *, fields: Iterable[str] | None = None) -> list[dict[str, Any]]:
+        """Enumerate detached current profiles, optionally only owned metadata."""
+        selected = tuple(fields) if fields is not None else None
+        return [self.profile(key, fields=selected) for key in sorted(self._profiles)]
+
+    @_synchronized_registry_access
+    def catalog_binding(self) -> dict[str, Any]:
+        """Bind the complete catalog once per registry revision, never project data."""
+        revision = self._revision
+        cached = getattr(self, '_catalog_binding_snapshot', None)
+        if cached is not None and cached[0] == revision:
+            result = deepcopy(cached[1])
+            if self._revision != revision:
+                raise ValueError('Technology registry changed while binding its catalog; retry the current revision.')
+            return result
+        profiles = self.profiles()
+        def digest(value):
+            return sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
+                separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
+        result = {
+            'technology_ids': sorted(profile['id'] for profile in profiles),
+            'technology_catalog_sha256': digest(profiles),
+            'technology_parameter_roles_sha256': digest({
+                profile['id']: self.parameter_roles(profile['id']) for profile in profiles}),
+        }
+        if self._revision != revision:
+            raise ValueError('Technology registry changed while binding its catalog; retry the current revision.')
+        self._catalog_binding_snapshot = (revision, deepcopy(result))
+        return result
 
     def rate_profile(self, technology_id: str) -> dict[str, Any]:
         # Public results remain detached from registered definitions.

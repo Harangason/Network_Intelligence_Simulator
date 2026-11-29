@@ -1,6 +1,9 @@
 # Changelog
 
 ## 1.2.0 – 2026-11-29
+- Kommunikationsidentitäten werden bereits vor Übernahme einer KI-Teilantwort geprüft. Eine Kollision korrigiert das betroffene Paket, ohne gültige vorherige Planungsstufen neu zu erzeugen.
+- Laufende Geräteplanung kann auch auf dem ersten Wizard-Schritt abgebrochen werden; Quellen und gesicherte Befunde bleiben erhalten.
+- Quellenprüfungen laden für Technikbegriffe nur Kennungen und Aliasnamen. Vollständige Katalog- und Rollenhashes werden revisionsgebunden wiederverwendet; Registrierung, Ersetzung und Snapshot sind gemeinsam gegen parallele Zwischenstände geschützt.
 - Generische Relevanzangaben bei Gerätemengen gelten unabhängig von der Branche; Browser und Server verwenden dieselben Regeln.
 - Der vorhandene NIS-PostgreSQL-Dienst erhält pgvector und einen persistenten Volltext-/Vektorindex. Unveränderte Quellen verwenden gespeicherte Embeddings; Änderungen, Löschung und Rechte-/Freigabestatus invalidieren abgeleitete Treffer.
 - Suche und Routing verwenden denselben projektgebundenen Wissensdienst. Modellräume, Quellenrevisionen und Indexgenerationen bleiben getrennt nachvollziehbar; Filter gelten auch für Keyword- und Graphkontext.
