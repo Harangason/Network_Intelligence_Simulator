@@ -141,6 +141,10 @@ def complete_pass(receipt):
         return False
     if 'development_only' in receipt and receipt['development_only'] is not False:
         return False
+    if receipt.get('database_release_required') is True:
+        if (not re.fullmatch(r'sha256:[0-9a-f]{64}', str(receipt.get('database_image_id', '')))
+                or receipt.get('database_extensions') != {'vector': '0.8.7'}):
+            return False
     release, rows = receipt.get('release'), receipt.get('checks')
     if not isinstance(release, dict) or not isinstance(rows, list):
         return False

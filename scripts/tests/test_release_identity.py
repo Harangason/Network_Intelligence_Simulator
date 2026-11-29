@@ -10,6 +10,16 @@ MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
 class ReleaseIdentityTests(unittest.TestCase):
+    def test_database_definition_and_version_are_part_of_the_tested_source(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for relative in ('VERSION', 'infrastructure/postgres/Dockerfile', 'scripts/postgres_image.py'):
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                before = MODULE.build_manifest(root)['source_sha256']
+                path.write_text('identity-' + relative, encoding='utf8')
+                self.assertNotEqual(before, MODULE.build_manifest(root)['source_sha256'])
+
     def test_host_bridge_transport_changes_require_retest_without_rebuilding_app(self):
         spec = importlib.util.spec_from_file_location('host_bridge_gate', Path(__file__).resolve().parents[1] / 'run-release-gate.py')
         gate = importlib.util.module_from_spec(spec)

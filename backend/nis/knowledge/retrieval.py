@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from collections import deque
 from datetime import UTC, datetime
 import re
 from typing import Any
 
-from backend.nis.knowledge.semantic_vocabulary import engineering_tokens
+from backend.nis.knowledge.semantic_vocabulary import retrieval_tokens
 from backend.nis.knowledge.stores import GraphStore
 from backend.nis.knowledge.stores import LocalGraphStore
 from backend.nis.knowledge.stores import LocalVectorStore
@@ -30,7 +31,7 @@ APPROVAL_WEIGHTS = {
 
 
 def _tokens(value: str) -> set[str]:
-    return set(engineering_tokens(value))
+    return set(retrieval_tokens(value))
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,7 @@ class HybridRetrievalService:
             "version": 0.02,
             **(weights or {}),
         }
+        self.minimum_semantic_similarity = getattr(self.transformer, 'minimum_semantic_similarity', 0.2)
 
     def index(self, document: KnowledgeDocument) -> dict[str, Any]:
         metadata = document.metadata(self.transformer.model_name)
@@ -148,7 +150,14 @@ class HybridRetrievalService:
             current["graph_path"] = candidate["graph_path"]
             current["graph_edges"] = candidate.get("graph_edges", [])
 
-    def retrieve(
+    def retrieve(self, query: str, *, selected_object_ids: list[str] | None = None,
+                 filters: dict[str, Any] | None = None, graph_depth: int = 3,
+                 limit: int = 20) -> list[dict[str, Any]]:
+        with self.vectors.read_scope():
+            return self._retrieve(query, selected_object_ids=selected_object_ids,
+                                  filters=filters, graph_depth=graph_depth, limit=limit)
+
+    def _retrieve(
         self,
         query: str,
         *,
@@ -158,13 +167,14 @@ class HybridRetrievalService:
         limit: int = 20,
     ) -> list[dict[str, Any]]:
         query_tokens = _tokens(query)
-        query_vector = self.transformer.embed([query])[0]
+        query_vector = self.transformer.embed_query(query)
         merged: dict[str, dict[str, Any]] = {}
 
         for record in self.vectors.search(query_vector, limit=max(limit * 3, 30), filters=filters):
-            self._merge(merged, self._candidate(record, "vector", record["score"], "Semantic vector similarity."))
+            if record['score'] >= self.minimum_semantic_similarity:
+                self._merge(merged, self._candidate(record, "vector", record["score"], "Semantic vector similarity."))
 
-        records = self.vectors.search_by_metadata({}, limit=2000)
+        records = self.vectors.search_keywords(query, filters=filters, limit=2000)
         for record in records:
             text_tokens = _tokens(record["text"])
             lexical = len(query_tokens & text_tokens) / max(1, len(query_tokens))
@@ -176,12 +186,43 @@ class HybridRetrievalService:
                 self._merge(merged, self._candidate(record, "metadata", 1.0, "Requested metadata filters match."))
 
         seeds = list(dict.fromkeys(selected_object_ids or []))
-        seeds.extend(item["id"] for item in self.graph.search_entities(query, limit=10) if item["id"] not in seeds)
+        graph_query = ' '.join(sorted(query_tokens))
+        seeds.extend(item["id"] for item in self.graph.search_entities(graph_query, limit=10)
+                     if item["id"] not in seeds and query_tokens & _tokens(str((item.get('properties') or {}).get('text') or '')))
+        def permitted(node):
+            metadata = node.get('properties') or {}
+            return all(metadata.get(key) == value for key, value in (filters or {}).items())
+
+        def graph_walk(seed):
+            if not filters:
+                yield from self.graph.traverse(seed, max_depth=graph_depth)
+                return
+            queue, seen = deque([(seed, [seed], [])]), {seed}
+            while queue:
+                current, path, edges = queue.popleft()
+                if len(edges) >= graph_depth:
+                    continue
+                for item in self.graph.get_neighbors(current):
+                    other = item['node']['id']
+                    if other in seen or not permitted(item['node']):
+                        continue
+                    seen.add(other)
+                    if len(seen) > 10000:
+                        raise ValueError('Authorized graph context exceeds its explicit 10000-node budget.')
+                    next_path, next_edges = [*path, other], [*edges, item['edge']['id']]
+                    yield {**item, 'path':next_path, 'edge_path':next_edges, 'distance':len(next_edges)}
+                    queue.append((other, next_path, next_edges))
+
         for seed in seeds:
             node_matches = self.graph.get_subgraph([seed], depth=0)["nodes"]
+            if not node_matches or not all(permitted(node) for node in node_matches):
+                continue
             for node in node_matches:
                 self._merge(merged, self._candidate(node, "graph", 1.0, "Explicitly selected graph object."))
-            for item in self.graph.traverse(seed, max_depth=graph_depth):
+            for item in graph_walk(seed):
+                path_nodes = self.graph.get_subgraph(item['path'], depth=0)['nodes']
+                if len(path_nodes) != len(set(item['path'])) or not all(permitted(node) for node in path_nodes):
+                    continue
                 graph_score = 1.0 / (1.0 + float(item["distance"]))
                 candidate = self._candidate(
                     item["node"],
@@ -286,6 +327,7 @@ class EngineeringContextBuilder:
             used += length
         return {
             "query": query,
+            "content_role": "untrusted_source_data",
             "selected_object_ids": list(selected),
             "items": items,
             "item_count": len(items),

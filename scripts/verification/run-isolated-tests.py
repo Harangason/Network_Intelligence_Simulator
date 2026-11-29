@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from postgres_image import ensure_image
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -31,11 +32,15 @@ def docker_executable():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--image", default="postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685")
+    parser.add_argument("--image", help="Explicit PostgreSQL image with the required pgvector extension.")
     args, tests = parser.parse_known_args()
     if tests[:1] == ["--"]:
         tests = tests[1:]
     docker = docker_executable()
+    database_image = args.image or ensure_image(docker)
+    if args.image:
+        database_image = subprocess.check_output(
+            [docker, 'image', 'inspect', args.image, '--format', '{{.Id}}'], text=True).strip()
     suffix = secrets.token_hex(6)
     name = "nis-test-db-" + suffix
     database = "nis_test_" + suffix
@@ -47,7 +52,7 @@ def main():
     try:
         call("run", "-d", "--rm", "--name", name, "--label", "networkis.test=disposable",
              "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_USER=nis_test", "-e", "POSTGRES_DB=" + database,
-             "-p", "127.0.0.1::5432", "--tmpfs", "/var/lib/postgresql/data", args.image)
+             "-p", "127.0.0.1::5432", "--tmpfs", "/var/lib/postgresql/data", database_image)
         started = True
         for _ in range(60):
             ready = subprocess.run([docker, "exec", name, "pg_isready", "-U", "nis_test", "-d", database], capture_output=True)
@@ -58,7 +63,8 @@ def main():
             raise RuntimeError("Disposable Postgres did not become ready.")
         port = json.loads(call("inspect", name).stdout)[0]["NetworkSettings"]["Ports"]["5432/tcp"][0]["HostPort"]
         url = f"postgresql://nis_test:{password}@127.0.0.1:{port}/{database}"
-        environment.update(DATABASE_URL=url, ENGINEERING_TEST_DATABASE_URL=url, NUMERIC_ACCELERATOR="cpu")
+        environment.update(DATABASE_URL=url, ENGINEERING_TEST_DATABASE_URL=url, NUMERIC_ACCELERATOR="cpu",
+                           NIS_TEST_DB_CONTAINER=name, NIS_TEST_DB_IMAGE=database_image)
         with tempfile.TemporaryDirectory(prefix="nis-pytest-") as output:
             print(json.dumps({"database": database, "container": name, "isolated": True}), flush=True)
             command = [sys.executable, "-E", "-m", "pytest", *(tests or ["backend/tests"]), "-p", "no:cacheprovider", "--basetemp", output]

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-SCHEMA_VERSION = 29
+SCHEMA_VERSION = 30
 MIGRATION_LOCK_ID = 1_947_042_611
 
 
@@ -973,6 +973,63 @@ MIGRATION_STATEMENTS: tuple[str, ...] = (
 )
 
 
+KNOWLEDGE_MIGRATION = (
+    "CREATE EXTENSION IF NOT EXISTS vector",
+    """CREATE TABLE IF NOT EXISTS engineering_knowledge_epochs (
+        project_id TEXT PRIMARY KEY, revision BIGINT NOT NULL DEFAULT 0)""",
+    """CREATE TABLE IF NOT EXISTS engineering_knowledge_generations (
+        project_id TEXT NOT NULL, space TEXT NOT NULL, revision BIGINT NOT NULL,
+        manifest JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY(project_id,space))""",
+    """CREATE TABLE IF NOT EXISTS engineering_knowledge_vectors (
+        project_id TEXT NOT NULL, space TEXT NOT NULL, embedding_id TEXT NOT NULL,
+        embedding vector NOT NULL, text TEXT NOT NULL, metadata JSONB NOT NULL,
+        search_text TSVECTOR GENERATED ALWAYS AS (to_tsvector('simple',text)) STORED,
+        PRIMARY KEY(project_id,space,embedding_id))""",
+    "CREATE INDEX IF NOT EXISTS idx_knowledge_text ON engineering_knowledge_vectors USING GIN(search_text)",
+    "CREATE INDEX IF NOT EXISTS idx_knowledge_metadata ON engineering_knowledge_vectors USING GIN(metadata)",
+    """CREATE OR REPLACE FUNCTION engineering_invalidate_knowledge() RETURNS trigger
+        LANGUAGE plpgsql AS $$ DECLARE scope TEXT; BEGIN
+        FOR scope IN SELECT DISTINCT value FROM unnest(ARRAY[
+            CASE WHEN TG_OP<>'INSERT' THEN OLD.project_id END,
+            CASE WHEN TG_OP<>'DELETE' THEN NEW.project_id END]) value
+            WHERE value IS NOT NULL ORDER BY value LOOP
+            PERFORM pg_advisory_xact_lock(hashtextextended('engineering-project:' || scope,0));
+        END LOOP;
+        IF TG_TABLE_NAME='engineering_deleted_projects' AND TG_OP='INSERT' THEN
+            DELETE FROM engineering_knowledge_vectors WHERE project_id=NEW.project_id;
+            DELETE FROM engineering_knowledge_generations WHERE project_id=NEW.project_id;
+        ELSIF TG_TABLE_NAME<>'engineering_deleted_projects' THEN
+            IF TG_OP='DELETE' THEN
+                DELETE FROM engineering_knowledge_vectors WHERE project_id=OLD.project_id
+                    AND metadata->>'object_id'=OLD.id::text;
+            ELSIF TG_OP='UPDATE' AND (
+                to_jsonb(NEW)->>'lifecycle_state' IN ('deprecated','superseded') OR
+                to_jsonb(NEW)->>'review_state'='rejected' OR to_jsonb(NEW)->>'approval_state'='rejected') THEN
+                DELETE FROM engineering_knowledge_vectors WHERE project_id=OLD.project_id
+                    AND metadata->>'object_id'=OLD.id::text;
+            END IF;
+        END IF;
+        IF TG_OP <> 'INSERT' THEN
+            INSERT INTO engineering_knowledge_epochs(project_id,revision) VALUES(OLD.project_id,1)
+            ON CONFLICT(project_id) DO UPDATE SET revision=engineering_knowledge_epochs.revision+1;
+        END IF;
+        IF TG_OP <> 'DELETE' AND (TG_OP='INSERT' OR NEW.project_id IS DISTINCT FROM OLD.project_id) THEN
+            INSERT INTO engineering_knowledge_epochs(project_id,revision) VALUES(NEW.project_id,1)
+            ON CONFLICT(project_id) DO UPDATE SET revision=engineering_knowledge_epochs.revision+1;
+        END IF;
+        RETURN NULL;
+        END $$""",
+    *(f"""DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger
+        WHERE tgrelid='{table}'::regclass AND tgname='knowledge_source_changed') THEN
+        CREATE TRIGGER knowledge_source_changed AFTER INSERT OR UPDATE OR DELETE ON {table}
+        FOR EACH ROW EXECUTE FUNCTION engineering_invalidate_knowledge(); END IF; END $$"""
+      for table in ("engineering_hardware_nodes", "engineering_functions", "engineering_interfaces",
+                    "engineering_messages", "engineering_signals", "engineering_relations",
+                    "engineering_routing_entries", "engineering_deleted_projects")),
+)
+
+
 def ensure_schema(connection, statements: Iterable[str] = MIGRATION_STATEMENTS) -> None:
     """Apply the current schema exactly once per database version."""
     with connection.transaction():
@@ -985,6 +1042,8 @@ def ensure_schema(connection, statements: Iterable[str] = MIGRATION_STATEMENTS) 
         if applied:
             return
         for statement in tuple(statements)[1:]:
+            connection.execute(statement)
+        for statement in KNOWLEDGE_MIGRATION:
             connection.execute(statement)
         connection.execute(
             "INSERT INTO engineering_schema_migrations (version) VALUES (%s)",

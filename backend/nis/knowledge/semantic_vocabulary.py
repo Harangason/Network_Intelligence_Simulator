@@ -54,6 +54,18 @@ def engineering_tokens(value: str) -> list[str]:
     return [part for token in normalize_engineering_text(value).split() if len(token) > 1 for part in _compound_tokens(token)]
 
 
+RETRIEVAL_STOPWORDS = frozenset(('the a an and or of to for from in on at by with using '
+    'is are was were be been how what which where when who please show find list me my '
+    'der die das den dem des ein eine einen einem einer und oder fuer von im am an auf '
+    'mit zu zum zur ist sind war waren wird werden wie was wer welche welcher welches '
+    'bitte zeige mir soll sollen').split())
+
+
+def retrieval_tokens(value: str) -> list[str]:
+    """Function words alone are not evidence that two engineering sources match."""
+    return [token for token in engineering_tokens(value) if token not in RETRIEVAL_STOPWORDS]
+
+
 def engineering_phrase_match(value: str, phrase: str) -> bool:
     tokens, expected = engineering_tokens(value), engineering_tokens(phrase)
     return bool(expected) and any(tokens[i:i + len(expected)] == expected for i in range(len(tokens)))

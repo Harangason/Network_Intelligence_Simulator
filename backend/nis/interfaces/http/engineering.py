@@ -55,6 +55,7 @@ from backend.nis.engineering.network.topology_sync import sync_topology
 from backend.nis.engineering.importer import commit_import
 from backend.nis.engineering.importer import preview_import
 from backend.nis.engineering.knowledge import CanonicalKnowledgeService
+from backend.nis.knowledge.postgres import KnowledgeIndexUnavailable
 from backend.nis.intelligence.engineering.semantic_intelligence import SemanticClassificationService
 from backend.nis.intelligence.ml import MLInferenceService
 from backend.nis.engineering.routing.config_builder import CommunicationConfigBuilder
@@ -359,6 +360,12 @@ def _budgeted_json(name: str, payload: dict):
     except ValueError as error:
         return jsonify({"error": str(error), "budget": name}), 413
     return jsonify(payload)
+
+
+@engineering_api.errorhandler(KnowledgeIndexUnavailable)
+def knowledge_index_unavailable(error):
+    return jsonify({'error': str(error), 'code': 'knowledge_index_unavailable',
+                    'status': 'UNAVAILABLE'}), 503
 
 
 @engineering_api.errorhandler(EngineeringValidationError)

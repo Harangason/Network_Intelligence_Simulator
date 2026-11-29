@@ -116,6 +116,8 @@ def prepared_stack(docker, paths, source, commit, *, prepare, keep, ai_url,
                 app = next(row for row in containers if row['Name'].lstrip('/') == names['app'])
                 db = next(row for row in containers if row['Name'].lstrip('/') == names['db'])
                 if (app['Image'] != receipt.get('image_id')
+                        or (receipt.get('database_release_required') is True and
+                            db['Image'] != receipt.get('database_image_id'))
                         or any(row['State']['Status'] != 'running' for row in (app, db))
                         or any((row['Config'].get('Labels') or {}).get('networkis.test') != 'disposable' for row in (app, db))
                         or f'LOCAL_AI_BASE_URL={ai_url}' not in app['Config'].get('Env', [])):

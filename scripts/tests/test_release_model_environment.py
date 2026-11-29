@@ -19,6 +19,16 @@ def load(name, path):
     return module
 
 
+def test_embedding_model_binding_preserves_task_prefix_bytes(monkeypatch):
+    gate = load('embedding_gate', 'scripts/run-release-gate.py')
+    monkeypatch.setenv('NIS_EMBEDDING_PROVIDER', 'ollama')
+    monkeypatch.setenv('NIS_EMBEDDING_DOCUMENT_PREFIX', 'search_document: ')
+    monkeypatch.setenv('NIS_EMBEDDING_QUERY_PREFIX', 'search_query: ')
+    environment = gate.local_ai_model_environment()
+    assert environment['NIS_EMBEDDING_DOCUMENT_PREFIX'] == 'search_document: '
+    assert environment['NIS_EMBEDDING_QUERY_PREFIX'] == 'search_query: '
+
+
 def test_explicit_existing_model_keys_reach_release_docker_arguments_without_secrets(monkeypatch):
     gate = load('model_gate', 'scripts/run-release-gate.py')
     monkeypatch.setenv('LOCAL_AI_MODEL', 'qwen3.8:27b')

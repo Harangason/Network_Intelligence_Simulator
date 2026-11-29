@@ -42,7 +42,8 @@ def build_manifest(root=ROOT):
              | set(root.joinpath("config").rglob("*.json")))
     paths.update(root.joinpath("frontend").glob("*config*"))
     paths.update(root / name for name in (
-        "Dockerfile", ".dockerignore", "generate_realistic_communication_tool.py", "scripts/write-build-info.py",
+        "Dockerfile", ".dockerignore", "VERSION", "generate_realistic_communication_tool.py", "scripts/write-build-info.py",
+        "infrastructure/postgres/Dockerfile", "scripts/postgres_image.py",
         "scripts/verify-runtime-lock.py",
         "scripts/release_storage.py",
         "scripts/manage-technology-license.py",

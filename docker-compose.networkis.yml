@@ -1,6 +1,8 @@
 services:
   networkis-db:
-    image: postgres:16-alpine
+    image: ${NETWORKIS_DB_RELEASE_IMAGE:-networkis-db:pgvector-5023b6bc3992d308}
+    build:
+      context: infrastructure/postgres
     container_name: NetworkIS-db
     restart: unless-stopped
     environment:
@@ -49,6 +51,17 @@ services:
       LOCAL_AI_MODEL: ${LOCAL_AI_MODEL:-qwen3.5:9b}
       LOCAL_AI_FAST_MODEL: ${LOCAL_AI_FAST_MODEL:-llama3.1:8b}
       LOCAL_AI_VISION_MODEL: ${LOCAL_AI_VISION_MODEL:-qwen3.5:9b}
+      # Separate learned embedding role; CPU allocation does not consume GPU KV space.
+      NIS_EMBEDDING_PROVIDER: ${NIS_EMBEDDING_PROVIDER:-ollama}
+      NIS_EMBEDDING_BASE_URL: ${NIS_EMBEDDING_BASE_URL:-http://ai-gateway:11436/v1}
+      NIS_EMBEDDING_MODEL: ${NIS_EMBEDDING_MODEL:-nomic-embed-text:latest}
+      NIS_EMBEDDING_REVISION: ${NIS_EMBEDDING_REVISION:-0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f}
+      NIS_EMBEDDING_DIMENSIONS: ${NIS_EMBEDDING_DIMENSIONS:-768}
+      NIS_EMBEDDING_CONTEXT_TOKENS: ${NIS_EMBEDDING_CONTEXT_TOKENS:-2048}
+      NIS_EMBEDDING_NUM_GPU: ${NIS_EMBEDDING_NUM_GPU:-0}
+      NIS_EMBEDDING_DOCUMENT_PREFIX: "${NIS_EMBEDDING_DOCUMENT_PREFIX:-search_document: }"
+      NIS_EMBEDDING_QUERY_PREFIX: "${NIS_EMBEDDING_QUERY_PREFIX:-search_query: }"
+      NIS_EMBEDDING_MIN_SIMILARITY: ${NIS_EMBEDDING_MIN_SIMILARITY:-0.5}
       LOCAL_AI_API_KEY: ${LOCAL_AI_API_KEY:-ollama}
       OLLAMA_OWNERSHIP_MODE: ${OLLAMA_OWNERSHIP_MODE:-shared_external}
       NETWORKIS_HOST_METRICS_URL: ${NETWORKIS_HOST_METRICS_URL:-http://host.docker.internal:13502/metrics}

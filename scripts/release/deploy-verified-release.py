@@ -9,6 +9,9 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import re
+import time
+from urllib.request import urlopen
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -53,6 +56,11 @@ def main():
     checks = {item['name'] for item in receipt.get('checks',[]) if item['exit_code']==0}
     if receipt.get('status')!='PASS' or receipt.get('development_only') or not required <= checks:
         raise SystemExit('Deployment refused: a complete production release gate PASS is required.')
+    database_image = receipt.get('database_image_id', '')
+    if (not receipt.get('database_release_required')
+            or not re.fullmatch(r'sha256:[0-9a-f]{64}', database_image)
+            or receipt.get('database_extensions') != {'vector': '0.8.7'}):
+        raise SystemExit('Deployment refused: the tested PostgreSQL/pgvector identity is missing.')
     if not receipt.get('verification_sha256') or not receipt.get('initial_source_sha256') or (
             receipt['initial_source_sha256'] != receipt.get('release', {}).get('source_sha256')):
         raise SystemExit('Deployment refused: tests and candidate must be bound to the initial source identity.')
@@ -68,16 +76,50 @@ def main():
     manifest=json.loads(subprocess.check_output([docker,'run','--rm','--entrypoint','cat',image,'/app/backend/nis/app/build-info.json'],text=True))
     if manifest['source_sha256']!=receipt['release']['source_sha256']:
         raise SystemExit('Deployment refused: source identity differs from tested receipt.')
-    snapshot_existing_volume(docker, image, manifest['build_id'])
-    env={**os.environ,'NETWORKIS_RELEASE_IMAGE':image}
+    actual_db = subprocess.check_output([docker, 'image', 'inspect', database_image, '--format', '{{.Id}}'], text=True).strip()
+    if actual_db != database_image:
+        raise SystemExit('Deployment refused: tested PostgreSQL image identity changed.')
+    from release.postgres_backup import backup_and_verify, quiescent_product_database
+    backup_path = ROOT/'artifacts/migrations'/('postgres-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ'))
+    env={**os.environ,'NETWORKIS_RELEASE_IMAGE':image,'NETWORKIS_DB_RELEASE_IMAGE':database_image}
     files=args.compose or [str(ROOT/'docker-compose.networkis.yml')]
     command=[docker,'compose']
     for path in files: command+=['-f',path]
-    # This starts the exact tested image. It cannot rebuild modified sources.
-    subprocess.run([*command,'up','-d','--no-build'],cwd=ROOT,env=env,check=True)
+    with quiescent_product_database(docker, tested_image=database_image,
+                                   evidence=backup_path.with_suffix('.cutover.json')) as cutover:
+        snapshot_existing_volume(docker, image, manifest['build_id'])
+        database_backup = backup_and_verify(docker, 'NetworkIS-db', database_image, backup_path, migrate=True)
+        if database_backup['status'] != 'RESTORE_VERIFIED':
+            raise RuntimeError('PostgreSQL recovery has not been verified.')
+        cutover.assert_backup_current(database_backup)
+        # Keep the app stopped until the exact tested DB is ready and write
+        # admission is restored. No build or source substitution is possible.
+        subprocess.run([*command,'up','-d','--no-build','networkis-db'],cwd=ROOT,env=env,check=True)
+        for _ in range(120):
+            if subprocess.run([docker,'exec','NetworkIS-db','sh','-c',
+                'exec pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'], capture_output=True).returncode == 0:
+                break
+            time.sleep(.5)
+        else:
+            raise RuntimeError('Replacement PostgreSQL did not become ready.')
+        cutover.admit_replacement_database()
+        cutover.resume_database_writes(commit_cutover=True)
+        subprocess.run([*command,'up','-d','--no-build'],cwd=ROOT,env=env,check=True)
+        for _ in range(180):
+            try:
+                with urlopen('http://127.0.0.1:13500/api/ready', timeout=2) as response:
+                    if response.status == 200:
+                        break
+            except Exception:
+                pass
+            time.sleep(1)
+        else:
+            raise RuntimeError('Production readiness failed after the database migration.')
     approved=ROOT/'var/data/verified-release.json'
     approved.parent.mkdir(parents=True,exist_ok=True)
-    approved.write_text(json.dumps({'image_id':image,'receipt':str(args.receipt.resolve()),'release':manifest},indent=2)+'\n',encoding='utf-8')
+    approved.write_text(json.dumps({'image_id':image,'database_image_id':database_image,
+        'database_restore_receipt':str(backup_path/'restore-receipt.json'),
+        'receipt':str(args.receipt.resolve()),'release':manifest},indent=2)+'\n',encoding='utf-8')
 
 
 if __name__=='__main__': main()

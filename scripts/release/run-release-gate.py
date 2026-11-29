@@ -25,7 +25,7 @@ from urllib.request import urlopen
 from release_storage import CACHE_POLICY, default_storage_paths, disk_readiness, image_budget
 
 ROOT = Path(__file__).resolve().parents[2]
-POSTGRES = "postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685"
+from postgres_image import ensure_image as ensure_postgres_image
 
 
 def frontend_test_files(frontend_root: Path) -> list[str]:
@@ -44,6 +44,7 @@ def verification_manifest():
     paths.update((ROOT/'scripts/release').glob('*.py'))
     paths.update((ROOT/'scripts/verification').glob('*.py'))
     paths.update(ROOT/name for name in ('start-networkis.ps1', 'scripts/dev/start-networkis.ps1', 'host_metrics_bridge.py'))
+    paths.add(ROOT/'docker-compose.networkis.yml')
     paths.update(ROOT/name for name in ('frontend/playwright.config.ts',
         'scripts/run-release-gate.py', 'scripts/run-isolated-tests.py',
         'scripts/verify-live-wizard.py', 'scripts/deploy-verified-release.py',
@@ -57,8 +58,18 @@ def verification_manifest():
 
 def local_ai_model_environment():
     """Forward explicit existing configuration without inventing model defaults."""
-    return {name: value for name in ('LOCAL_AI_MODEL', 'LOCAL_AI_FAST_MODEL', 'NIS_LOCAL_TOKENIZER_URL')
-            if (value := os.environ.get(name, '').strip())}
+    names = ('LOCAL_AI_MODEL', 'LOCAL_AI_FAST_MODEL', 'NIS_LOCAL_TOKENIZER_URL',
+            'NIS_EMBEDDING_PROVIDER', 'NIS_EMBEDDING_BASE_URL', 'NIS_EMBEDDING_MODEL',
+            'NIS_EMBEDDING_REVISION', 'NIS_EMBEDDING_DIMENSIONS', 'NIS_EMBEDDING_CONTEXT_TOKENS',
+            'NIS_EMBEDDING_NUM_GPU', 'NIS_EMBEDDING_DOCUMENT_PREFIX', 'NIS_EMBEDDING_QUERY_PREFIX',
+            'NIS_EMBEDDING_MIN_SIMILARITY')
+    result = {}
+    for name in names:
+        raw = os.environ.get(name, '')
+        value = raw if name.endswith('_PREFIX') else raw.strip()
+        if value.strip():
+            result[name] = value
+    return result
 
 
 def local_ai_model_arguments(environment):
@@ -127,6 +138,7 @@ def run_gate(delivery):
                'initial_source_sha256': initial_source_sha256, 'initial_commit_id': initial_commit_id,
                'verification_sha256': verification_manifest()}
     receipt['local_ai_model_environment'] = model_environment
+    receipt['database_release_required'] = True
     receipt['storage'] = {'retention': 'PROTECTED_PENDING_FEATURE_AUDIT',
                           'cache_policy': CACHE_POLICY, 'builder': args.builder,
                           'automatic_image_cleanup': False}
@@ -144,6 +156,8 @@ def run_gate(delivery):
     def control(*command):
         return subprocess.check_output([docker, *command], env=env, text=True).strip()
     try:
+        database_image = ensure_postgres_image(docker)
+        receipt['database_image_id'] = database_image
         if not args.image:
             paths = default_storage_paths(ROOT)
             if args.docker_storage_path:
@@ -159,11 +173,12 @@ def run_gate(delivery):
                 raise RuntimeError('NetworkIS image retention budget reached (100 immutable images). Review and accept a feature audit before exact scoped cleanup; no automatic image prune is performed.')
         node = shutil.which('node') or r'C:\Program Files\nodejs\node.exe'
         if not args.prepare:
-            run([sys.executable, '-m', 'unittest', 'discover', '-s', 'scripts/tests',
-                 '-p', 'test_release*.py', '-v'], name='storage-tests')
+            release_tests = sorted(str(path.relative_to(ROOT)) for path in (ROOT/'scripts/tests').glob('test_release*.py'))
+            run([sys.executable, '-m', 'pytest', *release_tests, '-q', '-p', 'no:cacheprovider'], name='storage-tests')
             run([node, 'node_modules/typescript/bin/tsc', '--noEmit', '--incremental', 'false'], cwd=ROOT/'frontend', name='typecheck')
             run([node, '--experimental-strip-types', '--test', *frontend_test_files(ROOT/'frontend')], cwd=ROOT/'frontend', name='frontend-tests')
-            run([sys.executable, str(ROOT/'scripts/run-isolated-tests.py'), '--', 'backend/tests', '-q'], name='backend-tests')
+            run([sys.executable, str(ROOT/'scripts/run-isolated-tests.py'), '--image', database_image,
+                 '--', 'backend/tests', '-q'], name='backend-tests')
         if initial_source_sha256 != info.build_manifest()['source_sha256']:
             raise RuntimeError('Sources changed during unit verification. Repeat the gate from the initial source.')
         if receipt['verification_sha256'] != verification_manifest():
@@ -205,7 +220,7 @@ def run_gate(delivery):
         control('network', 'create', '--label', 'networkis.test=disposable', names['network']); created.append(('network', names['network']))
         control('run', '-d', '--name', names['db'], '--network', names['network'], '--network-alias', 'test-db',
                 '--label', 'networkis.test=disposable', '-e', 'POSTGRES_USER=nis_test', '-e', 'POSTGRES_DB=nis_test_e2e',
-                '-e', 'POSTGRES_PASSWORD', '--tmpfs', '/var/lib/postgresql/data', POSTGRES)
+                '-e', 'POSTGRES_PASSWORD', '--tmpfs', '/var/lib/postgresql/data', database_image)
         created.append(('container', names['db']))
         for _ in range(120):
             if subprocess.run([docker,'exec',names['db'],'pg_isready','-U','nis_test','-d','nis_test_e2e'], capture_output=True).returncode == 0: break
@@ -235,6 +250,11 @@ def run_gate(delivery):
             except Exception: pass
             time.sleep(1)
         else: raise RuntimeError('Test application failed readiness.')
+        vector_version = control('exec', names['db'], 'psql', '-U', 'nis_test', '-d', 'nis_test_e2e',
+                                 '-Atc', "SELECT extversion FROM pg_extension WHERE extname='vector'").strip()
+        if vector_version != '0.8.7':
+            raise RuntimeError('Test database does not have the required pgvector 0.8.7 extension.')
+        receipt['database_extensions'] = {'vector': vector_version}
         browser_temp = output / 'browser-temp'
         browser_temp.mkdir()
         test_env = {**os.environ, 'TEMP': str(browser_temp), 'TMP': str(browser_temp), 'TMPDIR': str(browser_temp),

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from hashlib import sha256
+from dataclasses import asdict
+import json
 from math import sqrt
+from pathlib import Path
 from typing import Any
 
 from backend.nis.knowledge.semantic_vocabulary import EngineeringSemanticVocabulary
@@ -32,6 +35,9 @@ class TransformerService(ABC):
     @abstractmethod
     def embed(self, texts: list[str]) -> list[list[float]]: ...
 
+    def embed_query(self, query: str) -> list[float]:
+        return self.embed([query])[0]
+
     @abstractmethod
     def rerank(self, query: str, candidates: list[dict[str, Any]], *, limit: int = 20) -> list[dict[str, Any]]: ...
 
@@ -57,6 +63,17 @@ class LocalTransformerService(TransformerService):
             raise ValueError("dimensions must be at least 32.")
         self.dimensions = dimensions
         self.vocabulary = vocabulary or EngineeringSemanticVocabulary()
+
+    def embedding_manifest(self) -> dict[str, Any]:
+        """Identify this deterministic space without claiming a learned model."""
+        return {
+            "role": "embedding", "provider": "local-hash", "model": self.model_name,
+            "dimensions": self.dimensions, "metric": "cosine", "normalization": "l2",
+            "implementation_sha256": sha256(Path(__file__).read_bytes()).hexdigest(),
+            "vocabulary_sha256": sha256(Path(__file__).with_name('semantic_vocabulary.py').read_bytes()).hexdigest(),
+            "concepts_sha256": sha256(json.dumps([asdict(item) for item in self.vocabulary.concepts],
+                                                   sort_keys=True).encode()).hexdigest(),
+        }
 
     def _embed_one(self, text: str) -> list[float]:
         vector = [0.0] * self.dimensions

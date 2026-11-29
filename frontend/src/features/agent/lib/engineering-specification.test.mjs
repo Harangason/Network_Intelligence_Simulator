@@ -1,6 +1,13 @@
 import { documentSourceFunctionAssignments, documentEvidenceCounts, documentFactIdentity, documentDeviceQuestions, reviewDocumentEquipment, documentReviewSource, documentRequestSource, readReviewedDocumentEquipment } from './document-clarification.ts';
 import assert from "node:assert/strict";
 import { createHash } from 'node:crypto';
+
+test('relevance-qualified inventory totals are independent of industry', () => {
+  for (const context of ['fahrzeug', 'gebaeude', 'robotik', 'medizin', 'prozess', 'labor']) {
+    const spec = extractEngineeringSpecification(`${context}relevante Sensoren: 6\n2 Temperatursensoren\n4 Drucksensoren`, {}, 'custom', true);
+    assert.equal(spec.targetCounts.sensors, 6, context);
+  }
+});
 test('labelled inventory counts use registered roles across document languages', () => {
   const counts = { sensors: 3, actuators: 2, ecus: 1, gateways: 0, explicit: true };
   for (const source of [

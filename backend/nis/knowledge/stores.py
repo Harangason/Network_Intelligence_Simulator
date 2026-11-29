@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections import defaultdict, deque
+from contextlib import contextmanager
 from copy import deepcopy
 from math import sqrt
 from threading import RLock
@@ -242,6 +243,11 @@ class LocalGraphStore(GraphStore):
 
 
 class VectorStore(ABC):
+    @contextmanager
+    def read_scope(self):
+        """Hold adapter-specific source authorization through model handoff."""
+        yield
+
     """Provider-neutral vector index contract."""
 
     @abstractmethod
@@ -271,6 +277,14 @@ class VectorStore(ABC):
 
     @abstractmethod
     def search_by_metadata(self, filters: dict[str, Any], *, limit: int = 100) -> list[dict[str, Any]]: ...
+
+    def search_keywords(self, query: str, *, limit: int = 100,
+                        filters: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        """Adapters can use a native full-text index instead of this local scan."""
+        from backend.nis.knowledge.semantic_vocabulary import retrieval_tokens
+        tokens = set(retrieval_tokens(query))
+        records = self.search_by_metadata(filters or {}, limit=limit)
+        return [record for record in records if tokens & set(retrieval_tokens(record['text']))]
 
 
 def _cosine(left: list[float], right: list[float]) -> float:

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 – 2026-11-29
+- Generische Relevanzangaben bei Gerätemengen gelten unabhängig von der Branche; Browser und Server verwenden dieselben Regeln.
+- Der vorhandene NIS-PostgreSQL-Dienst erhält pgvector und einen persistenten Volltext-/Vektorindex. Unveränderte Quellen verwenden gespeicherte Embeddings; Änderungen, Löschung und Rechte-/Freigabestatus invalidieren abgeleitete Treffer.
+- Suche und Routing verwenden denselben projektgebundenen Wissensdienst. Modellräume, Quellenrevisionen und Indexgenerationen bleiben getrennt nachvollziehbar; Filter gelten auch für Keyword- und Graphkontext.
+- Die Embeddingrolle ist unabhängig von Generierung und Reranking konfigurierbar. Das bereits vorhandene gelernte Modell wird mit fester Revision auf der CPU gebunden; der separate Hashraum bleibt ausdrücklich konfigurierbar. Quellen werden ohne Abschneiden eingebettet, und ein deterministisches Reranking erhält die semantischen Treffer.
+- Der Lieferweg bindet auch das getestete Datenbankimage und prüft Sicherung, tatsächliche Wiederherstellung und Datenkontinuität vor der Umstellung. Die Anwendungsversion gehört zur Image-Quellenidentität.
+
 ## 1.1.2 – 2026-11-29
 - Kommunikationslisten und unquantifizierte Beispielgeräte werden bei der Quellenprüfung von installiertem Inventar getrennt. Reine Techniknamen erzeugen keine zusätzlichen Geräte; Beispielhinweise bleiben wortgetreu für die Planung erhalten.
 - Verbindungsbelege behalten ausdrücklich genannte ungeklärte Anschlüsse, ohne Gerätepartner als Protokolle zu übernehmen. Anforderungen beenden einen vorherigen Schnittstellenabschnitt auch in Markdown; unklare Hardwarebezüge bleiben als Quellenanforderungen erhalten. RaspberryPi und Raspberry Pi verwenden dasselbe registrierte Gerätevokabular.
