@@ -20,7 +20,9 @@ def stage_change(stage, field, selector, selected):
              'output_fields_for_this_stage': ['devices'], 'inventory_target_for_this_stage': None,
              'derivation_fact_ids_for_this_stage': ['F1'],
              'current_candidate': {'devices': [{'id': 'controller-a', 'kind': 'CONTROLLER'},
-                                               {'id': 'offline-controller', 'kind': 'CONTROLLER'}]},
+                                               {'id': 'offline-controller', 'kind': 'CONTROLLER'}],
+             'ports': [], 'measurements': [], 'commands': [], 'functions': []},
+             'registered_catalogs': {'measurements': []}, 'known_communication': [],
              **{key: [] for key in SELECTORS}}
     initial, _, _ = r._reference_context_messages([], None, first, 'Authored stage protocol', 131072)
     history = [*initial, {'role': 'assistant', 'content': '{"inventory_choices":[],"inventory_complete":true}'}]

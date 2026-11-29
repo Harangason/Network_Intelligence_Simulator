@@ -302,7 +302,7 @@ def reasoner_with_transport(monkeypatch, *, family='qwen3', truncate=False, capt
                     record['connections'].append({**fields, 'count': 1})
                 else:
                     equal['count'] += 1
-            candidate.update(port_groups_by_device=grouped, port_plan_complete=True, ports=[])
+            candidate.update(port_groups_by_device=grouped, ports=[])
         if 'port_intents' in payload['format']['properties'] and not duplicate_port_ids:
             # Model native technical choices, not a fabricated identity answer.
             # The explicit duplicate-ID bypass fixture remains unchanged.

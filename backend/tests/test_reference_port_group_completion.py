@@ -33,9 +33,10 @@ def test_native_group_schema_requires_complete_exact_owner_scope():
     schema = reasoner._reference_schema_for_stage(
         prepared, {'ports'}, port_groups=True, device_ids=('owner-a', 'owner-b'))
     wire = {**intake.ReferenceDesignProposal().model_dump(mode='json'),
-            'port_groups_by_device': groups(), 'port_plan_complete': True}
+            'port_groups_by_device': groups()}
     validator = Draft202012Validator(schema)
     validator.validate(wire)
+    assert 'port_plan_complete' not in schema['properties']
     for value in (False, None, 1):
         assert not validator.is_valid({**wire, 'port_plan_complete': value})
     missing = deepcopy(wire)
@@ -136,7 +137,7 @@ def test_actual_planner_closes_finite_demand_instead_of_ordinal_only_paging(monk
                     'technology': 'can', 'role': 'LOCAL', 'network_scope': 'local', 'parameters': {},
                     'rationale': 'Authored parallel physical connectors; not hardware qualification.',
                     'field_references': {}}], 'rationale': 'Entire authored physical-connection demand.'}
-            body = {'port_groups_by_device': manifest, 'port_plan_complete': True}
+            body = {'port_groups_by_device': manifest}
         elif 'port_intents' in payload['format']['properties']:
             old_pages.append(content)
             assert len(old_pages) <= 3, 'Ordinal-only continuation never closed the selected physical scope.'

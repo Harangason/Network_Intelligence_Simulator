@@ -178,3 +178,12 @@ die bestehenden Autoritäten. Private Formate schaffen keine neue Fachpersistenz
 Checkpoint- und Katalogbindung invalidieren veraltete Daten regulär nach Code-/
 Katalogänderung. Embeddingräume und Modelldigests werden nicht vermischt. Der breite
 Engineering-Wissensausbau bleibt ausdrücklich ein nachgelagerter Entwicklungsstand.
+
+
+## Allgemeine Wiederaufnahme- und Stufenkorrektur
+
+Eine echte Dokumentwiederaufnahme zeigte: Die Originalquelle und die geprüften Metadaten blieben inhaltlich gleich, PostgreSQL JSONB änderte jedoch ihre Feldreihenfolge. Der bisherige Stringvergleich verwarf dadurch die gespeicherte Referenzidentität. Die neue editorseitige Signatur bindet den wörtlichen Originaltext getrennt von den semantisch verglichenen geprüften Metadaten. Vorhandene Signaturen bleiben nur bei gleicher Projekt-/Modusbindung, exaktem Quellenpräfix und unveränderten Werten gültig. Arrays behalten ihre Reihenfolge; echte Eingabeänderungen entwerten weiterhin. Der signierte serverseitige Review-/Accept-Vertrag und seine Requesthashes werden nicht gelockert.
+
+Die private Anschlussantwort unterscheidet je ausgewähltem Teilnehmer vollständige Anschlussgruppen von einer begründeten offenen Entscheidung. Ein fehlender Anschluss wird nicht erfunden. Ein globales Modell-Vollständigkeitsflag oder neue globale Fragen zu anderen Batches gehören nicht zu dieser Antwort. Bestehende offene Findings bleiben erhalten; serverseitige validierte Fortschrittsmetadaten bleiben kompatibel. Eine kleine serverabgeleitete Stufensicht benennt tatsächlichen Modus und aktuelle Auswahl. Quellennachweise, vollständige Originaltexte, Limits, finale Validatoren und die getrennte Freigabe bleiben maßgeblich.
+
+Die lokalen Komponenten- und Helfertests sind keine erfolgreiche native Simulation. Der bisherige reale Originalfall scheiterte an der Vermischung des ausgewählten Anschlussbereichs mit späteren Aktorentscheidungen. Die vollständige Releaseprüfung des vorherigen Commits endete mit 23.239 bestandenen Tests und einem unvollständigen Testfixture. Originale negative Belege bleiben erhalten. Vollständige Originalprojekte, Wiederaufnahme im neuen Image, Simulationen, vollständiges Releasegate, produktive Funktionsprüfung und origin/main bleiben bis zu ihren tatsächlichen Nachweisen offen.

@@ -6,7 +6,7 @@ type StoredDraft<T> = { schema_version: number; project_id: string; mode: string
 const browserProject = /^\d{17}-[a-z0-9]{8}$/i;
 const sameProject = (a: string, b: string) => a === b || (browserProject.test(a) && `network-project-${a}` === b)
   || (browserProject.test(b) && `network-project-${b}` === a);
-function stateSignature(value: unknown) {
+export function stateSignature(value: unknown) {
   return JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
     ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b))) : item);
 }

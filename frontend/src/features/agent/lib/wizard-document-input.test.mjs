@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { invalidateRestoredReferenceFailure, referenceInputSignature, referenceSignatureMatches } from './reference-signature.ts';
 import { wizardDocumentAnalysisRequired } from './engineering-specification.ts';
 import { documentRequestSource, restoredDocumentSourceEditIntent, restoredDocumentSourceEditIsCurrent } from './document-clarification.ts';
 import { extractEngineeringSpecification } from './engineering-specification.ts';
@@ -51,12 +52,15 @@ test('source planning waits for blur and cancels its pending timer when the inpu
   const cleared = [];
   const actions = [];
   let nextId = 0;
+  const referenceInput = { project: 'project-a', mode: 'full', originalSource: 'Neutral source',
+    equipment: { facts: [{ id: 'f1', details: { a: 1, b: 2 } }] }, parts: ['', [], '', false, {}, {}, 'general', [], ''] };
   const base = {
     resumePassive: false, passiveSourceAutomationBlocked: false,
     phase: 'questionnaire', documentInputFocused: false, activeDocumentEquipment: { facts: [] }, referenceExample: false,
     plannedEquipment: { sourcePlanningRequired: true }, effectiveBusy: false, communicationSystemReady: true,
     domainMismatch: false, domainMismatchAccepted: false, currentReference: null,
-    sourcePlanAttemptRef: { current: null }, referenceSignature: 'source-a',
+    sourcePlanAttemptRef: { current: null }, referenceSignature: referenceInputSignature(referenceInput),
+    referenceInput, referenceSignatureMatches,
     referenceAction: (...args) => actions.push(args),
     window: { setTimeout(fn, ms) { const id = ++nextId; timers.set(id, { fn, ms }); return id; },
       clearTimeout(id) { cleared.push(id); timers.delete(id); } },
@@ -67,6 +71,18 @@ test('source planning waits for blur and cancels its pending timer when the inpu
   assert.equal(timers.size, 0, 'opening a saved draft never starts source planning');
   assert.equal(runEffect({ documentInputFocused: true }), undefined);
   assert.equal(timers.size, 0);
+  const reorderedInput = { ...referenceInput, equipment: { facts: [{ details: { b: 2, a: 1 }, id: 'f1' }] } };
+  const storedAttempt = { signature: referenceInputSignature(reorderedInput), project: referenceInput.project, mode: referenceInput.mode };
+  assert.equal(runEffect({ sourcePlanAttemptRef: { current: storedAttempt } }), undefined);
+  assert.equal(timers.size, 0, 'an equivalent saved attempt must not schedule a duplicate plan');
+  const changedInput = { ...referenceInput, originalSource: 'Neutral source with changed requirement' };
+  assert.equal(runEffect({ sourcePlanAttemptRef: { current: storedAttempt }, referenceInput: changedInput, documentInputFocused: true }), undefined);
+  assert.equal(timers.size, 0, 'a changed source must still wait for blur');
+  const changedCleanup = runEffect({ sourcePlanAttemptRef: { current: storedAttempt }, referenceInput: changedInput, documentInputFocused: false });
+  assert.equal(timers.size, 1, 'a changed source can schedule after blur');
+  changedCleanup();
+  assert.equal(timers.size, 0);
+  cleared.length = 0;
   const firstCleanup = runEffect({ documentInputFocused: false });
   assert.equal(timers.size, 1);
   const pendingId = [...timers.keys()][0];
@@ -265,6 +281,8 @@ test('analysis, planning and acceptance function bodies reach their real transpo
       effectiveBusy: false, activeDocumentEquipment: { source_sha256: 'a'.repeat(64) }, referenceExample: null,
       currentReference, referenceFiles: [], referenceClarification: '', communicationSystemCounts: [],
       sourcePlanAttemptRef: { current: null }, referenceRequestRef: { current: null },
+      invalidateRestoredReferenceFailure, restoredIntakeFailures: { current: { referenceSignature: 'old', referenceError: 'old', documentError: 'keep' } },
+      referenceInput: { mode: 'REAL_PROJECT' },
       referenceSignature: 'project-a:source-1', sourceTask: 'Erzeuge Motorsteuerung und Anzeige.', notes: '',
       projectId: 'project-a', readActiveProjectId: () => 'project-a', crypto: webcrypto, TextEncoder, AbortController,
       fetch: async (url, init = {}) => {
@@ -282,6 +300,8 @@ test('analysis, planning and acceptance function bodies reach their real transpo
     };
     const action = vm.runInNewContext(`(${compile(planSource)})`, context);
     await action(accept, 'REAL_PROJECT');
+    assert.equal(context.restoredIntakeFailures.current.documentError, 'keep');
+    assert.equal(context.restoredIntakeFailures.current.referenceError, accept ? 'old' : '');
     assert.deepEqual(calls.map(call => call.url), [
       '/api/engineering/agent/review-session',
       accept ? '/api/engineering/agent/document-reference-design/accept' : '/api/engineering/agent/document-reference-design',

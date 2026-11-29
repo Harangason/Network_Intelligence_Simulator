@@ -50,6 +50,7 @@ import { actuatorCommands, actuatorCommandChoice, proposedActuatorCommand, resol
 import { proposedDeviceConnection, selectDeviceConnectionInTask } from '@/features/agent/lib/device-connections';
 import { parseProjectIntake, projectIntakeKey } from '@/features/agent/lib/project-intake';
 import { WizardIntakeStore } from '@/features/agent/lib/wizard-intake-client';
+import { invalidateRestoredReferenceFailure, referenceFailureForHydratedInput, referenceInputSignature, referenceSignatureMatches, restoreReferenceDesignMode } from '@/features/agent/lib/reference-signature';
 import {
   buildEquipmentClusters,
   equipmentClusterBusWarnings,
@@ -1161,7 +1162,7 @@ export function EngineeringAgentWizard({
   const documentRequestRef = useRef<AbortController | null>(null);
   const referenceRequestRef = useRef<AbortController | null>(null);
   const documentAttemptRef = useRef('');
-  const sourcePlanAttemptRef = useRef('');
+  const sourcePlanAttemptRef = useRef<{ signature: string; project: string; mode: string } | null>(null);
   const [documentIntakeProgress, setDocumentIntakeProgress] = useState('');
   const [documentIntakeError, setDocumentIntakeError] = useState('');
   const [documentIntake, setDocumentIntake] = useState<{ source: string; project: string; proposal: DocumentIntakeProposal } | null>(null);
@@ -1206,7 +1207,7 @@ export function EngineeringAgentWizard({
   const [referenceBusy, setReferenceBusy] = useState(false);
   const [referenceProgress, setReferenceProgress] = useState('');
   const [referenceError, setReferenceError] = useState('');
-  const [referenceDesign, setReferenceDesign] = useState<{ signature: string; project: string; record: ReferenceDesignRecord } | null>(null);
+  const [referenceDesign, setReferenceDesign] = useState<{ signature: string; project: string; mode?: string; record: ReferenceDesignRecord } | null>(null);
   const [draftStorageError, setDraftStorageError] = useState('');
   const [draftSaveState, setDraftSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [resumePassive, setResumePassive] = useState(false);
@@ -1214,7 +1215,7 @@ export function EngineeringAgentWizard({
   const restoredDocumentSourceBaselineRef = useRef<RestoredDocumentSourceIdentity | null>(null);
   const restoredDocumentSourceEditIntentRef = useRef<RestoredDocumentSourceEditIntent | null>(null);
   const restoredIntakeFailures = useRef<{
-    source: string; documentError: string; referenceSignature: string; referenceError: string;
+    source: string; documentError: string; referenceSignature: string; referenceError: string; project: string; mode: string;
   } | null>(null);
   type PersistedIntake = {
     taskText: string; notes: string; taskFiles: TaskAttachment[]; step: number;
@@ -1258,15 +1259,17 @@ export function EngineeringAgentWizard({
   }, [projectId]);
   const currentDocumentProposal = documentIntake?.source === documentSourceIdentity && documentIntake.project === projectId ? documentIntake.proposal : null;
   const activeDocumentEquipment = reviewedDocument?.source === documentSourceIdentity && reviewedDocument.project === projectId && reviewedDocument.mode === mode ? reviewedDocument.equipment : null;
-  const sourceTask = originalTaskSource + (activeDocumentEquipment ? `\n${DOCUMENT_EQUIPMENT_MARKER}${JSON.stringify({
+  const referenceEquipment = activeDocumentEquipment ? {
     ...activeDocumentEquipment,
     function_assignments: { ...activeDocumentEquipment.function_assignments,
       ...(documentFunctions.source === documentSourceIdentity && documentFunctions.project === projectId ? documentFunctions.values : {}) },
-  })}` : '');
-  const referenceSignature = JSON.stringify([sourceTask, notes, referenceFiles, referenceClarification, referenceExample,
-    equipmentEdits, communicationSystemEdits, selectedIndustry,
-    manualTechnologyScopeRef.current ? selectedTechnologies : null,
-    manualNetworkArchitectureRef.current ? networkArchitecture : null]);
+  } : null;
+  const sourceTask = originalTaskSource + (referenceEquipment ? `\n${DOCUMENT_EQUIPMENT_MARKER}${JSON.stringify(referenceEquipment)}` : '');
+  const referenceInput = { project: projectId, mode, originalSource: originalTaskSource, equipment: referenceEquipment,
+    parts: [notes, referenceFiles, referenceClarification, referenceExample, equipmentEdits, communicationSystemEdits, selectedIndustry,
+      manualTechnologyScopeRef.current ? selectedTechnologies : null,
+      manualNetworkArchitectureRef.current ? networkArchitecture : null] };
+  const referenceSignature = referenceInputSignature(referenceInput);
   useEffect(() => () => { documentRequestRef.current?.abort(); }, [documentSourceIdentity, projectId]);
   useEffect(() => () => { referenceRequestRef.current?.abort(); }, [referenceSignature, projectId]);
   useEffect(() => {
@@ -1274,11 +1277,6 @@ export function EngineeringAgentWizard({
     setDocumentIntakeError(restored?.source === documentSourceIdentity ? restored.documentError : '');
     if (restored) restored.documentError = '';
   }, [documentSourceIdentity, projectId]);
-  useEffect(() => {
-    const restored = restoredIntakeFailures.current;
-    setReferenceError(restored?.referenceSignature === referenceSignature ? restored.referenceError : '');
-    if (restored) restored.referenceError = '';
-  }, [referenceSignature, projectId]);
   useEffect(() => {
     const changedProject = () => {
       if (readActiveProjectId() !== projectId) {
@@ -1294,7 +1292,7 @@ export function EngineeringAgentWizard({
     };
   }, [projectId]);
   const currentReference = (referenceExample || referenceDesign?.record.request.mode === 'REAL_PROJECT')
-    && referenceDesign?.project === projectId && referenceDesign.signature === referenceSignature ? referenceDesign.record : null;
+    && referenceDesign?.project === projectId && referenceSignatureMatches(referenceDesign.signature, referenceInput, { project: referenceDesign.project, mode: referenceDesign.mode ?? '' }) ? referenceDesign.record : null;
   const acceptedReference = currentReference?.status === 'ACCEPTED' ? currentReference : null;
   const referenceMarker = acceptedReference ? referenceDesignMarker(acceptedReference) : '';
   const taskSource = sourceTask + (referenceMarker ? '\n' + referenceMarker : '');
@@ -1591,6 +1589,16 @@ export function EngineeringAgentWizard({
   });
   const [phase, setPhase] = useState<"questionnaire" | "status">("questionnaire");
   const [wizardPreferencesReady, setWizardPreferencesReady] = useState(false);
+  useEffect(() => {
+    // Wait for the complete server-owned draft hydration before consuming a
+    // persisted failure. A temporary empty equipment render is not an edit.
+    const restored = restoredIntakeFailures.current;
+    const resolution = referenceFailureForHydratedInput(wizardPreferencesReady, restored, referenceInput);
+    if (!wizardPreferencesReady) return;
+    setReferenceError(resolution.error);
+    if (restored && resolution.consume) restored.referenceError = '';
+  }, [referenceSignature, projectId, mode, wizardPreferencesReady]);
+
   const [wizardRestoreError, setWizardRestoreError] = useState('');
   const [wizardRestoreRevision, setWizardRestoreRevision] = useState(0);
   const projectNameEditRevisionRef = useRef(0);
@@ -1699,9 +1707,9 @@ export function EngineeringAgentWizard({
           restoredDocumentSourceBaselineRef.current = { projectId, mode, source: restoredSource };
           restoredDocumentSourceEditIntentRef.current = null;
           restoredIntakeFailures.current = { source: restoredSource, documentError: stored.documentIntakeError ?? '',
-            referenceSignature: stored.referenceSignature ?? '', referenceError: stored.referenceError ?? '' };
+            referenceSignature: stored.referenceSignature ?? '', referenceError: stored.referenceError ?? '', project: projectId, mode };
           if (stored.documentIntakeError) documentAttemptRef.current = JSON.stringify([projectId, restoredSource]);
-          if (stored.referenceError && stored.referenceSignature) sourcePlanAttemptRef.current = stored.referenceSignature;
+          if (stored.referenceError && stored.referenceSignature) sourcePlanAttemptRef.current = { signature: stored.referenceSignature, project: projectId, mode };
           setTaskText(stored.taskText);
           if (typeof stored.projectName === 'string' && (stored.projectName === preferences.project_name
               || stored.projectNameBaseline === preferences.project_name)) setProjectName(stored.projectName);
@@ -1727,7 +1735,7 @@ export function EngineeringAgentWizard({
           setDocumentMinimum(stored.documentMinimum);
           setReferenceExample(stored.referenceExample);
           setReferenceClarification(stored.referenceClarification);
-          setReferenceDesign(stored.referenceDesign ?? null);
+          setReferenceDesign(restoreReferenceDesignMode(stored.referenceDesign ?? null, mode));
           if (stored.scope) setScope(stored.scope);
           if (stored.process) setProcess(stored.process);
           setResumePassive(true);
@@ -2448,7 +2456,7 @@ export function EngineeringAgentWizard({
   useEffect(() => {
     if (passiveSourceAutomationBlocked || phase !== 'questionnaire' || documentInputFocused || !activeDocumentEquipment || referenceExample
         || !plannedEquipment.sourcePlanningRequired || effectiveBusy || !communicationSystemReady
-        || (domainMismatch && !domainMismatchAccepted) || currentReference || sourcePlanAttemptRef.current === referenceSignature) return;
+        || (domainMismatch && !domainMismatchAccepted) || currentReference || referenceSignatureMatches(sourcePlanAttemptRef.current?.signature ?? '', referenceInput, { project: sourcePlanAttemptRef.current?.project ?? '', mode: sourcePlanAttemptRef.current?.mode ?? '' })) return;
     const timer = window.setTimeout(() => { void referenceAction(false, 'REAL_PROJECT'); }, 700);
     return () => window.clearTimeout(timer);
   }, [phase, documentInputFocused, activeDocumentEquipment, referenceExample, plannedEquipment.sourcePlanningRequired,
@@ -2586,7 +2594,8 @@ export function EngineeringAgentWizard({
 
   async function referenceAction(accept = false, mode: 'REAL_PROJECT' | 'EXAMPLE_PROJECT' = currentReference?.request.mode ?? 'EXAMPLE_PROJECT') {
     if (effectiveBusy || !activeDocumentEquipment || (mode === 'EXAMPLE_PROJECT' && !referenceExample)) return;
-    if (!accept && mode === 'REAL_PROJECT') sourcePlanAttemptRef.current = referenceSignature;
+    if (!accept) invalidateRestoredReferenceFailure(restoredIntakeFailures.current);
+    if (!accept && mode === 'REAL_PROJECT') sourcePlanAttemptRef.current = { signature: referenceSignature, project: projectId, mode: referenceInput.mode };
     referenceRequestRef.current?.abort();
     const controller = new AbortController();
     referenceRequestRef.current = controller;
@@ -2630,7 +2639,7 @@ export function EngineeringAgentWizard({
       if (readActiveProjectId() !== projectId || record.canonical_writes !== false || record.schema_version !== 1
           || record.source_sha256 !== activeDocumentEquipment.source_sha256 || !record.design_id
           || !['REVIEW_REQUIRED', 'ACCEPTED'].includes(record.status)) throw new Error('Die Referenzantwort passt nicht zur aktuellen vollständigen Quelle.');
-      setReferenceDesign({ signature, project: projectId, record });
+      setReferenceDesign({ signature, project: projectId, mode: referenceInput.mode, record });
       // No canonical writes here. Starting the ordinary wizard is a separate
       // action and retains validate/review/apply, preflight and simulation.
     } catch (error) {

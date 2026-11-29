@@ -1,6 +1,8 @@
 # Changelog
 
 ## 1.2.0 – 2026-11-29
+- Wizardentwürfe behalten Gerätepläne und Fehlermeldungen bei unveränderter Dokumentquelle auch nach PostgreSQL-JSONB-Roundtrip.
+- Anschlussentscheidungen bleiben je ausgewähltem Teilnehmer gebunden; offene Entscheidungen und nachfolgende Arbeitsschritte werden getrennt behandelt.
 - Offene Sensor-/Aktor-Zuordnungen werden nach vollständiger Geräte- und Funktionsplanung vor den Anschlüssen ausdrücklich vorgeschlagen; bestätigte Zuordnungen bleiben geschützt.
 - Die lokale KI erhält fachliche Regeln ohne unmögliche Werkzeugaufrufe und aktuelle Geräteansichten. Anschluss- und IO-Fehler werden vor dem Speichern von Zwischenergebnissen abgewiesen.
 - Ein neutraler Ein/Aus-Stellbefehl ergänzt die vorhandenen Vorlagen; bestehende bestätigte und individuelle Kodierungen bleiben erhalten.

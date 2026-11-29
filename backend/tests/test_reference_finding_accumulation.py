@@ -24,7 +24,7 @@ def test_repeated_native_findings_do_not_multiply_or_hide_distinct_decisions(mon
                      'message': 'No measured hardware qualification evidence for offline-b.'}
     else:
         different = {**first, different_field: first[different_field] + ' different'}
-    replies = []
+    replies, port_replies = [], []
 
     async def repeat(client, url, payload, callback):
         context = effective_reference_context(payload['messages'])
@@ -35,9 +35,16 @@ def test_repeated_native_findings_do_not_multiply_or_hide_distinct_decisions(mon
             assert current == [first, different], 'A distinct open decision was lost or reordered'
         response = await original(client, url, payload, callback)
         content = json.loads(response['message']['content'])
-        content['unresolved'] = [deepcopy(first), deepcopy(first), deepcopy(different)]
-        response['message']['content'] = json.dumps(content)
-        replies.append(deepcopy(response))
+        if 'port_groups_by_device' in payload['format']['properties']:
+            # The private port protocol now represents an open decision by
+            # connections=null per selected participant, not a global finding.
+            # Prior distinct findings must still be present in every context.
+            assert content.get('unresolved', []) == []
+            port_replies.append(deepcopy(response))
+        else:
+            content['unresolved'] = [deepcopy(first), deepcopy(first), deepcopy(different)]
+            response['message']['content'] = json.dumps(content)
+            replies.append(deepcopy(response))
         return response
 
     monkeypatch.setattr(r, '_reference_stream_response', repeat)
@@ -48,6 +55,8 @@ def test_repeated_native_findings_do_not_multiply_or_hide_distinct_decisions(mon
     assert result['canonical_writes'] is False
     assert result['proposal']['unresolved'] == [first, different]
     assert len(observed) >= 5
+    assert replies and port_replies
+    assert all(json.loads(row['message']['content']).get('unresolved', []) == [] for row in port_replies)
     assert all(json.loads(row['message']['content'])['unresolved'] == [first, first, different] for row in replies)
     assert any(row['current_candidate']['unresolved'] == [first, different] for row in observed)
 

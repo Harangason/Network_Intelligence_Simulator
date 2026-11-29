@@ -48,17 +48,14 @@ def test_reordered_complete_and_open_port_branches_keep_all_strict_counterexampl
     owners = ('owner-a', 'owner-b')
     schema = reasoner._reference_schema_for_stage(prepared, {'ports'}, port_groups=True, device_ids=owners)
     value = {**intake.ReferenceDesignProposal().model_dump(mode='json'),
-             'port_groups_by_device': groups(3, owners), 'port_plan_complete': True}
+             'port_groups_by_device': groups(3, owners)}
     check = Draft202012Validator(schema)
     assert check.is_valid(value)
     invalid = deepcopy(value)
     invalid['port_groups_by_device'][owners[1]]['connections'] = []
     assert not check.is_valid(invalid)
-    invalid['port_plan_complete'] = False
-    assert not check.is_valid(invalid)
-    invalid['unresolved'] = [{'code': 'PHY_UNKNOWN', 'target_ref': owners[1],
-                              'message': 'The physical source does not specify an external connection.'}]
+    invalid['port_groups_by_device'][owners[1]]['connections'] = None
     assert check.is_valid(invalid)
-    invalid['unresolved'][0]['target_ref'] = 'foreign-owner'
+    invalid['port_groups_by_device'][owners[1]]['rationale'] = ''
     assert not check.is_valid(invalid)
-    assert schema['properties']['port_plan_complete'] == {'type': 'boolean'}
+    assert 'port_plan_complete' not in schema['properties']
