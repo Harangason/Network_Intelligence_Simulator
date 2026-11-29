@@ -3,6 +3,8 @@ from copy import deepcopy
 import importlib.util
 from pathlib import Path
 import unittest
+import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('pg_storage', ROOT/'scripts/release_storage.py')
@@ -18,6 +20,18 @@ def receipt():
 
 
 class PostgresReleaseIdentityTests(unittest.TestCase):
+    def test_database_build_identity_is_stable_across_checkout_line_endings(self):
+        spec = importlib.util.spec_from_file_location('pg_image',ROOT/'scripts/postgres_image.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/'Dockerfile'
+            with patch.object(module,'DOCKERFILE',path):
+                path.write_bytes(b'FROM pinned\nRUN extension\n')
+                original = module.image_tag()
+                path.write_bytes(b'FROM pinned\r\nRUN extension\r\n')
+                self.assertEqual(original,module.image_tag())
+
     def test_historical_receipt_is_not_reclassified_by_new_database_requirements(self):
         self.assertTrue(storage.complete_pass(receipt()))
 

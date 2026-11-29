@@ -8,7 +8,7 @@ DOCKERFILE = ROOT / "infrastructure/postgres/Dockerfile"
 
 
 def image_tag():
-    return "networkis-db:pgvector-" + sha256(DOCKERFILE.read_bytes()).hexdigest()[:16]
+    return "networkis-db:pgvector-" + sha256(DOCKERFILE.read_bytes().replace(b'\r\n', b'\n')).hexdigest()[:16]
 
 
 def ensure_image(docker):
