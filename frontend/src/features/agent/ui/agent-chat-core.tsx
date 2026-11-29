@@ -3408,6 +3408,7 @@ export function EngineeringAgentWizard({
           setNotes(notes.replace(/\n?^- (?:Weitere Hinweise:\s*-\s*)?Aktor-Befehle:[^\r\n]*$/gm, '').trim());
         }}>
         <option value="" disabled>Bitte auswählen</option>
+        <option value="ON_OFF">Ein/Aus: 0 = aus, 1 = ein (1 Bit)</option>
         <option value="OPEN_CLOSE">Auf/Zu: 0 = zu, 1 = auf (1 Bit)</option>
         <option value="POSITION">Stellposition: 0–100 %, 0,1 % (10 Bit)</option>
         <option value="CUSTOM" disabled>Eigene Kodierung aus dem Auftrag</option>

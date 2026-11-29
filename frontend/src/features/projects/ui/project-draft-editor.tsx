@@ -213,6 +213,7 @@ export function ProjectDraftEditor({ projectId, draftId, onProposal, onStateChan
         <label>Anschlusstechnologie<input placeholder="Noch offen" value={device.technology ?? ''} onChange={event => edit(device.id, 'technology', event.target.value || null)} /></label>
         {actuatorCommandLabel(device.role, device.name, device.purpose ?? '') && <label>{actuatorCommandLabel(device.role, device.name, device.purpose ?? '')}<select value={actuatorCommandChoice(device.command)} onChange={event => { if (event.target.value !== 'CUSTOM') edit(device.id, 'command', event.target.value ? ACTUATOR_COMMANDS[event.target.value as keyof typeof ACTUATOR_COMMANDS] : null); }}>
           <option value="">Noch offen</option>
+          <option value="ON_OFF">Ein / Aus · 1 Bit: 0 = Aus, 1 = Ein</option>
           <option value="OPEN_CLOSE">Auf / Zu · 1 Bit: 0 = Zu, 1 = Auf</option>
           <option value="POSITION">Stellposition · 0–100 %, 0,1 %</option>
           {actuatorCommandChoice(device.command) === 'CUSTOM' && <option value="CUSTOM">Vorhandene individuelle Kodierung beibehalten</option>}

@@ -4,24 +4,36 @@ from backend.nis.domain.device_classification import DeviceClassificationRegistr
 ECU_STATES = {'OFF': 0, 'INIT': 1, 'READY': 2, 'ACTIVE': 3, 'DEGRADED': 4, 'ERROR': 5}
 EXECUTION_STATES = {'IDLE': 0, 'ACCEPTED': 1, 'EXECUTING': 2, 'COMPLETED': 3, 'FAILED': 4}
 
+# Domain principles are shared; schema-only planning has no MCP tool dispatcher.
+FUNCTIONAL_DEVICE_DESIGN_RULES = (
+    ' Fachliche Gerätekette für jede Branche: Sensor-Messdaten -> zugeordnete Verarbeitung -> '
+    'eigenes Verarbeitungsergebnis -> bestätigter Empfänger -> expliziter Aktorbefehl -> '
+    'Ausführungsrückmeldung. Hardwareklasse, Bus, Gateway und Status ersetzen keine dieser '
+    'Rollen. Bei Altmodellen fehlende Verträge als Reviewbedarf behandeln; weder Rohcodes noch '
+    'Nutzlasten oder Empfänger still umschreiben. Alle deklarierten Sensoreingänge müssen '
+    'Messdaten liefern, nicht nur Status oder Aktorrückmeldung. Kamera-Bilddaten und '
+    'verarbeitete Objektdaten sind getrennte Ausgänge; ein skalarer Abstand beweist keine '
+    'Objekterkennung. Fehlende Messgröße, Besitz, Stellbefehl, Algorithmus, '
+    'Nutzdatencodierung, Empfänger und Zeit-/Koordinatenbezug gezielt klären. Keine '
+    'Modellarbeit außerhalb NIS delegieren. Vorschläge technisch validieren, regulär zur '
+    'menschlichen Freigabe vorlegen und erst danach übernehmen. Routing, physische Wege, '
+    'Capacity und Preflight erneut prüfen; Simulation nur auf aktuellem freigegebenem Snapshot '
+    'starten. Ein Entwurf beweist weder echte Erkennung noch reale Aktorwirkung oder '
+    'Funktionsfristen.'
+)
+
 FUNCTIONAL_DEVICE_REASONING_RULES = (
-    ' Fachliche Gerätekette für jede Branche: Sensor-Messdaten -> zugeordnete Verarbeitung '
-    '-> eigenes Verarbeitungsergebnis -> bestätigter Empfänger -> expliziter Aktorbefehl '
-    '-> Ausführungsrückmeldung. Hardwareklasse, Bus, Gateway und Status ersetzen keine dieser Rollen. '
-    'Bei Sensoren, Aktoren, Kamera-/Radarverarbeitung oder fehlenden Objektdaten zuerst '
-    'validate_device_communication mit include_legacy=true auf dem aktuellen Projekt aufrufen. '
-    'Bei Altmodellen fehlende Verträge als Reviewbedarf behandeln; weder Rohcodes noch Nutzlasten '
-    'oder Empfänger still umschreiben. Alle deklarierten Sensoreingänge müssen Messdaten liefern, '
-    'nicht nur Status oder Aktorrückmeldung. Kamera-Bilddaten und verarbeitete Objektdaten sind '
-    'getrennte Ausgänge; ein skalarer Abstand beweist keine Objekterkennung. '
-    'Für fehlende Rollen canonical IDs mit search_model/inspect_object auflösen und Änderungen '
-    'mit den vorhandenen create_objects_via_proposal/update_object_via_proposal-Funktionen '
-    'vorschlagen. Fehlende Messgröße, Besitz, Stellbefehl, Algorithmus, Nutzdatencodierung, '
-    'Empfänger und Zeit-/Koordinatenbezug gezielt klären. Keine Modellarbeit außerhalb NIS delegieren. '
-    'Vorschläge technisch validieren, regulär zur menschlichen Freigabe vorlegen und erst danach '
-    'übernehmen. Routing, physische Wege, Capacity und Preflight erneut prüfen; Simulation nur '
-    'auf aktuellem freigegebenem Snapshot starten. Ein Entwurf beweist weder echte Erkennung '
-    'noch reale Aktorwirkung oder Funktionsfristen.'
+    FUNCTIONAL_DEVICE_DESIGN_RULES
+    + ' '
+    + (
+        'Bei Sensoren, Aktoren, Kamera-/Radarverarbeitung oder fehlenden Objektdaten zuerst '
+        'validate_device_communication mit include_legacy=true auf dem aktuellen Projekt aufrufen. '
+    )
+    + (
+        'Für fehlende Rollen canonical IDs mit search_model/inspect_object auflösen und Änderungen '
+        'mit den vorhandenen create_objects_via_proposal/update_object_via_proposal-Funktionen '
+        'vorschlagen. '
+    )
 )
 
 

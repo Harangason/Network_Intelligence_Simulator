@@ -2103,6 +2103,23 @@ def _validate_reference_wire(definition: dict) -> None:
             raise ValueError('Referenzkodierung: diskrete Value-Domain fehlt.')
 
 
+def validate_reference_communication_endpoints(item: dict, devices: dict, ports: dict) -> None:
+    """Share the exact final LOCAL_IO owner and physical port checks."""
+    consumers = item['consumer_device_ids']
+    if item['scope'] == 'LOCAL_IO':
+        owners = {key if devices[key]['kind'] in {'CONTROLLER', 'GATEWAY'} else devices[key]['owner_device_id']
+                  for key in [item['producer_device_id'], *consumers]}
+        if None in owners or len(owners) != 1:
+            raise ValueError('Lokale Kommunikation darf ihre bestätigte Gerätezuordnung nicht verlassen.')
+    if item['source_port_id'] not in ports or ports[item['source_port_id']]['device_id'] != item['producer_device_id']:
+        raise ValueError('Kommunikation benötigt den tatsächlichen Senderanschluss.')
+    if len(item['consumer_port_ids']) != len(consumers) or len(set(item['consumer_port_ids'])) != len(consumers):
+        raise ValueError('Kommunikation benötigt je Empfänger einen eindeutigen Anschluss.')
+    for consumer, port_id in zip(consumers, item['consumer_port_ids']):
+        if port_id not in ports or ports[port_id]['device_id'] != consumer:
+            raise ValueError('Kommunikation benötigt den tatsächlichen Empfängeranschluss.')
+
+
 def validate_reference_communication_release(item: dict) -> None:
     """Use the existing scalar release rules at stage and final admission."""
     if item['transmission_mode'] in {'CYCLIC', 'MIXED'} and item['cycle_ms'] is None:
@@ -2573,18 +2590,7 @@ def _validate_reference_design(result: dict, prepared: dict, *, profile=None, in
             raise ValueError('Funktionaler Sender passt nicht zum bestätigten Referenzausführer.')
         if any(not executors(fact_id).intersection(consumers) for fact_id in item['consumer_fact_ids']):
             raise ValueError('Funktionaler Empfänger passt nicht zum bestätigten Referenzausführer.')
-        if item['scope'] == 'LOCAL_IO':
-            owners = {key if devices[key]['kind'] in {'CONTROLLER', 'GATEWAY'} else devices[key]['owner_device_id']
-                      for key in [item['producer_device_id'], *consumers]}
-            if None in owners or len(owners) != 1:
-                raise ValueError('Lokale Kommunikation darf ihre bestätigte Gerätezuordnung nicht verlassen.')
-        if item['source_port_id'] not in ports or ports[item['source_port_id']]['device_id'] != item['producer_device_id']:
-            raise ValueError('Kommunikation benötigt den tatsächlichen Senderanschluss.')
-        if len(item['consumer_port_ids']) != len(consumers) or len(set(item['consumer_port_ids'])) != len(consumers):
-            raise ValueError('Kommunikation benötigt je Empfänger einen eindeutigen Anschluss.')
-        for consumer, port_id in zip(consumers, item['consumer_port_ids']):
-            if port_id not in ports or ports[port_id]['device_id'] != consumer:
-                raise ValueError('Kommunikation benötigt den tatsächlichen Empfängeranschluss.')
+        validate_reference_communication_endpoints(item, devices, ports)
         validate_reference_communication_release(item)
         if item['transmission_mode'] == 'ON_REQUEST' and item['request_source'] == 'bus_message':
             request = next((row for row in value['communication'] if row['id'] == item['request_communication_id']), None)

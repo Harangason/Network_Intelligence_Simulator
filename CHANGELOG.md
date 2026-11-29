@@ -1,6 +1,9 @@
 # Changelog
 
 ## 1.2.0 – 2026-11-29
+- Offene Sensor-/Aktor-Zuordnungen werden nach vollständiger Geräte- und Funktionsplanung vor den Anschlüssen ausdrücklich vorgeschlagen; bestätigte Zuordnungen bleiben geschützt.
+- Die lokale KI erhält fachliche Regeln ohne unmögliche Werkzeugaufrufe und aktuelle Geräteansichten. Anschluss- und IO-Fehler werden vor dem Speichern von Zwischenergebnissen abgewiesen.
+- Ein neutraler Ein/Aus-Stellbefehl ergänzt die vorhandenen Vorlagen; bestehende bestätigte und individuelle Kodierungen bleiben erhalten.
 - Die native Kommunikationsplanung liefert begrenzte Antwortpakete mit ausdrücklicher Fortsetzung. Eindeutigkeit und dieselben fachlichen Sendeparameter werden vor Übernahme geprüft; ungültige Pakete wiederholen nur ihren eigenen Schritt.
 - Der isolierte Prüfpfad übergibt den tatsächlich aufgelösten Dockerpfad; Release-Testfixtures und die Strukturübersicht sind auf die vorhandene PostgreSQL-Lieferung abgestimmt.
 - Kommunikationsidentitäten werden bereits vor Übernahme einer KI-Teilantwort geprüft. Eine Kollision korrigiert das betroffene Paket, ohne gültige vorherige Planungsstufen neu zu erzeugen.

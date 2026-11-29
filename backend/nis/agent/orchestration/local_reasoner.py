@@ -227,7 +227,7 @@ def _reference_inventory_closed(prepared, target, devices):
 
 
 
-_REFERENCE_COMMUNICATION_SLOTS = tuple(f'message_{index}' for index in range(1, 5))
+_REFERENCE_COMMUNICATION_PAGE_LIMIT = 4
 
 
 def _reference_communication_choice_schema(definition):
@@ -279,23 +279,23 @@ def _reference_communication_choice_schema(definition):
 
 
 def _reference_expand_communication_page(decoded):
-    """Decode only fixed native slots; preserve each authored ID and value."""
+    """Decode bounded native array; preserve each authored ID and value."""
     if decoded.get('communication', []) != []:
         raise ValueError('Kommunikationsseiten liefern ausschließlich communication_choices; communication bleibt leer.')
     choices = decoded.pop('communication_choices', None)
     complete = decoded.pop('communication_complete', None)
-    if not isinstance(choices, dict) or set(choices) != set(_REFERENCE_COMMUNICATION_SLOTS):
-        raise ValueError('Kommunikationsseite benötigt genau die angebotenen benannten Slots; ungenutzte Slots sind null.')
+    if not isinstance(choices, list) or len(choices) > _REFERENCE_COMMUNICATION_PAGE_LIMIT:
+        raise ValueError('Kommunikationsseite benötigt ein Array mit höchstens vier Nachrichten.')
     if type(complete) is not bool:
         raise ValueError('Kommunikationsseite benötigt eine ausdrückliche communication_complete-Entscheidung.')
-    rows = [choices[key] for key in _REFERENCE_COMMUNICATION_SLOTS if choices[key] is not None]
+    rows = choices
     if not complete and not rows:
         raise ValueError('Kommunikationsfortsetzung ohne neue Nachricht ist kein Fortschritt; offene Entscheidungen in unresolved benennen.')
     decoded['communication'] = rows
     return complete
 
 
-def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=(), port_intent=False, port_groups=False, device_ids=(), producer_ids=(), inventory_target=None, derivation_fact_ids=None, existing_devices=()):
+def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=(), port_intent=False, port_groups=False, device_ids=(), producer_ids=(), inventory_target=None, derivation_fact_ids=None, existing_devices=(), owner_ids=()):
     """Narrow the native decoder, without changing public proposal validation."""
     if inventory_target and inventory_target.get('proposed_names'):
         from backend.nis.agent.orchestration.project_intake import reference_inventory_source_names
@@ -347,6 +347,9 @@ def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=
         schema.setdefault('required', []).append(private_field)
         schema['properties'][field].update(minItems=0, maxItems=0)
 
+    if owner_ids:
+        schema['properties']['owner_decisions'] = _reference_owner_schema(prepared, existing_devices, owner_ids)
+        schema.setdefault('required', []).append('owner_decisions')
     if port_intent:
         item('ports')['properties']['parameters'] = {
             'type': 'object', 'properties': {}, 'additionalProperties': False}
@@ -360,10 +363,9 @@ def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=
         producer['enum'] = list(producer_ids)
         communication['properties'] = {'producer_device_id': producer, **properties}
         schema['$defs']['NisCommunicationPageItem'] = _reference_communication_choice_schema(communication)
-        schema['properties']['communication_choices'] = {'type': 'object',
-            'properties': {key: {'anyOf': [{'$ref': '#/$defs/NisCommunicationPageItem'}, {'type': 'null'}]}
-                           for key in _REFERENCE_COMMUNICATION_SLOTS},
-            'required': list(_REFERENCE_COMMUNICATION_SLOTS), 'additionalProperties': False}
+        schema['properties']['communication_choices'] = {'type': 'array',
+            'items': {'$ref': '#/$defs/NisCommunicationPageItem'}, 'minItems': 0,
+            'maxItems': _REFERENCE_COMMUNICATION_PAGE_LIMIT}
         schema['properties']['communication_complete'] = {'type': 'boolean'}
         schema.setdefault('required', []).extend(['communication_choices', 'communication_complete'])
         schema['properties']['communication'].update(minItems=0, maxItems=0)
@@ -1585,7 +1587,7 @@ def _reference_context_messages(history, previous, current, system, maximum, *, 
         'auflösen; nie eine alte Bestandsliste aus einer vorherigen Nachricht verwenden. '
         'Die letzte Nutzernachricht bestimmt die Auswahl. Die Verweise ersetzen nur doppelte '
         'Bestandskopien, niemals die vollständigen Quellen, Gerätedaten oder Prüfungen. '
-        'selected_devices, selected_port_function_context und selected_port_source_context '
+        'selected_devices, selected_port_function_context, selected_port_source_context, selected_owner_context und selected_communication_context '
         'in nis_current_selection sind '
         'unveränderte, direkt lesbare Ausschnitte des aktuellen Kontextes. '
         'device_sources erhält tatsächliche Quellenbindungen; requirements enthält die '
@@ -1639,9 +1641,16 @@ def _reference_context_messages(history, previous, current, system, maximum, *, 
                 key: deepcopy(current[key]) for key in (
                     'planning_stage', 'instruction', 'output_fields_for_this_stage',
                     'device_ids_for_this_stage', 'port_ids_for_this_stage',
-                    'function_fact_ids_for_this_stage', 'producer_device_ids_for_this_stage',
+                    'function_fact_ids_for_this_stage', 'producer_device_ids_for_this_stage', 'owner_device_ids_for_this_stage',
                 ) if key in current
             }
+            if current.get('producer_device_ids_for_this_stage'):
+                packed['nis_current_selection']['selected_communication_context'] = _reference_selected_communication_context(
+                    current['current_candidate'], current['producer_device_ids_for_this_stage'],
+                    current['registered_catalogs'], current['known_communication'])
+            if current.get('owner_device_ids_for_this_stage'):
+                packed['nis_current_selection']['selected_owner_context'] = _reference_selected_owner_context(
+                    current['current_candidate'], current['owner_device_ids_for_this_stage'])
             if current.get('selected_function_context') is not None:
                 packed['nis_current_selection']['selected_function_context'] = deepcopy(current['selected_function_context'])
             if current.get('selected_port_function_context') is not None:
@@ -1764,6 +1773,171 @@ def _reference_context_artifact(value):
         except OSError:
             status = 'IO_ERROR'
     return {'sha256': digest, 'artifact': artifact, 'status': status}
+
+
+def _reference_selected_owner_context(candidate, owner_ids):
+    """Literal open peripheral and same-profile host data; no owner selection."""
+    from copy import deepcopy
+    rows = candidate['devices']
+    devices = {row['id']: row for row in rows}
+    if (len(devices) != len(rows) or not owner_ids or len(owner_ids) != len(set(owner_ids))
+            or any(key not in devices or devices[key]['kind'] not in {'SENSOR', 'ACTUATOR'}
+                   or devices[key].get('owner_device_id') is not None for key in owner_ids)):
+        raise ValueError('Ownerauswahl benötigt eindeutige vorhandene offene Sensor-/Aktor-IDs.')
+    def literal(row):
+        identity = row['id']
+        return {'device': deepcopy(row),
+                'actual_functions_on_this_device': [deepcopy(item) for item in candidate['functions']
+                                                     if identity in item['executor_device_ids']]}
+    return {'selected_peripherals': [literal(devices[key]) for key in owner_ids],
+            'controller_gateway_candidates': [literal(row) for row in rows if row['kind'] in {'CONTROLLER', 'GATEWAY'}]}
+
+
+def _reference_selected_communication_context(candidate, producer_ids, catalogs, known_communication):
+    """Read-only exact current sender context, never an owner or route decision."""
+    from copy import deepcopy
+
+    def unique(rows, field, label):
+        result = {}
+        for row in rows:
+            key = row.get(field)
+            if not isinstance(key, str) or not key or key in result:
+                raise ValueError(f'{label} benötigt eindeutige bestehende IDs.')
+            result[key] = row
+        return result
+
+    devices = unique(candidate['devices'], 'id', 'Gerätebestand')
+    if not producer_ids or len(producer_ids) != len(set(producer_ids)) or any(key not in devices for key in producer_ids):
+        raise ValueError('Kommunikationsauswahl benötigt eindeutige vorhandene Sender-IDs.')
+    measurements = unique(candidate['measurements'], 'device_id', 'Messgrößenauswahl')
+    commands = unique(candidate['commands'], 'device_id', 'Stellbefehle')
+    profiles = unique(catalogs['measurements'], 'id', 'Messgrößenkatalog')
+    ports = candidate['ports']
+    selected = {}
+    for identity in producer_ids:
+        device = devices[identity]
+        owner_id = device.get('owner_device_id')
+        if owner_id is not None and owner_id not in devices:
+            raise ValueError('Funktionaler Owner verweist nicht auf einen vorhandenen Teilnehmer.')
+        measurement = measurements.get(identity)
+        measurement_id = measurement.get('measurement_id') if measurement is not None else None
+        if measurement is not None and measurement_id not in profiles:
+            raise ValueError('Ausgewählte Messgröße fehlt im aktuellen Katalog.')
+        selected[identity] = {
+            'producer_device': deepcopy(device),
+            'producer_actual_ports': [deepcopy(row) for row in ports if row.get('device_id') == identity],
+            'functional_owner_proposal': deepcopy(devices[owner_id]) if owner_id is not None else None,
+            'owner_actual_ports': [deepcopy(row) for row in ports if row.get('device_id') == owner_id] if owner_id is not None else [],
+            'actual_sensor_measurement_choice': deepcopy(measurement),
+            'actual_sensor_measurement_profile': deepcopy(profiles[measurement_id]) if measurement is not None else None,
+            'actual_actuator_input_command': deepcopy(commands.get(identity)),
+            'actual_functions_on_this_device': [deepcopy(row) for row in candidate['functions'] if identity in row['executor_device_ids']],
+            'actual_owned_devices': [deepcopy(row) for row in candidate['devices'] if row.get('owner_device_id') == identity],
+            'existing_outgoing_messages_read_only': [deepcopy(row) for row in known_communication if row.get('producer_device_id') == identity],
+            'existing_incoming_messages_read_only': [deepcopy(row) for row in known_communication if identity in row.get('consumer_device_ids', [])],
+        }
+    return selected
+
+
+def _reference_apply_owner_decisions(devices, selected, choices, prepared):
+    """Apply explicit owner decisions only to existing previously open devices."""
+    from copy import deepcopy
+    from backend.nis.agent.orchestration.project_intake import document_system_scope
+    if not 1 <= len(selected) <= 4 or len(selected) != len(set(selected)):
+        raise ValueError('Ownerauswahl benötigt bis zu vier eindeutige Teilnehmer.')
+    by_id = {row['id']: row for row in devices}
+    if len(by_id) != len(devices) or not isinstance(choices, dict) or set(choices) != set(selected):
+        raise ValueError('Ownerauswahl muss alle angeforderten Teilnehmer genau einmal enthalten.')
+    facts, sources = prepared['facts'], prepared['reference_sources']
+    aliases = prepared['catalog'].get('name_aliases', {})
+    confirmed = prepared['catalog'].get('confirmed_owners', {})
+    def name_key(value): return aliases.get(value, value.casefold())
+    def scopes(row):
+        ids = row['source_fact_ids']
+        if not ids or any(key not in facts for key in ids):
+            raise ValueError('Ownerauswahl benötigt bestehende ursprüngliche Quellbelege.')
+        return {tuple(document_system_scope(facts[key].get('source_context', []))) for key in ids}
+    result = deepcopy(devices)
+    result_by_id = {row['id']: row for row in result}
+    findings = []
+    for identity in selected:
+        target = by_id.get(identity)
+        if not target or target['kind'] not in {'SENSOR', 'ACTUATOR'} or target.get('owner_device_id') is not None:
+            raise ValueError('Ownerauswahl darf nur offene Sensor-/Aktor-IDs ändern.')
+        choice = choices[identity]
+        if not isinstance(choice, dict) or set(choice) != {'owner_device_id', 'rationale', 'field_references'}:
+            raise ValueError('Ownerentscheidung benötigt Owner-ID, Begründung und Feldbelege.')
+        rationale, references = choice['rationale'], choice['field_references']
+        if not isinstance(rationale, str) or not rationale.strip() or len(rationale) > 240:
+            raise ValueError('Ownerentscheidung benötigt eine kurze konkrete Begründung.')
+        if not isinstance(references, dict) or set(references) - {'function_hosts'}:
+            raise ValueError('Ownerentscheidung erlaubt nur function_hosts-Referenzbelege.')
+        source_ids = references.get('function_hosts', [])
+        if (not isinstance(source_ids, list) or any(not isinstance(ref, str) for ref in source_ids)
+                or len(source_ids) != len(set(source_ids))
+                or any(ref not in sources or 'function_hosts' not in sources[ref]['allowed_fields'] for ref in source_ids)):
+            raise ValueError('Ownerentscheidung benötigt gültige erlaubte Referenzquellen.')
+        owner_id = choice['owner_device_id']
+        matches = {name_key(value) for key, value in confirmed.items() if name_key(key) == name_key(target['name'])}
+        if len(matches) > 1:
+            raise ValueError('Widersprüchliche bestätigte Gerätezuordnungen benötigen Klärung.')
+        if owner_id is None:
+            if matches:
+                raise ValueError('Vorher bestätigte Gerätezuordnung darf nicht als offen dargestellt werden.')
+            if owner_id is not None or source_ids:
+                raise ValueError('Offener Owner darf keine Zuordnung oder Ownerreferenz behaupten.')
+            findings.append({'code': 'REFERENCE_OWNER_UNRESOLVED', 'target_ref': identity, 'message': rationale})
+            continue
+        if not isinstance(owner_id, str) or owner_id not in by_id:
+            raise ValueError('Owner muss eine vorhandene Controller-ID sein oder offen bleiben.')
+        owner = by_id[owner_id]
+        target_scope = scopes(target)
+        if owner['kind'] not in {'CONTROLLER', 'GATEWAY'} or len(target_scope) != 1 or scopes(owner) != target_scope:
+            raise ValueError('Owner muss ein Controller oder Gateway desselben ursprünglichen Profils sein.')
+        if matches and name_key(owner['name']) not in matches:
+            raise ValueError('Vorher bestätigte Gerätezuordnung darf nicht ersetzt werden.')
+        updated = result_by_id[identity]
+        combined = updated['rationale'] + ' Ownerentscheidung: ' + rationale
+        if len(combined) > 2000: raise ValueError('Ownerbegründung passt nicht verlustfrei zum ursprünglichen Beleg.')
+        updated['owner_device_id'], updated['rationale'] = owner_id, combined
+        if source_ids:
+            refs = updated['field_references'].setdefault('function_hosts', [])
+            updated['field_references']['function_hosts'] = list(dict.fromkeys([*refs, *source_ids]))
+    return result, findings
+
+
+def _reference_owner_schema(prepared, devices, selected):
+    """Build the private bounded owner choices from exact allowed profiles."""
+    from backend.nis.agent.orchestration.project_intake import document_system_scope
+    if not 1 <= len(selected) <= 4 or len(selected) != len(set(selected)):
+        raise ValueError('Ownerstufe benötigt bis zu vier eindeutige Teilnehmer.')
+    by_id = {row['id']: row for row in devices}
+    if len(by_id) != len(devices): raise ValueError('Ownerstufe benötigt eindeutige Geräteidentitäten.')
+    result = {}
+    refs = [key for key, value in prepared['reference_sources'].items() if 'function_hosts' in value['allowed_fields']]
+    for identity in selected:
+        target = by_id.get(identity)
+        if not target or target['kind'] not in {'SENSOR', 'ACTUATOR'} or target.get('owner_device_id') is not None:
+            raise ValueError('Ownerstufe benötigt vorhandene offene Sensor-/Aktor-IDs.')
+        fact_ids = target['source_fact_ids']
+        if not fact_ids or any(key not in prepared['facts'] for key in fact_ids):
+            raise ValueError('Ownerstufe benötigt ursprüngliche Quellbelege.')
+        scopes = {tuple(document_system_scope(prepared['facts'][key].get('source_context', []))) for key in fact_ids}
+        possible = [row['id'] for row in devices if row['kind'] in {'CONTROLLER', 'GATEWAY'} and row['source_fact_ids'] and len(scopes) == 1
+            and all(key in prepared['facts'] and tuple(document_system_scope(prepared['facts'][key].get('source_context', []))) in scopes for key in row['source_fact_ids'])]
+        def variant(decision, owner):
+            source_items = {'type': 'string', **({'enum': refs} if refs else {})}
+            reference_list = {'type': 'array', 'items': source_items}
+            if not refs or decision == 'UNRESOLVED': reference_list['maxItems'] = 0
+            return {'type': 'object', 'properties': {
+                'owner_device_id': owner,
+                'rationale': {'type': 'string', 'minLength': 1, 'maxLength': 240},
+                'field_references': {'type': 'object', 'properties': {'function_hosts': reference_list}, 'additionalProperties': False}},
+                'required': ['owner_device_id', 'rationale', 'field_references'], 'additionalProperties': False}
+        variants = [variant('UNRESOLVED', {'type': 'null'})]
+        if possible: variants.append(variant('ASSIGNED', {'type': 'string', 'enum': list(dict.fromkeys(possible))}))
+        result[identity] = {'anyOf': variants}
+    return {'type': 'object', 'properties': result, 'required': list(selected), 'additionalProperties': False}
 
 
 def _reference_expand_selected_ports(ports, values, selected):
@@ -2301,8 +2475,8 @@ class LocalEngineeringReasoner:
         from backend.nis.agent.orchestration.project_intake import (
             _validate_reference_inventory, reference_inventory_members, reference_inventory_source_names)
         from backend.nis.engineering.goal_execution.progress import sink
-        from backend.nis.engineering.communication.device_communication import FUNCTIONAL_DEVICE_REASONING_RULES
-        from backend.nis.engineering.structure.spatial_architecture import REASONING_RULES
+        from backend.nis.engineering.communication.device_communication import FUNCTIONAL_DEVICE_DESIGN_RULES
+        from backend.nis.engineering.structure.spatial_architecture import SPATIAL_DESIGN_RULES
         info_response = await self.client.post(self.chat_url.removesuffix('/chat') + '/show', json={'model': self.model})
         if info_response.is_error:
             raise RuntimeError(f'Lokaler KI-Dienst: HTTP {info_response.status_code}. Konfiguriertes lokales Modell nicht verfügbar.')
@@ -2354,7 +2528,7 @@ class LocalEngineeringReasoner:
             'Stellbefehle brauchen passende physikalische Bedeutung, Einheit, Wertebereich, Skalierung und Rohkodierung. '
             'Drehmoment und Drehzahl niemals als Stellposition erfinden. Ereignisverkehr benötigt Auslöser und Mindestabstand. '
             'Allgemeine Norm-/Sicherheitsanforderungen vollständig bewahren, aber keine normative Freigabe oder gemessene WCET erfinden. '
-            + FUNCTIONAL_DEVICE_REASONING_RULES + '\n' + REASONING_RULES
+            + FUNCTIONAL_DEVICE_DESIGN_RULES + '\n' + SPATIAL_DESIGN_RULES
         )
         # Reuse the authoritative catalogs, but do not repeat source quotes
         # and long document-identity keys already carried by original_facts.
@@ -2426,7 +2600,7 @@ class LocalEngineeringReasoner:
                 if blocking:
                     raise ValueError('Ungültige Teilnehmerbindung: ' + json.dumps(blocking, ensure_ascii=False))
 
-            async def infer(stage, allowed, producer_ids=(), feedback=None, *, port_ids=(), function_ids=(), port_intent=False, port_groups=False, device_ids=(), inventory_target=None, derivation_fact_ids=None, communication_page=0):
+            async def infer(stage, allowed, producer_ids=(), feedback=None, *, port_ids=(), function_ids=(), port_intent=False, port_groups=False, device_ids=(), inventory_target=None, derivation_fact_ids=None, communication_page=0, owner_ids=()):
                 nonlocal reference_messages, reference_prompt, reference_anchor, reference_anchors
                 inventory_stage = inventory_target is not None or derivation_fact_ids is not None
                 inventory_closed = _reference_inventory_closed(prepared, inventory_target, current['devices'])
@@ -2449,21 +2623,22 @@ class LocalEngineeringReasoner:
                     # for review and validation without consuming this stage's budget.
                     stage_candidate = {field: [{key: value for key, value in row.items() if key != 'rationale'}
                                                for row in rows] for field, rows in stage_candidate.items()}
+                selected_known_communication = [{key: row.get(key) for key in ('id', 'producer_device_id', 'consumer_device_ids', 'scope', 'source_port_id', 'consumer_port_ids', 'transmission_mode', 'request_source', 'request_communication_id', 'cycle_ms', 'min_interval_ms', 'signal_name', 'role')} for row in current['communication']]
                 prompt = {**content, 'current_candidate': stage_candidate,
                           'registered_catalogs': stage_catalog,
-                          'known_communication': [
-                              {key: row.get(key) for key in ('id', 'producer_device_id', 'consumer_device_ids', 'scope', 'source_port_id', 'consumer_port_ids', 'transmission_mode', 'request_source', 'request_communication_id', 'cycle_ms', 'min_interval_ms', 'signal_name', 'role')}
-                              for row in current['communication']],
+                          'known_communication': selected_known_communication,
+                          **({'selected_communication_context': _reference_selected_communication_context(stage_candidate, producer_ids, stage_catalog, selected_known_communication)} if producer_ids else {}),
                           'validation_feedback': feedback, 'planning_stage': stage,
                           'producer_device_ids_for_this_stage': list(producer_ids),
                           **({'communication_page': communication_page,
-                              'communication_output_slots': list(_REFERENCE_COMMUNICATION_SLOTS),
+                              'communication_page_max_messages': _REFERENCE_COMMUNICATION_PAGE_LIMIT,
                               'previous_communication_for_selected_producers': [
                                   {key: value for key, value in row.items() if key != 'rationale'}
                                   for row in current['communication'] if row['producer_device_id'] in producer_ids]}
                              if producer_ids else {}),
                           'port_ids_for_this_stage': list(port_ids),
                           'device_ids_for_this_stage': list(device_ids),
+                          'owner_device_ids_for_this_stage': list(owner_ids),
                           'selected_port_function_context': _reference_port_function_context(
                               current['devices'], current['functions'], prepared['facts'], device_ids) if port_groups else None,
                           'selected_port_source_context': _reference_port_source_context(
@@ -2476,12 +2651,14 @@ class LocalEngineeringReasoner:
                           'output_fields_for_this_stage': list(allowed),
                           'existing_inventory_for_this_stage': '/current_candidate/devices' if inventory_stage else None,
                           'instruction': ('Nur die genannten Outputfelder füllen; alle anderen Modellarrays leer. Echte offene Entscheidungen dürfen immer in unresolved stehen. '
+                              + ('selected_owner_context zeigt nur die unveränderten ausgewählten offenen Geräte und vorhandene Controller/Gateways des aktuellen Profils samt ihren tatsächlichen Funktionen. Diese Lesesicht trifft keine Zuordnung. Für jede ausgewählte offene Sensor-/Aktor-ID owner_decisions explizit liefern. Bestehende bestätigte Zuordnungen sind bindend. Fehlende Owner dürfen anhand vollständiger Quelle, Funktionen und Hardware als begründete prüfbare Engineering-Vorschläge mit vorhandener Controller-/Gateway-ID desselben Profils vorgeschlagen werden, auch ohne wörtlich bestätigte Ownerzuordnung; dies bleibt eine Annahme bis zur regulären Prüfung und ist kein Originalbeleg. Bei tatsächlich unklarer oder fachlich nicht entscheidbarer Zuordnung owner_device_id null mit konkreter Begründung; dies bleibt eine offene Klärung. Keinen Owner allein wegen eines einzigen Controllers automatisch wählen, kein GLOBAL, keine Geräteidentität ändern. ' if owner_ids else '')
                               + ('Inventarstufen liefern inventory_choices und inventory_complete; devices und alle anderen Modelllisten bleiben leer, echte Rückfragen bleiben in unresolved zulässig. inventory_choices enthält gemeinsam neue Geräte ODER Bindungen an vorhandene Geräte. existing_inventory_for_this_stage verweist per JSON-Pointer auf current_candidate.devices mit dem vollständigen aktuellen Bestand einschließlich vorhandener Sensoren und Aktoren. Diese bleiben auch bei anderen Quellenbefunden physisch vorhanden; niemals unter NEW erneut definieren. Bereits vollständig gebundene Teilnehmer nicht wiederholen. Die Hardwareentscheidung knapp begründen. inventory_complete bewertet ausschließlich den Bedarf der aktuell ausgewählten Quellenbefunde; spätere Hardware-, IO-, Funktions- oder Kommunikationsstufen machen diese Auswahl nicht unvollständig. Diese späteren Stufen werden unabhängig vollständig ausgeführt und sind keine offenen Fachentscheidungen in unresolved. ' if inventory_stage else '')
-                              + ('Kommunikation über die angebotenen benannten communication_choices-Slots liefern, communication bleibt []. '
-                                 'Je Slot genau eine neue Nachricht oder null; keine bestehende Nachricht wiederholen und keine ID ändern. '
+                              + ('selected_communication_context zeigt unveränderte Daten der ausgewählten Sender und ihre vorhandenen Ports, Owner-Vorschläge, Messgrößen, eingehenden Aktorbefehle und bisherigen Nachrichten. Es ist keine automatische Empfängerwahl. Ein Aktoreingangsbefehl ist keine ausgehende Rückmeldung; bestehende Nachrichten nicht umbenennen oder mit anderen Teilnehmern wiederholen. Fehlende Angaben bleiben offen. ' if producer_ids else '')
+                              + ('Kommunikation über das communication_choices-Array mit höchstens vier Nachrichten liefern, communication bleibt []. '
+                                 'Nur tatsächlich erforderliche neue Nachrichten liefern; keine bestehende Nachricht wiederholen und keine ID ändern. '
                                  'communication_complete gilt ausschließlich für die ausgewählten Sender. Wenn weitere Nachrichten fehlen, '
                                  'false setzen; NIS fragt die nächste Seite mit sämtlichen bereits angenommenen Nachrichten und unveränderten Quellen ab. '
-                                 'Ungenutzte Slots null lassen. Eine Fortsetzung benötigt mindestens eine neue Nachricht. '
+                                 'Ein leeres Array ist bei vollständiger Auswahl zulässig. Eine Fortsetzung benötigt mindestens eine neue Nachricht. '
                                  'Fehlende echte Entscheidungen weiter unresolved benennen; complete ist keine fachliche Freigabe. '
                                  'CYCLIC benötigt einen positiven Zyklus und keinen Ereignisauslöser; EVENT und MIXED benötigen '
                                  'einen Auslöser und positiven Mindestabstand; MIXED zusätzlich einen Zyklus. ON_REQUEST benötigt '
@@ -2565,6 +2742,9 @@ class LocalEngineeringReasoner:
                     selection_metadata = {'selected_port_ids': list(port_ids), 'selection_labels': [
                         f"{device_names[by_port[key]['device_id']]} / {by_port[key]['technology']} / {by_port[key]['role']}"
                         for key in port_ids]}
+                elif owner_ids:
+                    selection_metadata = {'selected_owner_device_ids': list(owner_ids),
+                        'selection_labels': [device_names[key] for key in owner_ids]}
                 elif device_ids or producer_ids:
                     identities = device_ids or producer_ids
                     selection_metadata = {
@@ -2647,7 +2827,7 @@ class LocalEngineeringReasoner:
                                function_ids=function_ids, port_intent=port_intent, port_groups=port_groups, device_ids=device_ids,
                                producer_ids=producer_ids,
                                inventory_target=inventory_target, derivation_fact_ids=derivation_fact_ids,
-                               existing_devices=current['devices'] if inventory_stage or function_ids else ()),
+                               existing_devices=current['devices'] if inventory_stage or function_ids or owner_ids else (), owner_ids=owner_ids),
                             'think': False, 'stream': True, 'keep_alive': self.keep_alive,
                            'options': {'temperature': 0, 'num_predict': 8192, 'num_ctx': self.context_tokens}}
                 payload['format'], inventory_codec = _reference_compact_inventory_schema(payload['format'])
@@ -2711,7 +2891,7 @@ class LocalEngineeringReasoner:
                                   'context_tokens': payload['options']['num_ctx'],
                                   'context_rebased': context_rebased, 'context_message_count': len(payload['messages']),
                                   'port_ids': list(port_ids), 'function_fact_ids': list(function_ids),
-                                  'device_ids': list(device_ids),
+                                  'device_ids': list(device_ids), 'owner_device_ids': list(owner_ids),
                                   'inventory_target': inventory_target,
                                   'derivation_fact_ids': list(derivation_fact_ids) if derivation_fact_ids is not None else None,
                                   'prompt_eval_count': body.get('prompt_eval_count'), 'eval_count': body.get('eval_count'),
@@ -2794,7 +2974,14 @@ class LocalEngineeringReasoner:
                                 raise ValueError('Funktionsentscheidung verletzt die gewählte atomare oder zusammengesetzte Realisierung. Atomar: Ausführer, keine Teilfunktionen. Zusammengesetzt: gültige andere Funktions-FactIDs, kein eigener Ausführer.')
                             decoded['functions'] = _reference_expand_selected_functions(
                                 decoded.pop('functions_by_fact'), function_ids)
+                        owner_decisions = decoded.pop('owner_decisions', None) if owner_ids else None
                         result = ReferenceDesignProposal.model_validate(decoded).model_dump(mode='json')
+                        if owner_ids:
+                            proposed_devices, owner_findings = _reference_apply_owner_decisions(
+                                current['devices'], owner_ids, owner_decisions, prepared)
+                            check_inventory(proposed_devices)
+                            result['owner_decisions'] = owner_decisions
+                            result['unresolved'].extend(owner_findings)
                         if inventory_stage and type(inventory_complete) is not bool:
                             raise ValueError('Inventarstufe benötigt eine ausdrückliche inventory_complete-Entscheidung.')
                         if any(result[field] for field in fields if field not in allowed and field != 'unresolved'):
@@ -2802,7 +2989,9 @@ class LocalEngineeringReasoner:
                         if producer_ids and any(row['producer_device_id'] not in producer_ids for row in result['communication']):
                             raise ValueError('Die Kommunikationsstufe enthält einen nicht ausgewählten Sender.')
                         if producer_ids:
-                            from backend.nis.agent.orchestration.project_intake import _reference_unique, validate_reference_communication_release
+                            from backend.nis.agent.orchestration.project_intake import (
+                                _reference_unique, validate_reference_communication_release,
+                                validate_reference_communication_endpoints)
                             _reference_unique([*current['communication'], *result['communication']],
                                               'id', 'Kommunikation')
                             # An ID alone cannot make an exact repeated definition
@@ -2821,7 +3010,10 @@ class LocalEngineeringReasoner:
                                          if getattr(value, 'max_length', None) is not None)
                             if len(current['communication']) + len(result['communication']) > limit:
                                 raise ValueError('Kommunikationsfortsetzung überschreitet die kanonische Gesamtgrenze.')
+                            endpoint_devices = {item['id']: item for item in current['devices']}
+                            endpoint_ports = {item['id']: item for item in current['ports']}
                             for row in result['communication']:
+                                validate_reference_communication_endpoints(row, endpoint_devices, endpoint_ports)
                                 validate_reference_communication_release(row)
                             result['communication_complete'] = communication_complete
                             calls[-1].update(communication_complete=communication_complete,
@@ -2830,6 +3022,17 @@ class LocalEngineeringReasoner:
                         if device_ids and any(row['device_id'] not in device_ids
                                               for field in allowed for row in result[field]):
                             raise ValueError('Die IO-Stufe enthält Daten eines nicht ausgewählten Teilnehmers.')
+                        if device_ids and allowed in ({'measurements'}, {'commands'}):
+                            # Apply the same final uniqueness/catalog constraints before
+                            # saving this response as a replayable checkpoint.
+                            from backend.nis.agent.orchestration.project_intake import _reference_unique
+                            field = next(iter(allowed))
+                            combined_rows = [*current[field], *result[field]]
+                            _reference_unique(combined_rows, 'device_id', 'Messgrößen' if field == 'measurements' else 'Stellbefehle')
+                            if field == 'measurements':
+                                known_measurements = {row['id'] for row in prepared['catalog']['measurements']}
+                                if any(row['measurement_id'] not in known_measurements for row in combined_rows):
+                                    raise ValueError('Messgröße gehört nicht zum vorhandenen Messgrößenkatalog.')
                         if allowed == {'devices'}:
                             ids = [row['id'] for row in result['devices']]
                             if len(ids) != len(set(ids)):
@@ -3030,6 +3233,14 @@ class LocalEngineeringReasoner:
                         function_ids=tuple(function_ids[start:start + 4]))
                     for field in ('functions', 'functional_dependencies', 'unresolved'):
                         current[field].extend(functions[field])
+                open_owner_ids = [row['id'] for row in current['devices']
+                    if row['kind'] in {'SENSOR', 'ACTUATOR'} and row.get('owner_device_id') is None]
+                for start in range(0, len(open_owner_ids), 4):
+                    selected_owners = tuple(open_owner_ids[start:start + 4])
+                    owners = await infer('Funktionale Gerätezuordnung', set(), feedback=feedback, owner_ids=selected_owners)
+                    current['devices'], _ = _reference_apply_owner_decisions(
+                        current['devices'], selected_owners, owners['owner_decisions'], prepared)
+                    current['unresolved'].extend(owners['unresolved'])
                 io_groups = {}
                 for device in current['devices']:
                     if device['kind'] != 'PHYSICAL_CONTEXT':
@@ -3112,6 +3323,10 @@ class LocalEngineeringReasoner:
                     item['network_scope'] = candidate if len(candidate) <= 120 else namespace + ':' + hashlib.sha256(before.encode()).hexdigest()
                     normalization_events.append({'field': 'network_scope', 'profile': list(profile), 'before': before, 'after': item['network_scope'], 'source': 'NIS_PROFILE_IDENTITY'})
             devices = {item['id']: local_id('d', item['id']) for item in current['devices']}
+            # Owner findings must continue to identify the same device after namespacing.
+            for finding in current['unresolved']:
+                if finding['code'] == 'REFERENCE_OWNER_UNRESOLVED':
+                    finding['target_ref'] = devices.get(finding['target_ref'], finding['target_ref'])
             ports = {item['id']: local_id('p', item['id']) for item in current['ports']}
             for item in current['devices']:
                 item['id'] = devices[item['id']]

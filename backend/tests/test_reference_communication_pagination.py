@@ -16,17 +16,13 @@ from backend.tests.test_reference_reasoner import (
 
 
 def native_rows(value):
-    if 'communication_choices' in value:
-        return [row for row in value['communication_choices'].values() if row is not None]
-    return value.get('communication', [])
+    return value.get('communication_choices', value.get('communication', []))
 
 
 def rewrite_rows(value, rows, *, complete=None):
     if 'communication_choices' in value:
-        keys = list(value['communication_choices'])
-        assert len(rows) <= len(keys)
-        value['communication_choices'] = {key: rows[index] if index < len(rows) else None
-                                          for index, key in enumerate(keys)}
+        assert len(rows) <= 4
+        value['communication_choices'] = list(rows)
         if complete is not None:
             value['communication_complete'] = complete
     else:
@@ -47,10 +43,8 @@ def normalized_row(prepared):
 def native_page(schema, rows=(), complete=True):
     value = {field: [] for field in ('devices', 'functions', 'ports', 'measurements', 'commands',
                                     'communication', 'functional_dependencies', 'unresolved')}
-    slots = list(schema['properties']['communication_choices']['properties'])
-    assert len(rows) <= len(slots)
-    value.update(communication_choices={key: deepcopy(rows[index]) if index < len(rows) else None
-                                        for index, key in enumerate(slots)}, communication_complete=complete)
+    assert len(rows) <= schema['properties']['communication_choices']['maxItems'] == 4
+    value.update(communication_choices=deepcopy(list(rows)), communication_complete=complete)
     return value
 
 
@@ -67,11 +61,11 @@ def test_decoder_rejects_repeated_array_pattern_before_an_unbounded_reply():
     assert not Draft202012Validator(schema).is_valid(old_shape)
     assert schema['properties']['communication']['maxItems'] == 0
     choices = schema['properties']['communication_choices']
-    assert choices['additionalProperties'] is False
-    assert len(choices['properties']) == len(choices['required']) == 4
+    assert choices['type'] == 'array'
+    assert choices['maxItems'] == 4
 
 
-def test_fixed_slots_preserve_authored_id_fields_and_null_slots():
+def test_bounded_array_preserves_authored_id_fields_without_null_slots():
     prepared, schema = prepared_and_schema()
     row = normalized_row(prepared)
     original = deepcopy(row)
@@ -83,27 +77,27 @@ def test_fixed_slots_preserve_authored_id_fields_and_null_slots():
     assert intake.reference_design_schema()['properties']['communication']['maxItems'] == 10000
 
 
-@pytest.mark.parametrize('corruption', ['foreign_slot', 'missing_slot', 'missing_complete', 'string_complete',
+@pytest.mark.parametrize('corruption', ['not_array', 'too_many', 'missing_complete', 'string_complete',
                                         'nonempty_compatibility_array', 'empty_continuation'])
-def test_slot_decoder_fails_closed_without_erasing_a_malformed_choice(corruption):
+def test_array_decoder_fails_closed_without_erasing_a_malformed_choice(corruption):
     prepared, schema = prepared_and_schema()
     row = normalized_row(prepared)
     value = native_page(schema, [row])
-    if corruption == 'foreign_slot': value['communication_choices']['foreign'] = row
-    elif corruption == 'missing_slot': value['communication_choices'].pop(next(iter(value['communication_choices'])))
+    if corruption == 'not_array': value['communication_choices'] = {'foreign': row}
+    elif corruption == 'too_many': value['communication_choices'] = [deepcopy(row) for _ in range(5)]
     elif corruption == 'missing_complete': value.pop('communication_complete')
     elif corruption == 'string_complete': value['communication_complete'] = 'true'
     elif corruption == 'nonempty_compatibility_array': value['communication'] = [row]
     else:
-        value['communication_choices'] = dict.fromkeys(value['communication_choices'])
+        value['communication_choices'] = []
         value['communication_complete'] = False
     with pytest.raises(ValueError):
         reasoner._reference_expand_communication_page(value)
 
 
-def test_duplicate_slot_keys_are_rejected_by_the_existing_strict_json_parser():
+def test_duplicate_choice_keys_are_rejected_by_the_existing_strict_json_parser():
     with pytest.raises(ValueError, match='Doppelter Schlüssel'):
-        intake.document_response_json('{"communication_choices":{"message_1":null,"message_1":null}}')
+        intake.document_response_json('{"communication_choices":[],"communication_choices":[]}')
 
 
 @pytest.mark.parametrize('contract', [

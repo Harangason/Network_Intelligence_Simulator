@@ -1,6 +1,9 @@
 import type { ExtractedEngineeringChain } from './engineering-specification.ts';
 
 export const ACTUATOR_COMMANDS = {
+  ON_OFF: { length_bits: 1, data_type: 'unsigned', unit: 'code', factor: 1,
+    min_value: 0, max_value: 1, semantic: { semantic_type: 'BOOLEAN', meaning: 'Angeforderter Schaltzustand' },
+    data: { enum_values: { OFF: 0, ON: 1 }, default_value: 'OFF' } },
   OPEN_CLOSE: { length_bits: 1, data_type: 'unsigned', unit: 'code', factor: 1,
     min_value: 0, max_value: 1, semantic: { semantic_type: 'BOOLEAN', meaning: 'Ventil öffnen oder schließen' },
     data: { enum_values: { CLOSE: 0, OPEN: 1 }, default_value: 'CLOSE' } },
@@ -42,18 +45,20 @@ export function actuatorCommandLabel(role: string, name: string, purpose = ''): 
   return /ventil|valve/i.test(`${name} ${purpose}`) ? 'Ventilbefehl' : 'Aktorbefehl';
 }
 
-export function proposedActuatorCommand(name: string, purpose = ''): { choice: 'OPEN_CLOSE' | 'POSITION'; reason: string } | null {
+export function proposedActuatorCommand(name: string, purpose = ''): { choice: keyof typeof ACTUATOR_COMMANDS; reason: string } | null {
   // A drive name does not define its commanded physical quantity. Keep torque
   // and speed requirements available for a reviewed custom wire definition.
   if (/drehmoment|torque|drehzahl|rotational[ -]?speed|\brpm\b/i.test(purpose)) return null;
   if (/ventil|valve/i.test(name) && /\bproportional\w*\b/i.test(purpose))
     return { choice: 'POSITION', reason: 'Proportionales Ventil: Stellposition als editierbare Entwurfsvorgabe' };
   if (/(?:Schaltausgang|SchaltausgangActuator)$/.test(name))
-    return { choice: 'OPEN_CLOSE', reason: 'Schaltausgang: Auf/Zu als editierbare Entwurfsvorgabe' };
+    return { choice: 'ON_OFF', reason: 'Schaltausgang: Ein/Aus als editierbare Entwurfsvorgabe; Wirkung und Kodierung prüfen' };
   if (/(?:Stellglied|StellgliedActuator)$/.test(name))
     return { choice: 'POSITION', reason: 'Stellglied: 0–100 %, Auflösung 0,1 % als editierbare Entwurfsvorgabe' };
-  if (/ventil|valve|relais|relay|schalt/i.test(name))
-    return { choice: 'OPEN_CLOSE', reason: 'Schaltendes Stellglied; binärer Entwurf, Kodierung prüfen' };
+  if (/ventil|valve/i.test(name))
+    return { choice: 'OPEN_CLOSE', reason: 'Öffnendes oder schließendes Stellglied; binären Entwurf und Kodierung prüfen' };
+  if (/relais|relay|schalt/i.test(name))
+    return { choice: 'ON_OFF', reason: 'Schaltendes Stellglied; neutralen Ein/Aus-Entwurf und Kodierung prüfen' };
   const meaning = `${name} ${purpose}`;
   const relativePosition = /0\s*(?:[-–—]|\.\.|bis|to)\s*100\s*%|(?:relative\w*\s+(?:stell)?position)|(?:stell)?position\s+(?:in\s+)?(?:prozent|percent)/i;
   if (/(?:stell)?position/i.test(meaning) && relativePosition.test(meaning))

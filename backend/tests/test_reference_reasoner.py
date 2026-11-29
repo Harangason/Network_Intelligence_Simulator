@@ -119,7 +119,7 @@ def reasoner_with_transport(monkeypatch, *, family='qwen3', truncate=False, capt
                             foreign_io=None, duplicate_port_ids=False, retry_foreign_port=False, omit_inventory_role=None,
                             request=None, design_factory=complete_design, never_complete_inventory_role=None,
                             instance_derived_ids=(), inventory_mutator=None, derivation_mutator=None, binding_mutator=None,
-                            wire_padding=False):
+                            wire_padding=False, owner_mutator=None):
     prepared = intake.prepare_reference_design(request or fixture_request())
     design = design_factory(prepared)
     observed = []
@@ -344,6 +344,19 @@ def reasoner_with_transport(monkeypatch, *, family='qwen3', truncate=False, capt
             if len({row['source_fact_id'] for row in rows}) == len(rows):
                 candidate['functions_by_fact'] = {row['source_fact_id']: native_function_choice(row) for row in rows}
                 candidate['functions'] = []
+        if 'owner_decisions' in payload['format']['properties']:
+            # Only reuse explicitly authored fixture ownership; no inferred fallback.
+            authored = {row['id']: row.get('owner_device_id') for row in active['devices']}
+            candidate['owner_decisions'] = {}
+            for identity in content['owner_device_ids_for_this_stage']:
+                owner = authored.get(identity)
+                candidate['owner_decisions'][identity] = {
+                    'owner_device_id': owner,
+                    'rationale': 'Explicit authored test fixture owner.' if owner else 'No authored owner in test fixture.',
+                    'field_references': {},
+                }
+            if owner_mutator:
+                owner_mutator(candidate, content, payload, prepared)
         if 'communication_choices' in payload['format']['properties']:
             from collections import Counter
             # Consume each previously authored occurrence once. An additional
@@ -356,10 +369,9 @@ def reasoner_with_transport(monkeypatch, *, family='qwen3', truncate=False, capt
                     seen[key] -= 1
                 else:
                     pending.append(row)
-            slots = list(payload['format']['properties']['communication_choices']['properties'])
-            candidate['communication_choices'] = {slot: deepcopy(pending[index]) if index < len(pending) else None
-                                                   for index, slot in enumerate(slots)}
-            candidate['communication_complete'] = len(pending) <= len(slots)
+            limit = payload['format']['properties']['communication_choices']['maxItems']
+            candidate['communication_choices'] = deepcopy(pending[:limit])
+            candidate['communication_complete'] = len(pending) <= limit
             candidate['communication'] = []
         native_content = (' \n' if wire_padding else '') + json.dumps(candidate) + ('\n ' if wire_padding else '')
         return httpx.Response(200, json={'message': {'content': native_content}, 'done': True, 'done_reason': 'length' if truncate else 'stop',
@@ -374,13 +386,19 @@ def reasoner_with_transport(monkeypatch, *, family='qwen3', truncate=False, capt
 def native_communication_rows(value):
     """Expose the authored rows in either old or current test wire framing."""
     if 'communication_choices' in value:
-        return [row for row in value['communication_choices'].values() if row is not None]
+        choices = value['communication_choices']
+        return choices if isinstance(choices, list) else [row for row in choices.values() if row is not None]
     return value.get('communication', [])
 
 
 def replace_native_communication_rows(value, rows, *, complete=None):
     """Encode authored mutations without dropping an invalid extra record."""
     if 'communication_choices' in value:
+        if isinstance(value['communication_choices'], list):
+            value['communication_choices'] = rows
+            if complete is not None:
+                value['communication_complete'] = complete
+            return value
         slots = list(value['communication_choices'])
         if len(rows) > len(slots):
             value['communication'] = rows  # Deliberately invalid framing remains visible.
@@ -1468,15 +1486,16 @@ def test_reference_profile_replan_discards_stale_downstream_stage_outputs(monkey
         if not request.url.path.endswith('/show'):
             context = effective_reference_context(json.loads(request.content)['messages'])
             if context['output_fields_for_this_stage'] == ['communication'] and not omitted:
-                omitted = True
                 body = response.json()
                 choice = json.loads(body['message']['content'])
-                assert native_communication_rows(choice)
-                communication = native_communication_rows(choice)[0]
-                communication['source_port_id'] = next(
-                    port['id'] for port in context['current_candidate']['ports']
-                    if port['device_id'] != communication['producer_device_id'])
-                return httpx.Response(200, json={**body, 'message': {'content': json.dumps(choice)}})
+                # Keep endpoint validation valid; only the final cross-message
+                # forward-reference check can reject this authored mutation.
+                communication = next((item for item in native_communication_rows(choice)
+                    if item['transmission_mode'] == 'ON_REQUEST' and item['request_source'] == 'bus_message'), None)
+                if communication is not None:
+                    omitted = True
+                    communication['request_communication_id'] = 'missing-forward-request'
+                    return httpx.Response(200, json={**body, 'message': {'content': json.dumps(choice)}})
         return response
 
     monkeypatch.setattr(instance.client._transport, 'handler', respond)
@@ -1486,7 +1505,7 @@ def test_reference_profile_replan_discards_stale_downstream_stage_outputs(monkey
     replanned_inventory = next(context for context in observed[first_communication + 1:]
                                if context['planning_stage'] == 'Physisches Quelleninventar')
     assert replanned_inventory['validation_feedback']
-    assert 'tatsächlichen Senderanschluss' in replanned_inventory['validation_feedback']['validation_error']
+    assert 'zugehörige tatsächliche Anfrage' in replanned_inventory['validation_feedback']['validation_error']
     assert replanned_inventory['original_source'] == prepared['source_evidence']['source_text']
     assert replanned_inventory['reference_sources'] == prepared['reference_sources']
     assert replanned_inventory['current_candidate']['devices']

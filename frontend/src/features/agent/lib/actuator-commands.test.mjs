@@ -4,7 +4,7 @@ import { actuatorCommandLabel, actuatorCommands, proposedActuatorCommand, resolv
 
 test('default commands are serialized for new drafts while explicit and imported contracts survive', () => {
   const nodes = ['TelematikSchaltausgang', 'TelematikStellglied'].map(hardware_name => ({ hardware_name, device_type: 'ActuatorController' }));
-  assert.deepEqual(resolvedActuatorCommands(nodes, ''), { TelematikSchaltausgang: ACTUATOR_COMMANDS.OPEN_CLOSE, TelematikStellglied: ACTUATOR_COMMANDS.POSITION });
+  assert.deepEqual(resolvedActuatorCommands(nodes, ''), { TelematikSchaltausgang: ACTUATOR_COMMANDS.ON_OFF, TelematikStellglied: ACTUATOR_COMMANDS.POSITION });
   const custom = { length_bits: 8, data: { enum_values: { OPEN: 23 } } };
   const source = '- Aktor-Befehle: ' + JSON.stringify({ TelematikSchaltausgang: custom });
   assert.deepEqual(resolvedActuatorCommands(nodes, source).TelematikSchaltausgang, custom);
@@ -12,7 +12,7 @@ test('default commands are serialized for new drafts while explicit and imported
 });
 
 test('named generic actuator roles use the requested command proposals', () => {
-  assert.equal(proposedActuatorCommand('TelematikSchaltausgang').choice, 'OPEN_CLOSE');
+  assert.equal(proposedActuatorCommand('TelematikSchaltausgang').choice, 'ON_OFF');
   assert.equal(proposedActuatorCommand('TelematikStellglied').choice, 'POSITION');
   assert.equal(proposedActuatorCommand('TelematikStellgliedActuator').choice, 'POSITION');
   assert.equal(proposedActuatorCommand('Unbekannt'), null);
@@ -46,4 +46,28 @@ test('custom encodings from notes survive a selection for another actuator', () 
 test('only known explicit simulator templates satisfy the command requirement', () => {
   assert.deepEqual(unresolvedActuatorCommands([{ ...valves[0], configuration: { actuator_command_template: { source: 'unrecognized' } } }], ''), ['Ventilaktor1']);
   assert.deepEqual(unresolvedActuatorCommands([{ ...valves[0], configuration: { actuator_command_template: { source: 'wizard-generic-actuator-v1' } } }], ''), []);
+});
+
+
+test('neutral switch selection preserves confirmed valve and custom encodings', () => {
+  const legacy = ACTUATOR_COMMANDS.OPEN_CLOSE;
+  const custom = { length_bits: 8, data: { enum_values: { ENABLED: 19, DISABLED: 201 } } };
+  const source = '- Aktor-Befehle: ' + JSON.stringify({ Bestandsventil: legacy, IndividuellerAusgang: custom });
+  const selected = selectActuatorCommand(source, 'NeuerSchaltausgang', 'ON_OFF');
+  assert.deepEqual(actuatorCommands(selected), {
+    Bestandsventil: legacy, IndividuellerAusgang: custom, NeuerSchaltausgang: ACTUATOR_COMMANDS.ON_OFF,
+  });
+  assert.deepEqual(resolvedActuatorCommands([{ hardware_name: 'NeuerSchaltausgang', device_type: 'ActuatorController' }],
+    'per Wizard-Uebernehmen bestaetigt\n- Aktor-Befehle: ' + JSON.stringify({ NeuerSchaltausgang: legacy })),
+    { NeuerSchaltausgang: legacy });
+});
+
+test('switch proposals have neutral semantics while physical quantity remains a decision', () => {
+  assert.equal(proposedActuatorCommand('Relaisausgang')?.choice, 'ON_OFF');
+  assert.equal(proposedActuatorCommand('RelayOutput')?.choice, 'ON_OFF');
+  assert.deepEqual(ACTUATOR_COMMANDS.ON_OFF.data.enum_values, { OFF: 0, ON: 1 });
+  assert.equal(ACTUATOR_COMMANDS.ON_OFF.semantic.meaning, 'Angeforderter Schaltzustand');
+  assert.equal(proposedActuatorCommand('UnbekannterAktor'), null);
+  assert.equal(proposedActuatorCommand('Antrieb', 'Drehmoment 50 Nm'), null);
+  assert.equal(proposedActuatorCommand('Ventilaktor1')?.choice, 'OPEN_CLOSE');
 });

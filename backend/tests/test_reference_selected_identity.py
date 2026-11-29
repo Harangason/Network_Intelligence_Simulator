@@ -61,17 +61,33 @@ def test_communication_decoder_restricts_only_selected_senders(monkeypatch):
     selected = context['producer_device_ids_for_this_stage']
     communication = with_communication(fixture_design(prepared))['communication'][0]
     communication.update(consumer_device_ids=['receiver-outside-sender-group'])
-    body = intake.ReferenceDesignProposal(communication=[communication]).model_dump(mode='json')
+    public_body = intake.ReferenceDesignProposal(communication=[communication]).model_dump(mode='json')
+    body = deepcopy(public_body)
+    body['communication'] = []
+    body['communication_choices'] = [deepcopy(communication)]
+    body['communication_complete'] = True
     validator = Draft202012Validator(payload['format'])
     for sender in selected:
-        body['communication'][0]['producer_device_id'] = sender
+        body['communication_choices'][0]['producer_device_id'] = sender
         validator.validate(body)
-    body['communication'][0]['producer_device_id'] = 'receiver-outside-sender-group'
+    body['communication_choices'][0]['producer_device_id'] = 'receiver-outside-sender-group'
     errors = list(validator.iter_errors(body))
-    assert [list(error.absolute_path) for error in errors] == [
-        ['communication', 0, 'producer_device_id'],
-    ]
-    Draft202012Validator(intake.reference_design_schema(prepared)).validate(body)
+    assert len(errors) == 1
+    assert list(errors[0].absolute_path) == ['communication_choices', 0]
+    # Other release-mode alternatives naturally have their own mode errors.
+    # In the actual selected mode, preserve the original exact single-error
+    # oracle instead of accepting unrelated failures through any(...).
+    branches = payload['format']['$defs']['NisCommunicationPageItem']['anyOf']
+    matching = [branch for branch in branches
+                if communication['transmission_mode'] in branch['properties']['transmission_mode']['enum']
+                and (communication['transmission_mode'] != 'ON_REQUEST'
+                     or communication['request_source'] in branch['properties']['request_source']['enum'])]
+    assert len(matching) == 1
+    branch_schema = {'$defs': payload['format']['$defs'], **matching[0]}
+    branch_errors = list(Draft202012Validator(branch_schema).iter_errors(body['communication_choices'][0]))
+    assert [list(error.absolute_path) for error in branch_errors] == [['producer_device_id']]
+    public_body['communication'][0]['producer_device_id'] = 'receiver-outside-sender-group'
+    Draft202012Validator(intake.reference_design_schema(prepared)).validate(public_body)
 
 
 def test_selected_port_wire_contains_only_mutable_parameter_decisions():

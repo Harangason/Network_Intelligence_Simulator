@@ -32,5 +32,5 @@ test('relative position evidence and explicit generic presets remain reviewable 
   assert.equal(proposedActuatorCommand('Servo', 'Relative position in percent')?.choice, 'POSITION');
   assert.equal(proposedActuatorCommand('Antrieb', 'Position 0..100 %')?.choice, 'POSITION');
   assert.equal(proposedActuatorCommand('SystemStellglied')?.choice, 'POSITION');
-  assert.equal(proposedActuatorCommand('SystemSchaltausgang')?.choice, 'OPEN_CLOSE');
+  assert.equal(proposedActuatorCommand('SystemSchaltausgang')?.choice, 'ON_OFF');
 });

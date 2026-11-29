@@ -17,19 +17,26 @@ LABELS = {'FL': 'VL', 'FR': 'VR', 'RL': 'HL', 'RR': 'HR', 'F': 'Vorn',
           'R': 'Hinten', 'L': 'Links', 'RIGHT': 'Rechts', 'UPPER': 'Oben',
           'LOWER': 'Unten', 'CENTER': 'Mitte', 'UNKNOWN': 'Ort offen'}
 
+# Domain principles are shared; schema-only planning has no MCP tool dispatcher.
+SPATIAL_DESIGN_RULES = (
+    'Raumcluster sind branchenübergreifend. Trenne Einbauort/Bezugsrahmen, funktionalen Owner '
+    'und Busanbindung. Nutze bestätigte Einbauorte zuerst, danach eindeutige vollständige '
+    'Positionswörter; begründe die Entscheidung mit ihrer Quelle. Gemeinsame Funktion oder '
+    'derselbe Controller beweisen keine räumliche Nähe. Motor 1–4 einer Drohne ergeben ohne '
+    'Geometrie und Motorzuordnung keine vier bestimmten Ecken; auch Drehsinn, Nummern, '
+    'Fahrwerk und Fahrerassistenz sind keine Einbauorte. Beachte Bezugssysteme und räumliche '
+    'Hierarchien: Roboterarme, Rotorarme, Etagen/Räume und Fahrzeugzonen. Unbekannte oder '
+    'widersprüchliche Orte bleiben offen; bei architekturrelevanten Lücken gezielt fragen. '
+    'Lokale Zweige räumlich trennen, übergeordnete Backbones getrennt bewerten. Eine '
+    'Raumaufteilung legt weder Bustyp noch Kanalzahl oder zulässiges Timing fest: Prüfe '
+    'Hardwarebestand, Busgrenzen, Kapazität, Timing, Routen und Rückmeldungen. Frühere '
+    'Projekte sind begründete Vorschläge, kein Beleg für den Einbauort im aktuellen Projekt.'
+)
+
 REASONING_RULES = (
-    'Raumcluster sind branchenübergreifend. Trenne Einbauort/Bezugsrahmen, funktionalen Owner und Busanbindung. '
-    'Prüfe vor Zuordnung oder Generierung inspect_spatial_architecture. Nutze bestätigte Einbauorte zuerst, '
-    'danach eindeutige vollständige Positionswörter; begründe die Entscheidung mit ihrer Quelle. '
-    'Gemeinsame Funktion oder derselbe Controller beweisen keine räumliche Nähe. '
-    'Motor 1–4 einer Drohne ergeben ohne Geometrie und Motorzuordnung keine vier bestimmten Ecken; '
-    'auch Drehsinn, Nummern, Fahrwerk und Fahrerassistenz sind keine Einbauorte. '
-    'Beachte Bezugssysteme und räumliche Hierarchien: Roboterarme, Rotorarme, Etagen/Räume und Fahrzeugzonen. '
-    'Unbekannte oder widersprüchliche Orte bleiben offen; bei architekturrelevanten Lücken gezielt fragen. '
-    'Lokale Zweige räumlich trennen, übergeordnete Backbones getrennt bewerten. '
-    'Eine Raumaufteilung legt weder Bustyp noch Kanalzahl oder zulässiges Timing fest: '
-    'Prüfe Hardwarebestand, Busgrenzen, Kapazität, Timing, Routen und Rückmeldungen. '
-    'Frühere Projekte sind begründete Vorschläge, kein Beleg für den Einbauort im aktuellen Projekt.'
+    SPATIAL_DESIGN_RULES
+    + ' '
+    + 'Prüfe vor Zuordnung oder Generierung inspect_spatial_architecture. '
 )
 
 

@@ -77,11 +77,11 @@ wiederholt. Die Ursache dieser Modellwiederholung ist damit nicht erklärt.
 Ein früheres vollständiges Paket enthielt außerdem Ereignisnachrichten ohne
 Auslöser und Mindestabstand; der vorhandene Fachvalidator lehnt sie korrekt ab.
 
-Die private native Antwort hat jetzt vier benannte Nachrichtenslots und eine
+Die private native Antwort hat jetzt ein Array mit null bis vier Nachrichten und eine
 ausdrückliche vollständige/offene Entscheidung je ausgewählter Sendergruppe.
 Offene Gruppen werden mit allen früher angenommenen Nachrichten und denselben
 vollständigen Quellen fortgesetzt. Das öffentliche Vorschlagsschema und dessen
-Gesamtgrenze bleiben erhalten; vier Slots sind keine Begrenzung des Projekts.
+Gesamtgrenze bleiben erhalten; die Paketgröße ist keine Begrenzung des Projekts.
 Ein einzelner sehr großer expliziter Zeitplan kann weiterhin am Modellbudget
 scheitern. Originalzeiten werden nicht gekürzt, und Schemaannahme ist kein
 Nachweis eines erfolgreichen nativen Modelllaufs.
@@ -125,3 +125,56 @@ und die drei tatsächlichen Datenbank-Cutover-Fehlergrenzen. Der Launcher wurde
 dabei ohne vorgegebenen Dockerpfad gestartet. Sein eigener PostgreSQL ist nach
 Exit 0 positiv abwesend. Die alten negativen Belege bleiben erhalten.
 Diese Nachprüfung ist kein neuer Vollgate-, Native- oder Produktiv-PASS.
+
+## Allgemeine Gerätezuordnung und gezielter Planungskontext
+
+Ein realer Fünf-Geräte-Lauf behielt vier offene Sensor-/Aktor-Owner bis zur
+Kommunikation. Der vorhandene LOCAL_IO-Validator lehnte das korrekt ab. Die neue
+private Ownerstufe folgt allen Hardware-/Funktionsstufen und geht den Ports voraus.
+Sie bindet genau vorhandene offene Teilnehmer an gültige Controller/Gateways
+desselben ursprünglichen Profils oder erhält ein konkretes offenes Finding.
+Bestätigte Zuordnungen, IDs, Mengen, Quellen und andere Felder bleiben geschützt.
+Es gibt weder eine Ein-Controller-Regel noch einen erfundenen GLOBAL-Zustand.
+
+Die nullable Owner-ID ist ein prüfbarer Auslegungsvorschlag. Ein früheres null
+bedeutet offene Zuordnung, nicht bestätigte Ownerlosigkeit. Vier gültige native
+Komponentenentscheidungen sind erhalten; das beweist noch keinen vollständigen
+Plan oder eine Simulation. Die öffentliche Vorschlagsstruktur bleibt gleich.
+
+Die zentralen fachlichen Regeln werden in ihren bestehenden Regelowner-Modulen
+einmal definiert. Der schema-only Planer erhält diese Grundsätze; der interaktive
+Agent behält zusätzlich seine echten Prüf-/Proposal-Werkzeugpflichten. Die frühere
+Mischung verlangte Werkzeuge, die der Planer nicht aufrufen kann. Ein reales
+unresolved-Finding verlangte genau einen solchen Aufruf. Ursprüngliche Regeln
+und Fehlerbelege sind erhalten; die Trennung allein behebt nicht jeden Modellfehler.
+
+Direkte aktuelle Sender-/Owneransichten ergänzen die bestehende verlustfreie
+Kontextdarstellung. Sie verwenden auch bei alten KV-Ankern ausschließlich den
+aktuellen vollständigen Kontext, treffen keine Empfänger-/Ownerentscheidung und
+lassen fehlende Werte offen. Originalquellen, geschützte Entscheidungen und
+Byte-/Tokenprüfungen bleiben unverändert. Vor Checkpoints werden die bestehenden
+Eindeutigkeits-, Messkatalog-, Senderanschluss-, Empfängeranschluss- und LOCAL_IO-
+Ownerregeln erneut verwendet. Request-Forwardrefs bleiben abschließend geprüft.
+
+Die vorhandene Stellbefehlregistry bot nur Ventil-Auf/Zu und relative Position.
+Ein nativer Lauf übernahm Ventilsemantik für andere binäre Ausgänge. ON_OFF ergänzt
+jetzt einen neutralen prüfbaren Ein/Aus-Entwurf. Neue generische Schaltausgänge
+und Relais erhalten diesen Vorschlag; bestätigte, importierte und individuelle
+Kodierungen werden nicht umgeschrieben. Ein tatsächlicher nativer Komponentenlauf
+lieferte passende eigene Ein/Aus-Befehle ohne neue offene Findings. Kein Bauteil-
+oder Hardwarequalifikationsbeleg und kein vollständiger Simulationsnachweis.
+
+Der bisherige komplette Gate c82e0d783fe5 endete mit 23201 PASS, 1 FAIL, 3 SKIP
+und 56 bestandenen Unterfällen; der verbleibende Fall verwendete den überholten
+privaten Antworttransport. Die Sender-/Empfängerassertions bleiben im angepassten
+Test erhalten. 288 kombinierte isolierte Fälle, 14 aktuelle Kontextfälle und
+drei IO-Checkpoint-Nachtests sind getrennte F-Nachweise. Originale Instrument- und
+Fixturefehler bleiben erhalten. Kanonischer Nachlauf, neues vollständiges Gate,
+alle zwölf Originalsimulationen, aktuelle Produktnachweise und origin/main-Push
+bleiben vor Fertigmeldung Pflicht. Ein neu gestartetes Altimage wäre keine Lieferung.
+
+Identität/Rechte/Projektgrenzen, Quellenrevisionen, Review/Commands und Audit nutzen
+die bestehenden Autoritäten. Private Formate schaffen keine neue Fachpersistenz.
+Checkpoint- und Katalogbindung invalidieren veraltete Daten regulär nach Code-/
+Katalogänderung. Embeddingräume und Modelldigests werden nicht vermischt. Der breite
+Engineering-Wissensausbau bleibt ausdrücklich ein nachgelagerter Entwicklungsstand.
