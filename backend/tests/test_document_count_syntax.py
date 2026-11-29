@@ -1,4 +1,4 @@
-"""Regression cases recorded after the initial series; not run in this task."""
+"""General document count and scope regressions from the initial source failures."""
 import pytest
 
 from backend.nis.agent.tools.inventory_quantities import quantities

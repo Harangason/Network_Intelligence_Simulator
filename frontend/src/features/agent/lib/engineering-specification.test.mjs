@@ -1,6 +1,18 @@
 import { documentSourceFunctionAssignments, documentEvidenceCounts, documentFactIdentity, documentDeviceQuestions, reviewDocumentEquipment, documentReviewSource, documentRequestSource, readReviewedDocumentEquipment } from './document-clarification.ts';
 import assert from "node:assert/strict";
 import { createHash } from 'node:crypto';
+test('labelled inventory counts use registered roles across document languages', () => {
+  const counts = { sensors: 3, actuators: 2, ecus: 1, gateways: 0, explicit: true };
+  for (const source of [
+    'Sensoren: 3\nAktoren: 2\nRaspberry Pi: 1\nECUs: 0\nGateways: 0',
+    'Sensors = 3\nActuators = 2\nRaspberry Pi = 1\nECUs = 0\nGateways = 0',
+    '- **Sensoren: 3**\n- **Aktoren: 2**\n- **Raspberry Pi: 1**\n- **ECUs: 0**\n- **Gateways: 0**',
+  ]) {
+    const spec = extractEngineeringSpecification(source, {}, 'custom', true);
+    assert.deepEqual(spec.targetCounts, counts, source);
+  }
+});
+
 test('device connection selection applies only to the named device', () => {
   const task = '2 Aktoren für Ventile, 4 Sensoren für Temperaturen, und ein RaspberryPi';
   const spec = extractEngineeringSpecification(task + '\n- Geräteanschlüsse: {"RaspberryPi":"I2C","Temperatursensor1":"I2C","Ventilaktor1":"GPIO"}', { gateways: 0, ecus: 1, sensors: 4, actuators: 2 }, 'custom', true);

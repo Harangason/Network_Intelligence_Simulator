@@ -93,3 +93,34 @@ Original-PREPARED-Receipt blieben erhalten.
 Fall-IDs, Originaldateien/-hashes, UI-/Requestprotokolle, Results-Snapshots,
 Anforderungenmatrix, Gegenproben und Konzept:
 `F:/CodexOrdner/visualizations/2026/11/23/01a20983-66d8-78d3-a2b4-c6ded9c3c915/eleven-project-baseline-20261128`.
+
+## Autorisierte Fortsetzung vom 29.11.2026
+
+Der direkte Nutzerauftrag zur allgemeinen Reparatur mit Terra und erneuten
+Projektversuchen ersetzt die vorherige No-Retest-Grenze. Die Originalbelege der
+ersten Runde bleiben unverändert. Die Wochenverbrauchsgrenze bleibt bei 50 Prozent.
+
+Die lokale gezielte Mengen-/Quellenregression besteht mit 10 Fällen; weitere 148
+Fälle zu Quellen, Branchen, Wizardpersistenz und Geräteinventar bestehen ebenfalls.
+Letztere melden eine bereits bekannte Pydantic-Feldnamenwarnung. Alle 803
+Frontendfälle aus 91 Dateien und die TypeScript-Prüfung bestehen. Die neue
+Frontendre­gression prüft deutsche und englische Mengenlabels einschließlich
+Markdown. Ihr erster Versuch vergaß das bestehende `targetCounts.explicit`-Feld;
+dieser Testaufbaufehler ist separat erhalten und korrigiert. Keine Produktlogik
+wurde für diesen Aufbaufehler geändert.
+
+Terra prüfte die verfügbare Computeransicht: Es war kein aktiver NIS-Browser
+vorhanden. Damit ist weiterhin keine Blockade zwischen Schritt 4 und 5 im aktiven
+Browser reproduziert. Terras 198 Frontendfälle sind eine Teilmenge der späteren
+803 Fälle, keine zusätzlichen unabhängigen Abnahmefälle.
+
+Der vorhandene `CanonicalKnowledgeService` indiziert projektgebundene kanonische
+Modellobjekte; `HybridRetrievalService` kombiniert Hash-Embeddings, Textsuche und
+Graphbezüge. Dies ist noch keine Sprachunterstützung für die vorgelagerte
+Dokumentaufnahme. Zusätzliche semantische Suche darf belegte Mengen, Quellenprüfung,
+räumliche Identität und menschliche Entscheidungen nicht ersetzen. Es wurde kein
+neuer Vektorspeicher, Modellwechsel oder ungesicherter Dokumentindex eingerichtet.
+
+Dies sind lokale Prüfungen, kein nativer Projektdurchlauf, Release-PASS oder
+Produktivnachweis. Die erneuten Projektversuche, erfolgreiche Simulation und
+kanonische Freigabe des exakt geprüften Images bleiben offen.
