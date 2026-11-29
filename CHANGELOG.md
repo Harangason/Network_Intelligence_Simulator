@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.1.2 – 2026-11-29
+- Kommunikationslisten und unquantifizierte Beispielgeräte werden bei der Quellenprüfung von installiertem Inventar getrennt. Reine Techniknamen erzeugen keine zusätzlichen Geräte; Beispielhinweise bleiben wortgetreu für die Planung erhalten.
 - Verbindungsbelege behalten ausdrücklich genannte ungeklärte Anschlüsse, ohne Gerätepartner als Protokolle zu übernehmen. Anforderungen beenden einen vorherigen Schnittstellenabschnitt auch in Markdown; unklare Hardwarebezüge bleiben als Quellenanforderungen erhalten. RaspberryPi und Raspberry Pi verwenden dasselbe registrierte Gerätevokabular.
 - Dokumentmengen unterstützen eindeutige Angaben wie „Sensoren: 2“ und registrierte Recheneinheiten; Nullangaben, Projektüberschriften und normative Kapitel erzeugen keine zusätzlichen Geräte. Der Quellenreferenz-Decoder erhält nichtleere Überschriften wie „Gateway:“ beim Ableiten von Faktennamen.
 - Die separate Geräteplanung wählt funktionale Controllerzuordnungen über gültige Geräte-IDs desselben Quellenprofils; Anzeigenamen, fremde Profile und Sensoren als Owner werden dabei bereits bei der nativen Auswahl ausgeschlossen.

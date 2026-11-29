@@ -160,3 +160,60 @@ frischer vollständiger Sicherung, regulärer Quieszenz und unabhängiger
 Abschlussprüfung exakt entfernt. Image und Original-PREPARED-Beleg blieben
 erhalten. Der notwendige nächste Build folgt der geänderten Anwendung, nicht
 einer bloßen Test- oder Konfigurationsänderung.
+
+## Erster nativer Nachlauf und allgemeine Abschnittskorrektur
+
+Terra führte am 29.11.2026 den ersten Originalfall auf dem isolierten,
+modellangebundenen Kandidaten `7a5aa14ca4ad` im sichtbaren Browser aus. Das neue
+Projekt `20261129085555501-b6adc997` enthält die vollständige Originaldatei.
+Die fünf Geräteinstanzen wurden richtig erkannt. GPIO und I2C erschienen jedoch
+zusätzlich zu den Technikbelegen als Gerätegruppen; auch Beispielüberschriften
+und Beispieltypen wurden als zusätzlich zu klärendes Inventar angeboten. Diese
+falschen Angaben wurden nicht übernommen. START, Modellanlage und Simulation
+fanden in diesem Nachlauf nicht statt. Damit ist ein konkreter Fehler vor der
+Geräteplanung belegt, keine reproduzierte Sperre zwischen Schritt 4 und 5.
+
+Die erste fehlerhafte Schicht ist die Quellenaufbereitung: `Kommunikation` war
+nicht dem gemeinsamen Schnittstellenkapitel zugeordnet. Die serverseitige
+Prüfung ließ reine registrierte Techniknamen als `CATEGORY/OTHER` durch.
+Unquantifizierte Beispielüberschriften und ihre Listen konnten zusätzliches
+Inventar erzeugen. Die Korrektur erweitert das bestehende gemeinsame Vokabular,
+verwendet die bestehende Technologieregistry und erhält Beispielhinweise als
+Quellenanforderungen. Ein nachfolgender Hardwareabschnitt beendet diesen Kontext.
+Explizit benannte Hardware wie `Controller: CAN` bleibt zulässig. Es werden
+weder Quelldateien noch Projektnamen oder Beispielstückzahlen speziell behandelt.
+
+Die neue und bestehende Dokumentregression besteht mit 307 Fällen, einschließlich
+15 neuer positiver und negativer Fälle; die bekannte Pydantic-Warnung bleibt.
+Alle 803 Frontendfälle bestehen mit der byteidentischen Vokabularprojektion.
+Das erste RED-Original und ein separater Testauswahlfehler bleiben erhalten.
+Die Korrektur besitzt noch keinen neuen nativen, Simulations- oder Release-PASS.
+Das nach dem nativen Fehler kontrolliert beendete Gate `3713fc57cd64` bleibt
+FAIL mit unvollständigem Backendumfang; seine vorangegangenen erfolgreichen
+Storage-, Typ- und Frontendprüfungen ergeben keinen Gesamt-PASS.
+
+Der gespeicherte Ergebnisvorschlag des nativen Nachlaufs ist über den regulären
+Wizardintake-GET an Projekt und exakten gesendeten Quellenhash gebunden. Der
+separate Playwright-Response-Mitschnittfehler bleibt als Instrumentfehler
+erhalten. Das eigene Testfenster wurde regulär geschlossen; anschließend wurde
+nur der identifizierte untätige Treiber beendet. Sein Chromium endete durch
+Schließen der Playwright-Pipe; beide Prozesse sind nachweislich abwesend.
+
+| Technische Grundlage | Bindung dieser Korrektur |
+| --- | --- |
+| Identität und Rechte | Bestehende Projekt-, Sitzungs- und Servicegrenzen bleiben maßgeblich; keine neuen Endpunkte oder Rechte. |
+| Originalquellen und Revision | Wortgetreue Zitate, bestehende Fundstellen und Quellenhashes; alte falsch klassifizierte Vorschläge bestehen die neue Prüfung nicht unverändert. |
+| Services und Commands | Bestehende Quellenaufbereitung, `validate_document_interpretation`, Registry und normale Review-/Apply-Wege; keine direkte Modellmutation. |
+| Konflikte, Retry und Audit | Bestehende Auftragsrevisionen, Operations-IDs und RequestUnit/Audit bleiben erhalten; keine neue Freigabewirkung. |
+| Fehler und UNKNOWN | Nicht belegte Hardware bleibt klärungsbedürftig; reine Techniknamen werden als Gerätebefunde abgewiesen. Keine erfundene Realisierung. |
+| Persistenz und Invalidierung | Kein neues Schema und keine Migration; bestehender Projektentwurf und Quellenrevalidierung. Keine konkurrierende Persistenz. |
+| Betrieb und Wiederherstellung | Fehleroriginale, geschützter PREPARED-Stack und prüfbare Archive bleiben erhalten. Entfernen nur mit passender ausdrücklicher Freigabe. |
+| KI und Retrieval | Unveränderte Modellrollen und Kontextgates; kein neuer Index oder Embeddingraum. Retrievalqualitäts- und Modellvergleichsbehauptungen sind für diese deterministische Rollenprüfung nicht belegt. |
+
+Der geschützte Teststack wurde nur lesend archiviert; Datenbank-Dump,
+Inhaltsverzeichnis, Laufzeitdateien und Hashes sind unabhängig geprüft.
+Ein Restore und ein endgültiger Stillstandsabgleich wurden nicht durchgeführt.
+Seine konkrete Entfernungsfreigabe ist angefragt; Images, Originalreceipt und
+Produktion bleiben erhalten. Wiederholte Originalprojekte bis zur erfolgreichen
+Simulation, vollständiges Gate, exakte Produktivlieferung und GitHub-Push stehen
+weiter aus. Die Produktivinstanz enthält diese Änderungen noch nicht.

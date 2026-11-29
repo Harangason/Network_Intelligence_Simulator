@@ -454,7 +454,7 @@ def document_component_sources(rows: list, *, scope_prefix=''):
             architecture_section = heading[1]
         if heading and interface_section is not None and not heading[1].startswith(interface_section + '.'):
             interface_section = None
-        if (heading and re.match(r'^(?:Schnittstellen|Interfaces|Anschlüsse|Connections)\b', structural, re.I)) or re.match(r'^(?:Schnittstellen|Interfaces|Anschlüsse|Connections)\s*:', structural, re.I):
+        if ((heading or structural.endswith(':')) and chapter == 'interfaces'):
             interface_section = heading[1] if heading else ''
         elif re.match(r'^(?:Aufgaben|Tasks|Responsibilities|Funktionen|Functions|Systemfunktionen|Kernfunktionen|Core functions|Funktionsbeschreibung|Hardware|Architektur|Architecture|Plattform|Platform|Implementierung|Implementation|Sensorik|Aktorik|Anforderungen|Requirements)\s*(?::|\(|$)', structural, re.I) or re.match(r'^(?:Controller|Gateway|ECU)\s*:', structural, re.I):
             interface_section = None
@@ -471,7 +471,9 @@ def document_component_sources(rows: list, *, scope_prefix=''):
         illustration_header = chapter == 'illustration'
         if illustration_header:
             illustration_section = heading[1] if heading else ''
-        if (illustration_section is not None and not illustration_header and function_section is None
+        elif chapter is not None:
+            illustration_section = None
+        if (illustration_section is not None and function_section is None
                 and (row_policy is None or row_policy['kind'] == 'CATEGORY')):
             row_policy = {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
             normative_row = True
@@ -1399,6 +1401,14 @@ def validate_document_interpretation(value, source: str, *, context_aliases=None
         if component.kind in {'INSTANCE', 'CATEGORY'} and component.source_quote not in eligible_source:
             semantic_errors.append(f'{component.name}: Test-/Indexzitat belegt keine installierte Hardware.')
         policy = document_component_policy(component.source_quote)
+        if component.kind in {'INSTANCE', 'CATEGORY'}:
+            transport_label = re.sub(r'^\s*[-*]\s+', '', component.source_quote).strip().strip('*`')
+            try:
+                DEFAULT_TECHNOLOGY_REGISTRY.profile(normalized_label(transport_label), fields=('id',))
+            except KeyError:
+                pass
+            else:
+                semantic_errors.append(f'{component.name}: Eine reine Kommunikationstechnologie ist kein Gerätebefund; als Technologie und nicht als zusätzliche Hardware erfassen.')
         if re.match(r'^(?:#{1,6}\s+)?(?:PROJEKT|PROJECT)\s+\d{1,3}\b', component.source_quote, re.I):
             semantic_errors.append(f'{component.name}: Projektüberschrift ist Metadatum, kein Geräte- oder Funktionsbefund.')
         if (component.kind in {'INSTANCE', 'CATEGORY'}
