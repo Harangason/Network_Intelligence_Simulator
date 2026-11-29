@@ -2103,6 +2103,21 @@ def _validate_reference_wire(definition: dict) -> None:
             raise ValueError('Referenzkodierung: diskrete Value-Domain fehlt.')
 
 
+def validate_reference_communication_release(item: dict) -> None:
+    """Use the existing scalar release rules at stage and final admission."""
+    if item['transmission_mode'] in {'CYCLIC', 'MIXED'} and item['cycle_ms'] is None:
+        raise ValueError('Zyklischer Referenzverkehr benötigt einen expliziten Zyklus.')
+    if item['transmission_mode'] == 'CYCLIC' and item['trigger']:
+        raise ValueError('Ereignisanteil benötigt einen entsprechenden Übertragungsmodus.')
+    if item['transmission_mode'] != 'CYCLIC' and (not item['trigger'] or not item['trigger'].strip() or item['min_interval_ms'] is None):
+        if item['transmission_mode'] != 'ON_REQUEST':
+            raise ValueError('Ereignisverkehr benötigt Auslöser und Mindestabstand; kein erfundener periodischer Ersatz.')
+    from backend.nis.engineering.capacity.transmission import profile as transmission_profile
+    release = transmission_profile(reference_transmission_contract(item), item['cycle_ms'])
+    if release['errors']:
+        raise ValueError('Referenz-Sendeverhalten: ' + '; '.join(release['errors']))
+
+
 def reference_transmission_contract(item: dict, *, message_refs: dict | None = None) -> dict:
     """Project authored scenario release fields into the existing native model."""
     contract = {'mode': item['transmission_mode']}
@@ -2570,17 +2585,7 @@ def _validate_reference_design(result: dict, prepared: dict, *, profile=None, in
         for consumer, port_id in zip(consumers, item['consumer_port_ids']):
             if port_id not in ports or ports[port_id]['device_id'] != consumer:
                 raise ValueError('Kommunikation benötigt den tatsächlichen Empfängeranschluss.')
-        if item['transmission_mode'] in {'CYCLIC', 'MIXED'} and item['cycle_ms'] is None:
-            raise ValueError('Zyklischer Referenzverkehr benötigt einen expliziten Zyklus.')
-        if item['transmission_mode'] == 'CYCLIC' and item['trigger']:
-            raise ValueError('Ereignisanteil benötigt einen entsprechenden Übertragungsmodus.')
-        if item['transmission_mode'] != 'CYCLIC' and (not item['trigger'] or not item['trigger'].strip() or item['min_interval_ms'] is None):
-            if item['transmission_mode'] != 'ON_REQUEST':
-                raise ValueError('Ereignisverkehr benötigt Auslöser und Mindestabstand; kein erfundener periodischer Ersatz.')
-        from backend.nis.engineering.capacity.transmission import profile as transmission_profile
-        release = transmission_profile(reference_transmission_contract(item), item['cycle_ms'])
-        if release['errors']:
-            raise ValueError('Referenz-Sendeverhalten: ' + '; '.join(release['errors']))
+        validate_reference_communication_release(item)
         if item['transmission_mode'] == 'ON_REQUEST' and item['request_source'] == 'bus_message':
             request = next((row for row in value['communication'] if row['id'] == item['request_communication_id']), None)
             if (request is None or request['id'] == item['id']

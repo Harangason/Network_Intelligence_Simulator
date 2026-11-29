@@ -8,6 +8,8 @@ from backend.tests.test_reference_reasoner import (
     effective_reference_context,
     reasoner_with_transport,
     run_reference,
+    native_communication_rows,
+    replace_native_communication_rows,
 )
 
 
@@ -30,7 +32,7 @@ def test_communication_identity_is_checked_before_stage_acceptance(
             return response
         body = response.json()
         choice = json.loads(body['message']['content'])
-        rows = choice.get('communication', [])
+        rows = native_communication_rows(choice)
         if not rows or (recoverable and rejected_replies):
             return response
         if collision == 'across_batches':
@@ -42,6 +44,7 @@ def test_communication_identity_is_checked_before_stage_acceptance(
             rows[0]['id'] = known[0]['id']
         else:
             rows.append(dict(rows[0]))
+        replace_native_communication_rows(choice, rows)
         native = json.dumps(choice)
         rejected_replies.append(native)
         return httpx.Response(200, json={**body, 'message': {'content': native}})

@@ -64,7 +64,7 @@ def main():
         port = json.loads(call("inspect", name).stdout)[0]["NetworkSettings"]["Ports"]["5432/tcp"][0]["HostPort"]
         url = f"postgresql://nis_test:{password}@127.0.0.1:{port}/{database}"
         environment.update(DATABASE_URL=url, ENGINEERING_TEST_DATABASE_URL=url, NUMERIC_ACCELERATOR="cpu",
-                           NIS_TEST_DB_CONTAINER=name, NIS_TEST_DB_IMAGE=database_image)
+                           NIS_TEST_DB_CONTAINER=name, NIS_TEST_DB_IMAGE=database_image, NIS_TEST_DOCKER=docker)
         with tempfile.TemporaryDirectory(prefix="nis-pytest-") as output:
             print(json.dumps({"database": database, "container": name, "isolated": True}), flush=True)
             command = [sys.executable, "-E", "-m", "pytest", *(tests or ["backend/tests"]), "-p", "no:cacheprovider", "--basetemp", output]

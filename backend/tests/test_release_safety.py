@@ -139,6 +139,10 @@ def test_source_change_during_units_refuses_candidate_build(tmp_path, monkeypatc
     monkeypatch.setattr(gate, 'ROOT', tmp_path)
     monkeypatch.setattr(sys, 'argv', ['run-release-gate.py', '--output', str(tmp_path / 'reports')])
     monkeypatch.setenv('NIS_TEST_DOCKER', 'docker-must-not-run')
+    # Pin the existing PG-image dependency; this source-race unit test must
+    # reach the actual source/test guard, not build or inspect a database image.
+    database_image = 'sha256:' + 'd' * 64
+    monkeypatch.setattr(gate, 'ensure_postgres_image', lambda executable: database_image)
     monkeypatch.setattr(gate, 'disk_readiness', lambda paths: {'ready': True})
     commands = []
 

@@ -67,3 +67,61 @@ zusätzlichen realen Restore aller 45 Tabellen mit verglichenen tatsächlichen
 Fingerprints um 14:51 UTC exakt entfernt; beide Images und die Originalreceipt
 sind erhalten. Der neue vollständige Releasegate sowie die Browser-/native
 Zwölf-Projekte-Abnahme und Produktübernahme sind weiterhin offen.
+
+## Native Kommunikationsfortsetzung und Prüfpfad
+
+Der reale Originallauf mit fünf Geräten endete bei der Kommunikationsantwort am
+unveränderten Ausgabelimit von 8192 Tokens. Im erhaltenen Rohtext stehen 23
+vollständige Objekte; drei GPIO-Nachrichten wurden jeweils sechsmal identisch
+wiederholt. Die Ursache dieser Modellwiederholung ist damit nicht erklärt.
+Ein früheres vollständiges Paket enthielt außerdem Ereignisnachrichten ohne
+Auslöser und Mindestabstand; der vorhandene Fachvalidator lehnt sie korrekt ab.
+
+Die private native Antwort hat jetzt vier benannte Nachrichtenslots und eine
+ausdrückliche vollständige/offene Entscheidung je ausgewählter Sendergruppe.
+Offene Gruppen werden mit allen früher angenommenen Nachrichten und denselben
+vollständigen Quellen fortgesetzt. Das öffentliche Vorschlagsschema und dessen
+Gesamtgrenze bleiben erhalten; vier Slots sind keine Begrenzung des Projekts.
+Ein einzelner sehr großer expliziter Zeitplan kann weiterhin am Modellbudget
+scheitern. Originalzeiten werden nicht gekürzt, und Schemaannahme ist kein
+Nachweis eines erfolgreichen nativen Modelllaufs.
+
+Vor Checkpoint und Übernahme gelten unveränderte IDs, Sendergrenzen, Gesamtlimit
+und dieselben skalaren Releaseprüfungen wie im finalen Validator. Vorwärtsbezüge
+von Antworten auf noch folgende Anfragen und die vollständige fachliche Abdeckung
+werden weiterhin abschließend geprüft. Exakte Objektkopien mit ausschließlich
+geänderter ID werden zurückgewiesen, nicht dedupliziert. Ein anderer belegter
+Zweck oder ein anderes strukturiertes Feld bleibt unterscheidbar. Dies ist keine
+semantische Gleichheitsgarantie; Modellausgaben benötigen weiterhin Fachreview.
+
+Die vollständige Offlineprüfung des vorherigen Stands endete mit 23167 PASS,
+7 FAIL, 3 SKIP und 56 bestandenen Unterfällen. Vier Fehler betrafen den vom
+isolierten Launcher nicht exportierten Dockerpfad. Zwei Quellen-Race-Fixtures
+erreichten wegen einer nicht angepassten Datenbankimage-Abhängigkeit nicht den
+eigentlichen Guard. Der siebte Fehler war eine unvollständige Strukturübersicht.
+Der Launcher exportiert jetzt seinen tatsächlich aufgelösten Pfad; die Fixtures
+isolieren die Imageabhängigkeit und behalten alle Quellenänderungsassertions.
+Die kanonische Strukturzuordnung wird um die tatsächlichen neuen Dateien ergänzt.
+
+### Anwendbare Grundlagen und Nachweisgrenzen
+
+Projekt-/Quell-/Modellbindung, Rechteprüfung, Review und validierte Commands
+bleiben die bestehenden Autoritäten. Neue private Antwortfelder schaffen weder
+eine neue Fachidentität noch eine Freigabe oder Migration. Bestehende
+payloadgebundene Checkpoints speichern ausschließlich angenommene Teilantworten;
+Fehler und verbrauchte Wiederholungen liefern keinen Teilplan als Erfolg zurück.
+Audit/Progress verwenden die vorhandenen Aufrufbelege samt Seitenzähler.
+Embedding-/Suchräume werden durch diese Protokollkorrektur nicht verändert.
+
+Lokale Negativ-/Positiv- und Mock-Wire-Tests werden getrennt von nativen Läufen
+ausgewiesen. Der alte native Lauf und dessen PREPARED-Beleg bleiben Originale.
+Zwölf erfolgreiche Simulationen, vollständiger neuer Gate-PASS, exakte
+Produktivübernahme und origin/main-Push bleiben vor der Lieferung Pflicht.
+
+Der übernommene Stand besteht die kanonische lokale Nachprüfung mit 173 PASS,
+ohne FAIL/SKIP. Enthalten sind die Referenzplanung, Paging-/Kopien-Negativfälle,
+die sieben Ursachen des vorherigen negativen Vollgates, echter Backup/Restore
+und die drei tatsächlichen Datenbank-Cutover-Fehlergrenzen. Der Launcher wurde
+dabei ohne vorgegebenen Dockerpfad gestartet. Sein eigener PostgreSQL ist nach
+Exit 0 positiv abwesend. Die alten negativen Belege bleiben erhalten.
+Diese Nachprüfung ist kein neuer Vollgate-, Native- oder Produktiv-PASS.

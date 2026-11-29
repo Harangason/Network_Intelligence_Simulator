@@ -1,6 +1,8 @@
 # Changelog
 
 ## 1.2.0 – 2026-11-29
+- Die native Kommunikationsplanung liefert begrenzte Antwortpakete mit ausdrücklicher Fortsetzung. Eindeutigkeit und dieselben fachlichen Sendeparameter werden vor Übernahme geprüft; ungültige Pakete wiederholen nur ihren eigenen Schritt.
+- Der isolierte Prüfpfad übergibt den tatsächlich aufgelösten Dockerpfad; Release-Testfixtures und die Strukturübersicht sind auf die vorhandene PostgreSQL-Lieferung abgestimmt.
 - Kommunikationsidentitäten werden bereits vor Übernahme einer KI-Teilantwort geprüft. Eine Kollision korrigiert das betroffene Paket, ohne gültige vorherige Planungsstufen neu zu erzeugen.
 - Laufende Geräteplanung kann auch auf dem ersten Wizard-Schritt abgebrochen werden; Quellen und gesicherte Befunde bleiben erhalten.
 - Quellenprüfungen laden für Technikbegriffe nur Kennungen und Aliasnamen. Vollständige Katalog- und Rollenhashes werden revisionsgebunden wiederverwendet; Registrierung, Ersetzung und Snapshot sind gemeinsam gegen parallele Zwischenstände geschützt.

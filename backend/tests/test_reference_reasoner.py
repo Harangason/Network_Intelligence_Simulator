@@ -344,6 +344,23 @@ def reasoner_with_transport(monkeypatch, *, family='qwen3', truncate=False, capt
             if len({row['source_fact_id'] for row in rows}) == len(rows):
                 candidate['functions_by_fact'] = {row['source_fact_id']: native_function_choice(row) for row in rows}
                 candidate['functions'] = []
+        if 'communication_choices' in payload['format']['properties']:
+            from collections import Counter
+            # Consume each previously authored occurrence once. An additional
+            # duplicate occurrence is still returned and rejected, not erased.
+            seen = Counter((row['id'], row['producer_device_id']) for row in content['known_communication'])
+            pending = []
+            for row in candidate.get('communication', []):
+                key = (row['id'], row['producer_device_id'])
+                if seen[key]:
+                    seen[key] -= 1
+                else:
+                    pending.append(row)
+            slots = list(payload['format']['properties']['communication_choices']['properties'])
+            candidate['communication_choices'] = {slot: deepcopy(pending[index]) if index < len(pending) else None
+                                                   for index, slot in enumerate(slots)}
+            candidate['communication_complete'] = len(pending) <= len(slots)
+            candidate['communication'] = []
         native_content = (' \n' if wire_padding else '') + json.dumps(candidate) + ('\n ' if wire_padding else '')
         return httpx.Response(200, json={'message': {'content': native_content}, 'done': True, 'done_reason': 'length' if truncate else 'stop',
                                        'prompt_eval_count': 500, 'eval_count': 500})
@@ -351,6 +368,30 @@ def reasoner_with_transport(monkeypatch, *, family='qwen3', truncate=False, capt
     asyncio.run(instance.client.aclose())
     instance.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     return instance, prepared, observed
+
+
+
+def native_communication_rows(value):
+    """Expose the authored rows in either old or current test wire framing."""
+    if 'communication_choices' in value:
+        return [row for row in value['communication_choices'].values() if row is not None]
+    return value.get('communication', [])
+
+
+def replace_native_communication_rows(value, rows, *, complete=None):
+    """Encode authored mutations without dropping an invalid extra record."""
+    if 'communication_choices' in value:
+        slots = list(value['communication_choices'])
+        if len(rows) > len(slots):
+            value['communication'] = rows  # Deliberately invalid framing remains visible.
+        else:
+            value['communication_choices'] = {slot: rows[index] if index < len(rows) else None
+                                              for index, slot in enumerate(slots)}
+        if complete is not None:
+            value['communication_complete'] = complete
+    else:
+        value['communication'] = rows
+    return value
 
 
 def native_function_choice(row):
@@ -1430,8 +1471,8 @@ def test_reference_profile_replan_discards_stale_downstream_stage_outputs(monkey
                 omitted = True
                 body = response.json()
                 choice = json.loads(body['message']['content'])
-                assert choice['communication']
-                communication = choice['communication'][0]
+                assert native_communication_rows(choice)
+                communication = native_communication_rows(choice)[0]
                 communication['source_port_id'] = next(
                     port['id'] for port in context['current_candidate']['ports']
                     if port['device_id'] != communication['producer_device_id'])

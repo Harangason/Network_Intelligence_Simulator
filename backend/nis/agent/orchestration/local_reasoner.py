@@ -226,6 +226,75 @@ def _reference_inventory_closed(prepared, target, devices):
     return expected <= {row['name'] for row in selected}
 
 
+
+_REFERENCE_COMMUNICATION_SLOTS = tuple(f'message_{index}' for index in range(1, 5))
+
+
+def _reference_communication_choice_schema(definition):
+    """Narrow generated release choices using the unchanged canonical rules."""
+    from copy import deepcopy
+
+    def non_null(value):
+        result = deepcopy(value)
+        if 'anyOf' in result:
+            options = [entry for entry in result['anyOf'] if entry.get('type') != 'null']
+            assert len(options) == 1
+            result = deepcopy(options[0])
+        if result.get('default') is None:
+            result.pop('default', None)
+        return result
+
+    alternatives = []
+    for mode in ('CYCLIC', 'EVENT', 'MIXED', 'ON_REQUEST'):
+        for source in (('bus_message', 'external_application') if mode == 'ON_REQUEST' else (None,)):
+            branch = deepcopy(definition)
+            properties = branch['properties']
+            properties['transmission_mode'] = {'type': 'string', 'enum': [mode]}
+            required = [*branch.get('required', []), 'transmission_mode']
+            if mode in {'CYCLIC', 'MIXED'}:
+                properties['cycle_ms'] = non_null(properties['cycle_ms'])
+                required.append('cycle_ms')
+            if mode == 'CYCLIC':
+                properties['trigger'] = {'type': 'null'}
+            else:
+                properties['min_interval_ms'] = non_null(properties['min_interval_ms'])
+                required.append('min_interval_ms')
+            if mode in {'EVENT', 'MIXED'}:
+                properties['trigger'] = non_null(properties['trigger'])
+                required.append('trigger')
+            if source is not None:
+                properties['request_source'] = {'type': 'string', 'enum': [source]}
+                required.append('request_source')
+                if source == 'bus_message':
+                    for key in ('request_communication_id', 'response_processing_ms'):
+                        properties[key] = non_null(properties[key])
+                        required.append(key)
+                    properties['request_times_ms'] = {'type': 'null'}
+            properties['rationale']['maxLength'] = 240
+            branch['properties'] = {'transmission_mode': properties['transmission_mode'],
+                                    **{key: value for key, value in properties.items() if key != 'transmission_mode'}}
+            branch['required'] = list(dict.fromkeys(required))
+            alternatives.append(branch)
+    return {'anyOf': alternatives}
+
+
+def _reference_expand_communication_page(decoded):
+    """Decode only fixed native slots; preserve each authored ID and value."""
+    if decoded.get('communication', []) != []:
+        raise ValueError('Kommunikationsseiten liefern ausschließlich communication_choices; communication bleibt leer.')
+    choices = decoded.pop('communication_choices', None)
+    complete = decoded.pop('communication_complete', None)
+    if not isinstance(choices, dict) or set(choices) != set(_REFERENCE_COMMUNICATION_SLOTS):
+        raise ValueError('Kommunikationsseite benötigt genau die angebotenen benannten Slots; ungenutzte Slots sind null.')
+    if type(complete) is not bool:
+        raise ValueError('Kommunikationsseite benötigt eine ausdrückliche communication_complete-Entscheidung.')
+    rows = [choices[key] for key in _REFERENCE_COMMUNICATION_SLOTS if choices[key] is not None]
+    if not complete and not rows:
+        raise ValueError('Kommunikationsfortsetzung ohne neue Nachricht ist kein Fortschritt; offene Entscheidungen in unresolved benennen.')
+    decoded['communication'] = rows
+    return complete
+
+
 def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=(), port_intent=False, port_groups=False, device_ids=(), producer_ids=(), inventory_target=None, derivation_fact_ids=None, existing_devices=()):
     """Narrow the native decoder, without changing public proposal validation."""
     if inventory_target and inventory_target.get('proposed_names'):
@@ -290,6 +359,14 @@ def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=
         producer = properties['producer_device_id']
         producer['enum'] = list(producer_ids)
         communication['properties'] = {'producer_device_id': producer, **properties}
+        schema['$defs']['NisCommunicationPageItem'] = _reference_communication_choice_schema(communication)
+        schema['properties']['communication_choices'] = {'type': 'object',
+            'properties': {key: {'anyOf': [{'$ref': '#/$defs/NisCommunicationPageItem'}, {'type': 'null'}]}
+                           for key in _REFERENCE_COMMUNICATION_SLOTS},
+            'required': list(_REFERENCE_COMMUNICATION_SLOTS), 'additionalProperties': False}
+        schema['properties']['communication_complete'] = {'type': 'boolean'}
+        schema.setdefault('required', []).extend(['communication_choices', 'communication_complete'])
+        schema['properties']['communication'].update(minItems=0, maxItems=0)
     if port_groups:
         if port_intent or port_ids or not device_ids or len(set(device_ids)) != len(device_ids):
             raise ValueError('Vollständiger Anschlussbedarf benötigt eine eindeutige bestehende Teilnehmerauswahl.')
@@ -2349,7 +2426,7 @@ class LocalEngineeringReasoner:
                 if blocking:
                     raise ValueError('Ungültige Teilnehmerbindung: ' + json.dumps(blocking, ensure_ascii=False))
 
-            async def infer(stage, allowed, producer_ids=(), feedback=None, *, port_ids=(), function_ids=(), port_intent=False, port_groups=False, device_ids=(), inventory_target=None, derivation_fact_ids=None):
+            async def infer(stage, allowed, producer_ids=(), feedback=None, *, port_ids=(), function_ids=(), port_intent=False, port_groups=False, device_ids=(), inventory_target=None, derivation_fact_ids=None, communication_page=0):
                 nonlocal reference_messages, reference_prompt, reference_anchor, reference_anchors
                 inventory_stage = inventory_target is not None or derivation_fact_ids is not None
                 inventory_closed = _reference_inventory_closed(prepared, inventory_target, current['devices'])
@@ -2375,10 +2452,16 @@ class LocalEngineeringReasoner:
                 prompt = {**content, 'current_candidate': stage_candidate,
                           'registered_catalogs': stage_catalog,
                           'known_communication': [
-                              {key: row.get(key) for key in ('id', 'producer_device_id', 'consumer_device_ids', 'scope', 'source_port_id', 'consumer_port_ids', 'transmission_mode', 'request_source', 'request_communication_id', 'cycle_ms', 'min_interval_ms')}
+                              {key: row.get(key) for key in ('id', 'producer_device_id', 'consumer_device_ids', 'scope', 'source_port_id', 'consumer_port_ids', 'transmission_mode', 'request_source', 'request_communication_id', 'cycle_ms', 'min_interval_ms', 'signal_name', 'role')}
                               for row in current['communication']],
                           'validation_feedback': feedback, 'planning_stage': stage,
                           'producer_device_ids_for_this_stage': list(producer_ids),
+                          **({'communication_page': communication_page,
+                              'communication_output_slots': list(_REFERENCE_COMMUNICATION_SLOTS),
+                              'previous_communication_for_selected_producers': [
+                                  {key: value for key, value in row.items() if key != 'rationale'}
+                                  for row in current['communication'] if row['producer_device_id'] in producer_ids]}
+                             if producer_ids else {}),
                           'port_ids_for_this_stage': list(port_ids),
                           'device_ids_for_this_stage': list(device_ids),
                           'selected_port_function_context': _reference_port_function_context(
@@ -2394,6 +2477,17 @@ class LocalEngineeringReasoner:
                           'existing_inventory_for_this_stage': '/current_candidate/devices' if inventory_stage else None,
                           'instruction': ('Nur die genannten Outputfelder füllen; alle anderen Modellarrays leer. Echte offene Entscheidungen dürfen immer in unresolved stehen. '
                               + ('Inventarstufen liefern inventory_choices und inventory_complete; devices und alle anderen Modelllisten bleiben leer, echte Rückfragen bleiben in unresolved zulässig. inventory_choices enthält gemeinsam neue Geräte ODER Bindungen an vorhandene Geräte. existing_inventory_for_this_stage verweist per JSON-Pointer auf current_candidate.devices mit dem vollständigen aktuellen Bestand einschließlich vorhandener Sensoren und Aktoren. Diese bleiben auch bei anderen Quellenbefunden physisch vorhanden; niemals unter NEW erneut definieren. Bereits vollständig gebundene Teilnehmer nicht wiederholen. Die Hardwareentscheidung knapp begründen. inventory_complete bewertet ausschließlich den Bedarf der aktuell ausgewählten Quellenbefunde; spätere Hardware-, IO-, Funktions- oder Kommunikationsstufen machen diese Auswahl nicht unvollständig. Diese späteren Stufen werden unabhängig vollständig ausgeführt und sind keine offenen Fachentscheidungen in unresolved. ' if inventory_stage else '')
+                              + ('Kommunikation über die angebotenen benannten communication_choices-Slots liefern, communication bleibt []. '
+                                 'Je Slot genau eine neue Nachricht oder null; keine bestehende Nachricht wiederholen und keine ID ändern. '
+                                 'communication_complete gilt ausschließlich für die ausgewählten Sender. Wenn weitere Nachrichten fehlen, '
+                                 'false setzen; NIS fragt die nächste Seite mit sämtlichen bereits angenommenen Nachrichten und unveränderten Quellen ab. '
+                                 'Ungenutzte Slots null lassen. Eine Fortsetzung benötigt mindestens eine neue Nachricht. '
+                                 'Fehlende echte Entscheidungen weiter unresolved benennen; complete ist keine fachliche Freigabe. '
+                                 'CYCLIC benötigt einen positiven Zyklus und keinen Ereignisauslöser; EVENT und MIXED benötigen '
+                                 'einen Auslöser und positiven Mindestabstand; MIXED zusätzlich einen Zyklus. ON_REQUEST benötigt '
+                                 'Mindestabstand und tatsächliche Anfragequelle; Busantworten benötigen die Anfragenachricht und '
+                                 'Antwortverarbeitungszeit, keine unabhängigen Anfragezeitpunkte. Keine periodischen Ersatzannahmen erfinden. '
+                                 if producer_ids else '')
                               + 'Nur den ausdrücklich ausgewählten Stufenbereich vollständig liefern; vorhandene eindeutige IDs erhalten. '
                               'Jede Auswahl in rationale mit einem kurzen fachlichen Satz und höchstens 240 Zeichen begründen; '
                               'Quellenbindungen und technische Entscheidungen vollständig in ihren eigenen Feldern erhalten. '
@@ -2647,6 +2741,7 @@ class LocalEngineeringReasoner:
                         raise ValueError(error)
                     try:
                         decoded = document_response_json(raw)
+                        communication_complete = _reference_expand_communication_page(decoded) if producer_ids else None
                         native_port_groups = None
                         port_page_complete = None
                         inventory_complete = decoded.pop('inventory_complete', None) if inventory_stage else None
@@ -2707,9 +2802,31 @@ class LocalEngineeringReasoner:
                         if producer_ids and any(row['producer_device_id'] not in producer_ids for row in result['communication']):
                             raise ValueError('Die Kommunikationsstufe enthält einen nicht ausgewählten Sender.')
                         if producer_ids:
-                            from backend.nis.agent.orchestration.project_intake import _reference_unique
+                            from backend.nis.agent.orchestration.project_intake import _reference_unique, validate_reference_communication_release
                             _reference_unique([*current['communication'], *result['communication']],
                                               'id', 'Kommunikation')
+                            # An ID alone cannot make an exact repeated definition
+                            # a new page. Keep every other field, including the
+                            # authored rationale: distinct parallel exchanges must
+                            # actually explain their distinct source purpose.
+                            definitions = set()
+                            for row in [*current['communication'], *result['communication']]:
+                                definition = json.dumps({key: value for key, value in row.items() if key != 'id'},
+                                                        sort_keys=True, ensure_ascii=False)
+                                if definition in definitions:
+                                    raise ValueError('Kommunikationsfortsetzung wiederholt dieselbe vollständige Definition mit anderer ID; '
+                                                     'getrennte Nachrichten durch ihren tatsächlichen Quellzweck unterscheiden, keine Kopie umbenennen.')
+                                definitions.add(definition)
+                            limit = next(value.max_length for value in ReferenceDesignProposal.model_fields['communication'].metadata
+                                         if getattr(value, 'max_length', None) is not None)
+                            if len(current['communication']) + len(result['communication']) > limit:
+                                raise ValueError('Kommunikationsfortsetzung überschreitet die kanonische Gesamtgrenze.')
+                            for row in result['communication']:
+                                validate_reference_communication_release(row)
+                            result['communication_complete'] = communication_complete
+                            calls[-1].update(communication_complete=communication_complete,
+                                             communication_page=communication_page,
+                                             new_communication_count=len(result['communication']))
                         if device_ids and any(row['device_id'] not in device_ids
                                               for field in allowed for row in result[field]):
                             raise ValueError('Die IO-Stufe enthält Daten eines nicht ausgewählten Teilnehmers.')
@@ -2944,10 +3061,15 @@ class LocalEngineeringReasoner:
                 current['communication'] = []
                 producers = [item['id'] for item in current['devices'] if item['kind'] in {'CONTROLLER', 'GATEWAY', 'SENSOR', 'ACTUATOR'}]
                 for start in range(0, len(producers), 2):
-                    communication = await infer('Fachliche Kommunikation', {'communication'},
-                        producers[start:start + 2], feedback=feedback)
-                    for field in ('communication', 'unresolved'):
-                        current[field].extend(communication[field])
+                    page = 0
+                    while True:
+                        communication = await infer('Fachliche Kommunikation', {'communication'},
+                            producers[start:start + 2], feedback=feedback, communication_page=page)
+                        for field in ('communication', 'unresolved'):
+                            current[field].extend(communication[field])
+                        if communication['communication_complete']:
+                            break
+                        page += 1
 
             await plan_profile()
             # Ask the same native planner to repair concrete semantic failures
