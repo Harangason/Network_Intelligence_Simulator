@@ -330,7 +330,7 @@ def _reference_communication_identity_correction(known, proposed, producer_ids, 
     }
 
 
-def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=(), port_intent=False, port_groups=False, device_ids=(), producer_ids=(), inventory_target=None, derivation_fact_ids=None, existing_devices=(), owner_ids=(), existing_ports=None):
+def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=(), port_intent=False, port_groups=False, device_ids=(), producer_ids=(), inventory_target=None, derivation_fact_ids=None, existing_devices=(), owner_ids=(), existing_ports=None, existing_functions=None):
     """Narrow the native decoder, without changing public proposal validation."""
     if inventory_target and inventory_target.get('proposed_names'):
         from backend.nis.agent.orchestration.project_intake import reference_inventory_source_names
@@ -549,7 +549,24 @@ def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=
                 fields = alternative['properties']
                 alternative['properties'] = {'realization': fields['realization'], **fields}
             choices[identity] = {'anyOf': alternatives}
-        item('functional_dependencies')['properties']['producer_fact_id']['enum'] = list(function_ids)
+        dependency = item('functional_dependencies')
+        dependency['properties']['producer_fact_id']['enum'] = list(function_ids)
+        if existing_functions is not None:
+            from backend.nis.agent.orchestration.project_intake import document_system_scope
+            facts = prepared['facts']
+            if any(key not in facts or facts[key]['kind'] != 'FUNCTION' for key in function_ids):
+                raise ValueError('Funktionsstufe benötigt ursprüngliche FUNCTION-Befunde.')
+            profile_scope = tuple(document_system_scope(facts[function_ids[0]].get('source_context', [])))
+            if any(tuple(document_system_scope(facts[key].get('source_context', []))) != profile_scope for key in function_ids):
+                raise ValueError('Funktionsstufe darf keine Quellenprofile mischen.')
+            profile_functions = {key for key, fact in facts.items() if fact['kind'] == 'FUNCTION'
+                                 and tuple(document_system_scope(fact.get('source_context', []))) == profile_scope}
+            known = {row['source_fact_id'] for row in existing_functions}
+            if not known <= profile_functions:
+                raise ValueError('Bereits geplante Funktionen überschreiten das ursprüngliche Profil.')
+            dependency['properties']['consumer_fact_ids']['items']['enum'] = sorted(profile_functions)
+            if len(profile_functions) < 2:
+                schema['properties']['functional_dependencies']['maxItems'] = 0
     if inventory_target or derivation_fact_ids is not None:
         from copy import deepcopy
         from backend.nis.agent.orchestration.project_intake import document_system_scope
@@ -1059,6 +1076,74 @@ def _reference_port_source_context(devices, facts, device_ids, visible_fact_ids)
     return {'device_sources': sources,
             'requirements': {key: deepcopy(fact) for key, fact in facts.items()
                              if key in visible and fact['kind'] == 'REQUIREMENT'}}
+
+
+def _reference_scope_repair_schema(groups, device_ids, port_schema, failed_scope):
+    from copy import deepcopy
+    if not isinstance(groups, dict) or set(groups) != set(device_ids) or len(set(device_ids)) != len(device_ids):
+        raise ValueError('Scopekorrektur benötigt die ursprüngliche Teilnehmerauswahl.')
+    properties = {}
+    scope = deepcopy(port_schema['properties']['network_scope'])
+    for device_id in device_ids:
+        record = groups[device_id]
+        if not isinstance(record, dict) or set(record) != {'connections', 'rationale'}:
+            raise ValueError('Scopekorrektur benötigt den vollständigen ursprünglichen Snapshot.')
+        connections = record['connections']
+        if connections is None:
+            continue
+        if not isinstance(connections, list) or not connections:
+            raise ValueError('Scopekorrektur benötigt vorhandene Anschlussgruppen.')
+        indexed = {str(i): {'type': 'object', 'properties': {
+            'network_scope': {'anyOf': [deepcopy(scope), {'type': 'null'}]},
+            'rationale': {'type': 'string', 'minLength': 1, 'maxLength': 240}},
+            'required': ['network_scope', 'rationale'], 'additionalProperties': False}
+            for i in range(len(connections)) if connections[i].get('network_scope') == failed_scope}
+        if not indexed:
+            continue
+        properties[device_id] = {'type': 'object', 'properties': indexed,
+                                 'required': list(indexed), 'additionalProperties': False}
+    if not properties:
+        raise ValueError('Scopekorrektur benötigt mindestens eine verworfene Anschlussgruppe.')
+    return {'type': 'object', 'properties': {'scope_repairs_by_device': {
+        'type': 'object', 'properties': properties, 'required': list(properties),
+        'additionalProperties': False}}, 'required': ['scope_repairs_by_device'], 'additionalProperties': False}
+
+
+def _reference_apply_scope_repairs(groups, device_ids, repair, failed_scope):
+    from copy import deepcopy
+    if not isinstance(repair, dict) or set(repair) != {'scope_repairs_by_device'}:
+        raise ValueError('Scopekorrektur benötigt genau scope_repairs_by_device.')
+    choices = repair['scope_repairs_by_device']
+    expected = {key for key in device_ids if groups[key]['connections'] is not None
+                and any(group.get('network_scope') == failed_scope for group in groups[key]['connections'])}
+    if not isinstance(choices, dict) or set(choices) != expected:
+        raise ValueError('Scopekorrektur benötigt genau die verworfenen Teilnehmer.')
+    updated = deepcopy(groups)
+    for device_id in device_ids:
+        if device_id not in expected:
+            continue
+        original = groups[device_id]['connections']
+        values = choices[device_id]
+        target_indices = [i for i, group in enumerate(original) if group.get('network_scope') == failed_scope]
+        if not isinstance(values, dict) or set(values) != {str(i) for i in target_indices}:
+            raise ValueError('Scopekorrektur benötigt genau die verworfenen Gruppenindizes.')
+        open_reasons = []
+        for index in target_indices:
+            decision = values[str(index)]
+            if (not isinstance(decision, dict) or set(decision) != {'network_scope', 'rationale'}
+                    or not isinstance(decision['rationale'], str) or not decision['rationale'].strip()
+                    or len(decision['rationale']) > 240):
+                raise ValueError('Scopekorrektur benötigt eine begründete Auswahl ohne fremde Felder.')
+            scope = decision['network_scope']
+            if scope is None:
+                open_reasons.append(decision['rationale'])
+            elif not isinstance(scope, str) or not scope.strip():
+                raise ValueError('Scopekorrektur benötigt eine Netzsegmentidentität oder null.')
+            else:
+                updated[device_id]['connections'][index]['network_scope'] = scope
+        if open_reasons:
+            updated[device_id] = {'connections': None, 'rationale': open_reasons[0]}
+    return updated
 
 
 def _reference_decode_port_group_choices(existing_ports, choices, device_ids):
@@ -2814,6 +2899,7 @@ class LocalEngineeringReasoner:
                                  'eine Funktion oder ein Owner ersetzt keinen eigenen Anschluss. Mehrere benötigte '
                                  'Technologien und tatsächlich getrennte physische Segmente als getrennte Anschlussgruppen '
                                  'planen, nicht durch einen einzelnen beliebigen Port als erledigt betrachten. '
+                                 'network_scope bezeichnet eine Netzsegmentidentität: gleicher Wert nur bei gleichem ursprünglichem Profil und gleicher Technologie; unterschiedliche physische Segmente benötigen getrennte begründete Identitäten. Bereits akzeptierte Werte unverändert lassen; offene Entscheidungen bleiben offen. '
                                  'Zusammengesetzte Funktionen bleiben Anforderungen ihrer tatsächlichen Teilausführer; '
                                  'die Kontextansicht erzeugt weder zusätzliche Hardware noch einen neuen Funktionsowner. '
                                  'Jeder vorgegebene Teilnehmer-ID-Schlüssel hat connections und eine kurze rationale. '
@@ -2960,12 +3046,16 @@ class LocalEngineeringReasoner:
                                producer_ids=producer_ids,
                                inventory_target=inventory_target, derivation_fact_ids=derivation_fact_ids,
                                existing_devices=current['devices'] if inventory_stage or function_ids or owner_ids else (), owner_ids=owner_ids,
-                               existing_ports=current['ports'] if port_ids else None),
+                               existing_ports=current['ports'] if port_ids else None,
+                               existing_functions=current['functions'] if function_ids else None),
                             'think': False, 'stream': True, 'keep_alive': self.keep_alive,
                            'options': {'temperature': 0, 'num_predict': 8192, 'num_ctx': self.context_tokens}}
                 payload['format'], inventory_codec = _reference_compact_inventory_schema(payload['format'])
+                scope_repair_snapshot = None
+                failed_scope = None
                 for attempt in range(2):
                     communication_identity_correction = None
+                    scope_conflict = False
                     try:
                         payload['options']['num_ctx'] = await token_budget.admit(payload['messages'])
                     except ValueError:
@@ -3055,6 +3145,12 @@ class LocalEngineeringReasoner:
                         raise ValueError(error)
                     try:
                         decoded = document_response_json(raw)
+                        if scope_repair_snapshot is not None:
+                            repaired = _reference_apply_scope_repairs(scope_repair_snapshot['port_groups_by_device'], device_ids, decoded, failed_scope)
+                            calls[-1]['scope_repair_decisions'] = deepcopy(decoded['scope_repairs_by_device'])
+                            decoded = deepcopy(scope_repair_snapshot)
+                            decoded['port_groups_by_device'] = repaired
+                        original_decoded = deepcopy(decoded)
                         communication_complete = _reference_expand_communication_page(decoded) if producer_ids else None
                         native_port_groups = None
                         port_page_complete = None
@@ -3203,8 +3299,14 @@ class LocalEngineeringReasoner:
                                 for device in current['devices']}
                             port_scope_identities = {}
                             for proposed_port in [*current['ports'], *result['ports']]:
-                                port_scope_identities[proposed_port['network_scope']] = validate_reference_port_scope(
-                                    port_scope_identities, proposed_port, port_device_scopes[proposed_port['device_id']])
+                                try:
+                                    port_scope_identities[proposed_port['network_scope']] = validate_reference_port_scope(
+                                        port_scope_identities, proposed_port, port_device_scopes[proposed_port['device_id']])
+                                except ValueError as error:
+                                    if port_groups and not attempt:
+                                        scope_conflict = True
+                                        failed_scope = proposed_port['network_scope']
+                                    raise error
                         if port_ids:
                             from backend.nis.agent.orchestration.project_intake import validate_reference_port_parameters
                             merged_ports = _reference_merge_port_parameters(current['ports'], result['ports'], port_ids)
@@ -3239,10 +3341,15 @@ class LocalEngineeringReasoner:
                             # visible cycles must be corrected before communication.
                             _reference_acyclic({row['source_fact_id']: row.get('realized_by_fact_ids', [])
                                 for row in [*current['functions'], *result['functions']]}, 'Funktionsabdeckung')
-                            from backend.nis.agent.orchestration.project_intake import _validate_reference_wire
+                            from backend.nis.agent.orchestration.project_intake import _reference_unique, validate_reference_function_dependency
+                            all_functions = _reference_unique([*current['functions'], *result['functions']], 'source_fact_id', 'Funktionen')
+                            all_devices = {row['id']: row for row in current['devices']}
+                            function_scope = tuple(document_system_scope(prepared['facts'][function_ids[0]].get('source_context', [])))
+                            pending_functions = {key for key, fact in prepared['facts'].items()
+                                if fact['kind'] == 'FUNCTION' and tuple(document_system_scope(fact.get('source_context', []))) == function_scope}
                             for dependency in result['functional_dependencies']:
                                 try:
-                                    _validate_reference_wire(dependency['encoding'])
+                                    validate_reference_function_dependency(dependency, all_functions, all_devices, prepared['facts'], pending_function_ids=pending_functions)
                                 except ValueError as error:
                                     raise ValueError(f"Funktionsabhängigkeit {dependency['id']}: {error}") from error
                         if inventory_stage:
@@ -3315,7 +3422,37 @@ class LocalEngineeringReasoner:
                                 'stammen aus dem aktuellen geprüften Zwischenstand. Gesamtmengen nicht je '
                                 'Controller wiederholen. Noch ausstehende Parameter-/IO-/Kommunikationsstufen '
                                 'nicht als fehlende Quellenentscheidung melden. Tatsächlich unbelegte physische '
-                                'Anschlussentscheidungen weiterhin explizit offenlassen; keine Defaults erfinden.')
+                                'Anschlussentscheidungen weiterhin explizit offenlassen; keine Defaults erfinden. '
+                                'network_scope ist die Identität eines Netzsegments, kein allgemeiner Ortsname: '
+                                'derselbe Wert darf nur für dasselbe ursprüngliche Profil und dieselbe Technologie gelten. '
+                                'Prüfe die technology- und network_scope-Felder der abgelehnten Gruppen gegen '
+                                'bereits angenommene Ports und untereinander; akzeptierte Identitäten niemals ändern. '
+                                'Wenn eine konkrete Auslegung nicht entscheidbar ist, nutze connections=null mit Begründung.')
+                        if scope_conflict:
+                            scope_repair_snapshot = deepcopy(original_decoded)
+                            payload['format'] = _reference_scope_repair_schema(
+                                scope_repair_snapshot['port_groups_by_device'], device_ids,
+                                ReferenceDesignProposal.model_json_schema()['$defs']['ReferencePort'], failed_scope)
+                            correction += (' Nur scope_repairs_by_device beantworten: exakt die angegebenen '
+                                'Teilnehmer und Gruppenindizes, je network_scope oder null mit Begründung. '
+                                'Der verworfene Snapshot bleibt sonst vollständig unverändert. '
+                                'Eine neue Segmentkennung darf bei belegtem Verbindungskonzept als begründeter '
+                                'prüfbarer Entwurf auch ohne ursprünglichen Namen oder Pinplan vorgeschlagen werden; '
+                                'sie ist keine bestätigte Hardware-, Timing- oder Sicherheitsqualifikation. '
+                                'Ist Technologie, Topologie oder Hardwareentscheidung tatsächlich offen, null wählen.')
+                            repair_groups = scope_repair_snapshot['port_groups_by_device']
+                            readonly_groups = {owner: {str(index): {
+                                'technology': group['technology'], 'role': group['role'],
+                                'count': group['count'], 'network_scope': group['network_scope'],
+                                'repair_target': group['network_scope'] == failed_scope}
+                                for index, group in enumerate(record['connections'] or [])}
+                                for owner, record in repair_groups.items()}
+                            readonly_existing = [{key: row[key] for key in ('id', 'device_id', 'technology', 'role', 'network_scope')}
+                                for row in current['ports']]
+                            correction += ('\nnis_scope_repair_readonly=' + json.dumps({
+                                'status': 'REJECTED_UNCONFIRMED_MODEL_PROPOSAL',
+                                'failed_scope': failed_scope, 'groups': readonly_groups,
+                                'accepted_ports': readonly_existing}, ensure_ascii=False, separators=(',', ':')))
                         payload['messages'] = [*messages, {'role': 'assistant', 'content': native_content},
                                                {'role': 'user', 'content': correction}]
                 raise AssertionError('Reference inference did not return')

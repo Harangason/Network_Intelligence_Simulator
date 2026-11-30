@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.2.0 – 2026-11-30
+- Netzsegmentkorrekturen beschränken die KI-Antwort auf die betroffenen Kennungen; Technologien und Stückzahlen bleiben erhalten. Neue Namen bleiben prüfbare Entwurfsannahmen. Funktionsabhängigkeiten werden vor dem Zwischenspeichern auf echte Funktionen geprüft; gültige Vorwärtsverweise bleiben möglich.
 - Anschlussparameter, Netzbereiche und Signalkodierungen werden bereits vor dem Speichern einer KI-Teilantwort nach den bestehenden Fachregeln geprüft. Der private Decoder bildet dieselben Kodierungsregeln ab; ungültige Antworten korrigieren nur ihre betroffene Planungsstufe.
 - Bei wiederholten Nachrichtenkennungen erhält die lokale KI eine gezielte Korrekturrückmeldung: bestehende Nachrichten bleiben unverändert, doppelte neue Einträge werden weiterhin vollständig abgewiesen.
 - Wizardentwürfe behalten Gerätepläne und Fehlermeldungen bei unveränderter Dokumentquelle auch nach PostgreSQL-JSONB-Roundtrip.

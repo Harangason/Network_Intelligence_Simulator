@@ -2302,6 +2302,37 @@ def _validate_source_technology_network_counts(ports: dict, decisions: list[dict
     return findings
 
 
+def validate_reference_function_dependency(item: dict, functions: dict, devices: dict, facts: dict, *, pending_function_ids=frozenset()) -> None:
+    """Apply existing final local dependency rules without proposing or changing identities."""
+    executor = item['executor_device_id']
+    if executor not in devices or devices[executor]['kind'] == 'PHYSICAL_CONTEXT':
+        raise ValueError('Kommunikation benötigt einen realisierbaren elektronischen Teilnehmer.')
+    if devices[executor]['kind'] not in {'CONTROLLER', 'GATEWAY'}:
+        raise ValueError('Entscheidung passt nicht zur Geräteart.')
+    producer, consumers = item['producer_fact_id'], item['consumer_fact_ids']
+    if len(consumers) != len(set(consumers)) or producer in consumers:
+        raise ValueError('Funktionsabhängigkeit benötigt getrennte eindeutige Funktionspartner.')
+    for fact_id in [producer, *consumers]:
+        if fact_id not in functions:
+            if fact_id in pending_function_ids and fact_id in facts and facts[fact_id]['kind'] == 'FUNCTION':
+                continue
+            raise ValueError('Lokale Funktionsabhängigkeit benötigt bekannte atomare Funktionen.')
+        if functions[fact_id]['realization'] != 'ATOMIC':
+            raise ValueError('Lokale Funktionsabhängigkeit benötigt bekannte atomare Funktionen.')
+        if executor not in functions[fact_id]['executor_device_ids']:
+            raise ValueError('Lokale Funktionsabhängigkeit benötigt denselben tatsächlichen Ausführer.')
+    device_facts = devices[executor]['source_fact_ids']
+    if not device_facts or device_facts[0] not in facts:
+        raise ValueError('Funktionsausführer benötigt ursprüngliche Gerätequellen.')
+    expected_scope = tuple(document_system_scope(facts[device_facts[0]].get('source_context', [])))
+    for fact_id in [producer, *consumers]:
+        if fact_id not in facts:
+            raise ValueError(f'Unbekannter ursprünglicher Quellenbefund {fact_id}.')
+        if tuple(document_system_scope(facts[fact_id].get('source_context', []))) != expected_scope:
+            raise ValueError('Referenzentwurf überschreitet ursprüngliche System-/Profilgrenzen.')
+    _validate_reference_wire(item['encoding'])
+
+
 def validate_reference_port_scope(network_scopes: dict, port: dict, device_scope: tuple) -> tuple:
     """Return scope identities without mutating prior state or inventing names."""
     identity = (device_scope, port['technology'])
@@ -2659,19 +2690,8 @@ def _validate_reference_design(result: dict, prepared: dict, *, profile=None, in
                 raise ValueError('Kommunikationskodierung passt nicht zur gewählten Messgröße.')
         stamp(item, ['communication'], item['id'], producer['source_fact_ids'])
     for item in value['functional_dependencies']:
-        electronic(item['executor_device_id'], {'CONTROLLER', 'GATEWAY'})
-        producer = item['producer_fact_id']
-        consumers = item['consumer_fact_ids']
-        if len(consumers) != len(set(consumers)) or producer in consumers:
-            raise ValueError('Funktionsabhängigkeit benötigt getrennte eindeutige Funktionspartner.')
-        for fact_id in [producer, *consumers]:
-            if fact_id not in functions or functions[fact_id]['realization'] != 'ATOMIC':
-                raise ValueError('Lokale Funktionsabhängigkeit benötigt bekannte atomare Funktionen.')
-            if item['executor_device_id'] not in functions[fact_id]['executor_device_ids']:
-                raise ValueError('Lokale Funktionsabhängigkeit benötigt denselben tatsächlichen Ausführer.')
-        same_scope([producer, *consumers], scopes[item['executor_device_id']])
-        _validate_reference_wire(item['encoding'])
-        stamp(item, ['communication'], item['id'], [producer, *consumers])
+        validate_reference_function_dependency(item, functions, devices, facts)
+        stamp(item, ['communication'], item['id'], [item['producer_fact_id'], *item['consumer_fact_ids']])
     # The planner fills gaps. Omitting an unchanged old choice inherits it from
     # the original request; supplying a candidate may add missing fields but
     # cannot rewrite explicit values, vocabularies, recipients or ports.
