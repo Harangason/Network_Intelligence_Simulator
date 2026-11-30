@@ -330,7 +330,7 @@ def _reference_communication_identity_correction(known, proposed, producer_ids, 
     }
 
 
-def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=(), port_intent=False, port_groups=False, device_ids=(), producer_ids=(), inventory_target=None, derivation_fact_ids=None, existing_devices=(), owner_ids=()):
+def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=(), port_intent=False, port_groups=False, device_ids=(), producer_ids=(), inventory_target=None, derivation_fact_ids=None, existing_devices=(), owner_ids=(), existing_ports=None):
     """Narrow the native decoder, without changing public proposal validation."""
     if inventory_target and inventory_target.get('proposed_names'):
         from backend.nis.agent.orchestration.project_intake import reference_inventory_source_names
@@ -346,6 +346,36 @@ def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=
     from copy import deepcopy
     from backend.nis.agent.orchestration.project_intake import reference_model_output_schema, ReferenceDesignProposal
     schema = reference_model_output_schema(prepared)
+    # Private decoder only: preserve the public DTO while making the existing
+    # final wire contract explicit for commands, communication and dependencies.
+    from backend.nis.agent.orchestration.project_intake import REFERENCE_WIRE_SEMANTICS, REFERENCE_WIRE_DISCRETE_SEMANTICS
+    wire = deepcopy(schema['$defs']['ReferenceWireDefinition'])
+    wire['properties']['semantic'] = {
+        'type': 'object', 'properties': {
+            'semantic_type': {'type': 'string', 'enum': sorted(REFERENCE_WIRE_SEMANTICS)},
+            'meaning': {'type': 'string', 'minLength': 1, 'maxLength': 2000}},
+        'required': ['semantic_type', 'meaning'], 'additionalProperties': True}
+    # Full disjoint variants avoid relying on a native grammar merging partial
+    # anyOf properties with sibling object constraints. All values remain authored.
+    numeric_wire = deepcopy(wire)
+    numeric_wire['properties']['semantic']['properties']['semantic_type']['enum'] = ['NUMERIC']
+    for bound in ('min_value', 'max_value'):
+        numeric_wire['properties'][bound] = {'type': 'number'}
+        numeric_wire['required'] = list(dict.fromkeys([*numeric_wire['required'], bound]))
+    discrete_wire = deepcopy(wire)
+    discrete_wire['properties']['semantic']['properties']['semantic_type']['enum'] = sorted(REFERENCE_WIRE_DISCRETE_SEMANTICS)
+    discrete_wire['properties']['data'] = {'type': 'object', 'properties': {
+        'enum_values': {'type': 'object', 'minProperties': 1}},
+        'required': ['enum_values'], 'additionalProperties': True}
+    other_wire = deepcopy(wire)
+    other_wire['properties']['semantic']['properties']['semantic_type']['enum'] = sorted(
+        REFERENCE_WIRE_SEMANTICS - REFERENCE_WIRE_DISCRETE_SEMANTICS - {'NUMERIC'})
+    for variant in (numeric_wire, discrete_wire, other_wire):
+        properties = variant['properties']
+        variant['properties'] = {'semantic': properties['semantic'],
+                                 **{key: value for key, value in properties.items() if key != 'semantic'}}
+        variant['required'] = ['semantic', *[key for key in variant['required'] if key != 'semantic']]
+    schema['$defs']['ReferenceWireDefinition'] = {'anyOf': [numeric_wire, discrete_wire, other_wire]}
     for field, definition in schema['properties'].items():
         if field not in allowed and field != 'unresolved':
             definition['maxItems'] = 0
@@ -379,6 +409,29 @@ def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=
         schema['properties'][private_field] = {'type': 'object',
             'properties': {identity: deepcopy(value) for identity in identities},
             'required': list(identities), 'additionalProperties': False}
+        if private_field == 'port_parameters' and existing_ports is not None:
+            from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY
+            by_id = {row['id']: row for row in existing_ports}
+            if len(by_id) != len(existing_ports) or not set(identities) <= set(by_id):
+                raise ValueError('Die Parameterstufe benötigt eindeutige vorhandene Anschlussidentitäten.')
+            for identity in identities:
+                port = by_id[identity]
+                technology = DEFAULT_TECHNOLOGY_REGISTRY.normalize_id(port['technology'])
+                try:
+                    DEFAULT_TECHNOLOGY_REGISTRY.profile(technology)
+                except (KeyError, ValueError) as error:
+                    raise ValueError(f'Referenzanschluss {identity}: unbekannte Technologie.') from error
+                if technology != port['technology']:
+                    raise ValueError(f'Referenzanschluss {identity}: nichtkanonische Technologie.')
+                roles = DEFAULT_TECHNOLOGY_REGISTRY.parameter_roles(technology)
+                parameters = schema['properties'][private_field]['properties'][identity]['properties']['parameters']
+                any_value = parameters.get('additionalProperties', {})
+                if any_value is True:
+                    any_value = {}
+                if not isinstance(any_value, dict):
+                    raise ValueError('Das bestehende Parameterwertschema ist nicht unterstützt.')
+                parameters.update(properties={key: deepcopy(any_value) for key, role in roles.items()
+                                              if role == 'CONFIGURATION'}, additionalProperties=False)
         schema.setdefault('required', []).append(private_field)
         schema['properties'][field].update(minItems=0, maxItems=0)
 
@@ -2906,7 +2959,8 @@ class LocalEngineeringReasoner:
                                function_ids=function_ids, port_intent=port_intent, port_groups=port_groups, device_ids=device_ids,
                                producer_ids=producer_ids,
                                inventory_target=inventory_target, derivation_fact_ids=derivation_fact_ids,
-                               existing_devices=current['devices'] if inventory_stage or function_ids or owner_ids else (), owner_ids=owner_ids),
+                               existing_devices=current['devices'] if inventory_stage or function_ids or owner_ids else (), owner_ids=owner_ids,
+                               existing_ports=current['ports'] if port_ids else None),
                             'think': False, 'stream': True, 'keep_alive': self.keep_alive,
                            'options': {'temperature': 0, 'num_predict': 8192, 'num_ctx': self.context_tokens}}
                 payload['format'], inventory_codec = _reference_compact_inventory_schema(payload['format'])
@@ -3088,7 +3142,12 @@ class LocalEngineeringReasoner:
                                 raise ValueError('Kommunikationsfortsetzung überschreitet die kanonische Gesamtgrenze.')
                             endpoint_devices = {item['id']: item for item in current['devices']}
                             endpoint_ports = {item['id']: item for item in current['ports']}
+                            from backend.nis.agent.orchestration.project_intake import _validate_reference_wire
                             for row in result['communication']:
+                                try:
+                                    _validate_reference_wire(row['encoding'])
+                                except ValueError as error:
+                                    raise ValueError(f"Kommunikation {row['id']}: {error}") from error
                                 validate_reference_communication_endpoints(row, endpoint_devices, endpoint_ports)
                                 validate_reference_communication_release(row)
                             result['communication_complete'] = communication_complete
@@ -3105,6 +3164,13 @@ class LocalEngineeringReasoner:
                             field = next(iter(allowed))
                             combined_rows = [*current[field], *result[field]]
                             _reference_unique(combined_rows, 'device_id', 'Messgrößen' if field == 'measurements' else 'Stellbefehle')
+                            if field == 'commands':
+                                from backend.nis.agent.orchestration.project_intake import _validate_reference_wire
+                                for row in result['commands']:
+                                    try:
+                                        _validate_reference_wire(row['definition'])
+                                    except ValueError as error:
+                                        raise ValueError(f"Stellbefehl {row['device_id']}: {error}") from error
                             if field == 'measurements':
                                 known_measurements = {row['id'] for row in prepared['catalog']['measurements']}
                                 if any(row['measurement_id'] not in known_measurements for row in combined_rows):
@@ -3129,8 +3195,38 @@ class LocalEngineeringReasoner:
                                 raise ValueError('Portabsichten benötigen eindeutige IDs, bestehende elektronische Teilnehmer und zunächst leere parameters.')
                             if set(ids) & {row['id'] for row in current['ports']}:
                                 raise ValueError('Die Portabsicht darf keine bereits geplante Port-ID überschreiben.')
+                            from backend.nis.agent.orchestration.project_intake import validate_reference_port_scope
+                            # Use the actual original facts of each already validated device,
+                            # including shared requirements, rather than assuming a profile.
+                            port_device_scopes = {device['id']: tuple(document_system_scope(
+                                prepared['facts'][device['source_fact_ids'][0]].get('source_context', [])))
+                                for device in current['devices']}
+                            port_scope_identities = {}
+                            for proposed_port in [*current['ports'], *result['ports']]:
+                                port_scope_identities[proposed_port['network_scope']] = validate_reference_port_scope(
+                                    port_scope_identities, proposed_port, port_device_scopes[proposed_port['device_id']])
                         if port_ids:
-                            _reference_merge_port_parameters(current['ports'], result['ports'], port_ids)
+                            from backend.nis.agent.orchestration.project_intake import validate_reference_port_parameters
+                            merged_ports = _reference_merge_port_parameters(current['ports'], result['ports'], port_ids)
+                            for checked_port in merged_ports:
+                                if checked_port['id'] not in port_ids:
+                                    continue
+                                try:
+                                    port_findings, _qualification_findings = validate_reference_port_parameters(checked_port)
+                                except ValueError as error:
+                                    raise ValueError(f"Referenzanschluss {checked_port['id']} ({checked_port['technology']}): {error}") from error
+                                # Absence and unknown qualification remain explicit findings in the final validator.
+                                # Reject definite incompatible/contradictory supplied parameter values now.
+                                definite = [finding for finding in port_findings if finding['code'] in {
+                                    'REFERENCE_PORT_TECHNOLOGY_PARAMETER_NOT_APPLICABLE',
+                                    'REFERENCE_PORT_TECHNOLOGY_UNIT_MISMATCH',
+                                    'REFERENCE_PORT_TECHNOLOGY_PARAMETER_TYPE_MISMATCH',
+                                    'REFERENCE_PORT_TECHNOLOGY_RATE_MODEL_MISMATCH',
+                                    'REFERENCE_PORT_TECHNOLOGY_PARAMETER_OUT_OF_RANGE',
+                                    'REFERENCE_PORT_TECHNOLOGY_PARAMETER_CONFLICT'}]
+                                if definite:
+                                    raise ValueError(f"Referenzanschluss {checked_port['id']} ({checked_port['technology']}): "
+                                                     + '; '.join(finding['message'] for finding in definite))
                         if function_ids:
                             actual = [row['source_fact_id'] for row in result['functions']]
                             if (len(actual) != len(set(actual)) or set(actual) != set(function_ids)
@@ -3143,6 +3239,12 @@ class LocalEngineeringReasoner:
                             # visible cycles must be corrected before communication.
                             _reference_acyclic({row['source_fact_id']: row.get('realized_by_fact_ids', [])
                                 for row in [*current['functions'], *result['functions']]}, 'Funktionsabdeckung')
+                            from backend.nis.agent.orchestration.project_intake import _validate_reference_wire
+                            for dependency in result['functional_dependencies']:
+                                try:
+                                    _validate_reference_wire(dependency['encoding'])
+                                except ValueError as error:
+                                    raise ValueError(f"Funktionsabhängigkeit {dependency['id']}: {error}") from error
                         if inventory_stage:
                             result['inventory_complete'] = inventory_complete
                             calls[-1]['inventory_complete'] = inventory_complete

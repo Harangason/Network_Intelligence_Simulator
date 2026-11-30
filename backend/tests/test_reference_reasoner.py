@@ -166,6 +166,8 @@ def reasoner_with_transport(monkeypatch, *, family='qwen3', truncate=False, capt
                 claimed_ports.add(row['id'])
         for row in active['functions']:
             row['executor_device_ids'] = [mapping.get(key, key) for key in row['executor_device_ids']]
+        for row in active.get('functional_dependencies', []):
+            row['executor_device_id'] = mapping.get(row['executor_device_id'], row['executor_device_id'])
         for row in active['communication']:
             row['producer_device_id'] = mapping.get(row['producer_device_id'], row['producer_device_id'])
             row['consumer_device_ids'] = [mapping.get(key, key) for key in row['consumer_device_ids']]

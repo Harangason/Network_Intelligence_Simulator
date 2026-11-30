@@ -42,7 +42,9 @@ class CandidateTests(unittest.TestCase):
     self.assertTrue(validator.is_valid(empty))
     row={'id':'m','producer_device_id':'sensor','consumer_device_ids':['controller'],
          'source_port_id':'p-s','consumer_port_ids':['p-c'],'scope':'LOCAL_IO','signal_name':'t',
-         'encoding':{'length_bits':8,'data_type':'unsigned','unit':'C','factor':1.0,'semantic':{},'data':{}},
+         'encoding':{'length_bits':8,'data_type':'unsigned','unit':'C','factor':1.0,
+                     'min_value':0,'max_value':255,
+                     'semantic':{'semantic_type':'NUMERIC','meaning':'Authored temperature'},'data':{}},
          'transmission_mode':'CYCLIC','cycle_ms':10,'rationale':'source'}
     for n in (1,4):
         value={**empty,'communication_choices':[deepcopy(row) for _ in range(n)]}

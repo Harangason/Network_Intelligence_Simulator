@@ -2057,6 +2057,10 @@ def _reference_acyclic(graph: dict[str, list[str]], label: str) -> None:
         raise ValueError(f'{label}: zyklische Zuordnung.')
 
 
+REFERENCE_WIRE_DISCRETE_SEMANTICS = frozenset({'STATE', 'ENUM', 'BOOLEAN', 'FLAG'})
+REFERENCE_WIRE_SEMANTICS = REFERENCE_WIRE_DISCRETE_SEMANTICS | frozenset({'NUMERIC', 'COUNTER', 'RAW', 'STRING', 'BYTE_ARRAY'})
+
+
 def _validate_reference_wire(definition: dict) -> None:
     """Reuse canonical signal checks; never reinterpret physical/raw values."""
     from backend.nis.engineering.signals.signal_integrity import integrity_checks
@@ -2067,8 +2071,7 @@ def _validate_reference_wire(definition: dict) -> None:
     semantic = definition['semantic'].get('semantic_type')
     meaning = definition['semantic'].get('meaning')
     if (not isinstance(meaning, str) or not meaning.strip() or len(meaning) > 2000
-            or not isinstance(semantic, str) or semantic not in {
-            'NUMERIC', 'STATE', 'ENUM', 'BOOLEAN', 'FLAG', 'COUNTER', 'RAW', 'STRING', 'BYTE_ARRAY'}):
+            or not isinstance(semantic, str) or semantic not in REFERENCE_WIRE_SEMANTICS):
         raise ValueError('Referenzkodierung: explizite Signalbedeutung und bekannte Semantik fehlen.')
     if not definition['unit'].strip():
         raise ValueError('Referenzkodierung: Einheit fehlt.')
@@ -2098,7 +2101,7 @@ def _validate_reference_wire(definition: dict) -> None:
                 upper = 2 ** (bits - (1 if definition['data_type'] == 'signed' else 0)) - 1
                 if not math.isfinite(raw) or not lower <= raw <= upper:
                     raise ValueError('Referenzkodierung: Rohwerte außerhalb des Datentyps.')
-    elif semantic in {'STATE', 'ENUM', 'BOOLEAN', 'FLAG'}:
+    elif semantic in REFERENCE_WIRE_DISCRETE_SEMANTICS:
         if not definition['data'].get('enum_values') or bits > 64:
             raise ValueError('Referenzkodierung: diskrete Value-Domain fehlt.')
 
@@ -2297,6 +2300,54 @@ def _validate_source_technology_network_counts(ports: dict, decisions: list[dict
         else:
             raise ValueError(f'Gebundene Quellenentscheidung fordert {expected_count} getrennte {identity}-Netze; Vorschlag enthält {len(actual_scopes)}.')
     return findings
+
+
+def validate_reference_port_scope(network_scopes: dict, port: dict, device_scope: tuple) -> tuple:
+    """Return scope identities without mutating prior state or inventing names."""
+    identity = (device_scope, port['technology'])
+    previous = network_scopes.get(port['network_scope'])
+    if previous is not None and previous[:2] != identity:
+        raise ValueError(
+            f"Netzsegmentidentität darf keine Profile oder fremden Technologien zusammenführen: "
+            f"Scope {port['network_scope']!r}, Anschluss {previous[2]!r} ({previous[1]}) und "
+            f"Anschluss {port['id']!r} ({port['technology']}).")
+    return (*identity, port['id'])
+
+
+def validate_reference_port_parameters(port: dict) -> tuple[list[dict], list[dict]]:
+    """Apply the canonical technology/parameter-role rules without approving a port.
+
+    Findings remain findings and missing evidence/reference remains UNVERIFIED.
+    This detached helper performs no project mutation or qualification.
+    """
+    from copy import deepcopy
+    from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY
+    port_id = port['id']
+    findings, qualification_findings = [], []
+    identity = DEFAULT_TECHNOLOGY_REGISTRY.normalize_id(port['technology'])
+    try:
+        DEFAULT_TECHNOLOGY_REGISTRY.profile(identity)
+    except (KeyError, ValueError) as error:
+        raise ValueError('Referenzanschluss benötigt eine registrierte Technologie.') from error
+    if identity != port['technology']:
+        raise ValueError('Referenzanschluss benötigt die kanonische Technologieidentität.')
+    roles = DEFAULT_TECHNOLOGY_REGISTRY.parameter_roles(identity)
+    normalized_parameters = DEFAULT_TECHNOLOGY_REGISTRY.normalize_parameters(identity, port['parameters'])
+    for parameter in normalized_parameters:
+        if roles.get(parameter) != 'CONFIGURATION':
+            raise ValueError(f'Referenzanschluss {port_id}: {parameter} ist kein zulässiger CONFIGURATION-Wert; Das lokale Modell darf keine Hardware-, Referenz- oder Abnahmebelege erzeugen.')
+    review = DEFAULT_TECHNOLOGY_REGISTRY.validate_parameters(identity, port['parameters'])
+    for finding in review.get('findings', []):
+        parameter = finding.get('parameter')
+        if finding.get('code') == 'TECHNOLOGY_PARAMETER_MISSING' and roles.get(parameter) in {'EVIDENCE', 'REFERENCE'}:
+            qualification_findings.append({'target_ref': port_id, 'technology': identity,
+                'parameter': parameter, 'value_role': roles[parameter],
+                'qualification': 'UNVERIFIED', 'hardware_evidence': False, 'finding': deepcopy(finding)})
+            continue
+        if finding.get('severity') in {'ERROR', 'BLOCKER', 'OPEN', 'REVIEW'}:
+            findings.append({'code': 'REFERENCE_PORT_' + finding.get('code', 'REVIEW_REQUIRED'),
+                'target_ref': port_id, 'message': finding.get('message') or str(finding)})
+    return findings, qualification_findings
 
 
 def _validate_reference_design(result: dict, prepared: dict, *, profile=None, inventory_only=False, partial_inventory=False) -> dict | list[dict]:
@@ -2522,33 +2573,11 @@ def _validate_reference_design(result: dict, prepared: dict, *, profile=None, in
     network_scopes = {}
     for port_id, port in ports.items():
         device = electronic(port['device_id'])
-        network_identity = (scopes[port['device_id']], port['technology'])
-        if port['network_scope'] in network_scopes and network_scopes[port['network_scope']] != network_identity:
-            raise ValueError('Netzsegmentidentität darf keine Profile oder fremden Technologien zusammenführen.')
-        network_scopes[port['network_scope']] = network_identity
-        identity = DEFAULT_TECHNOLOGY_REGISTRY.normalize_id(port['technology'])
-        try:
-            DEFAULT_TECHNOLOGY_REGISTRY.profile(identity)
-        except (KeyError, ValueError) as error:
-            raise ValueError('Referenzanschluss benötigt eine registrierte Technologie.') from error
-        if identity != port['technology']:
-            raise ValueError('Referenzanschluss benötigt die kanonische Technologieidentität.')
-        roles = DEFAULT_TECHNOLOGY_REGISTRY.parameter_roles(identity)
-        normalized_parameters = DEFAULT_TECHNOLOGY_REGISTRY.normalize_parameters(identity, port['parameters'])
-        for parameter in normalized_parameters:
-            if roles.get(parameter) != 'CONFIGURATION':
-                raise ValueError(f'Referenzanschluss {port_id}: {parameter} ist kein zulässiger CONFIGURATION-Wert; Das lokale Modell darf keine Hardware-, Referenz- oder Abnahmebelege erzeugen.')
-        review = DEFAULT_TECHNOLOGY_REGISTRY.validate_parameters(identity, port['parameters'])
-        for finding in review.get('findings', []):
-            parameter = finding.get('parameter')
-            if finding.get('code') == 'TECHNOLOGY_PARAMETER_MISSING' and roles.get(parameter) in {'EVIDENCE', 'REFERENCE'}:
-                qualification_findings.append({'target_ref': port_id, 'technology': identity,
-                    'parameter': parameter, 'value_role': roles[parameter],
-                    'qualification': 'UNVERIFIED', 'hardware_evidence': False, 'finding': deepcopy(finding)})
-                continue
-            if finding.get('severity') in {'ERROR', 'BLOCKER', 'OPEN', 'REVIEW'}:
-                findings.append({'code': 'REFERENCE_PORT_' + finding.get('code', 'REVIEW_REQUIRED'),
-                    'target_ref': port_id, 'message': finding.get('message') or str(finding)})
+        network_scopes[port['network_scope']] = validate_reference_port_scope(
+            network_scopes, port, scopes[port['device_id']])
+        port_findings, port_qualifications = validate_reference_port_parameters(port)
+        findings.extend(port_findings)
+        qualification_findings.extend(port_qualifications)
         stamp(port, ['ports'], port_id, device['source_fact_ids'])
     for field, kind in [('measurements', 'SENSOR'), ('commands', 'ACTUATOR')]:
         for item in value[field]:

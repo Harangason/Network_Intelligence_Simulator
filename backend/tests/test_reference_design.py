@@ -1027,6 +1027,35 @@ def test_local_reference_planner_uses_decoder_projection_but_rejects_oversized_r
     # Private output is a strict concise, field-bound subset. Public response
     # validation still rejects2001 characters above; no public bound changes.
     assert prepared['reference_sources'] == {}
+    # The private decoder now also projects the existing final wire contract.
+    # Keep the complete expected projection; the public bound/schema remains the
+    # baseline below and the deliberately oversized reply must still be rejected.
+    from backend.nis.agent.orchestration.project_intake import (
+        REFERENCE_WIRE_SEMANTICS, REFERENCE_WIRE_DISCRETE_SEMANTICS)
+    public_wire = deepcopy(expected['$defs']['ReferenceWireDefinition'])
+    wire_variants = []
+    semantic_groups = (
+        {'NUMERIC'}, set(REFERENCE_WIRE_DISCRETE_SEMANTICS),
+        set(REFERENCE_WIRE_SEMANTICS) - set(REFERENCE_WIRE_DISCRETE_SEMANTICS) - {'NUMERIC'})
+    for semantics in semantic_groups:
+        variant = deepcopy(public_wire)
+        variant['properties']['semantic'] = {
+            'type': 'object', 'properties': {
+                'semantic_type': {'type': 'string', 'enum': sorted(semantics)},
+                'meaning': {'type': 'string', 'minLength': 1, 'maxLength': 2000}},
+            'required': ['semantic_type', 'meaning'], 'additionalProperties': True}
+        variant['properties'] = {'semantic': variant['properties']['semantic'],
+            **{key: value for key, value in variant['properties'].items() if key != 'semantic'}}
+        variant['required'] = ['semantic', *[key for key in variant['required'] if key != 'semantic']]
+        if semantics == {'NUMERIC'}:
+            variant['properties'].update(min_value={'type': 'number'}, max_value={'type': 'number'})
+            variant['required'] = list(dict.fromkeys([*variant['required'], 'min_value', 'max_value']))
+        elif semantics == set(REFERENCE_WIRE_DISCRETE_SEMANTICS):
+            variant['properties']['data'] = {
+                'type': 'object', 'properties': {'enum_values': {'type': 'object', 'minProperties': 1}},
+                'required': ['enum_values'], 'additionalProperties': True}
+        wire_variants.append(variant)
+    expected['$defs']['ReferenceWireDefinition'] = {'anyOf': wire_variants}
     expected['$defs']['ReferenceFinding']['properties']['code']['maxLength'] = 120
     expected['$defs']['ReferenceFinding']['properties']['message']['maxLength'] = 240
     fields_by_definition = {
