@@ -295,6 +295,41 @@ def _reference_expand_communication_page(decoded):
     return complete
 
 
+def _reference_communication_identity_correction(known, proposed, producer_ids, page):
+    """Explain rejected identities without accepting, renaming or dropping a row."""
+    from collections import Counter
+    from copy import deepcopy
+
+    proposed_ids = [row['id'] for row in proposed]
+    counts = Counter(proposed_ids)
+    collisions = [{key: deepcopy(row.get(key)) for key in ('id', 'producer_device_id', 'source_port_id')}
+                  for row in known if row['id'] in counts]
+    duplicates = [key for key, count in counts.items() if count > 1]
+    if not collisions and not duplicates:
+        return None
+    return {
+        'selected_producer_device_ids': list(producer_ids),
+        'communication_page': page,
+        'already_accepted_message_count': len(known),
+        'collisions_with_accepted_messages_read_only': collisions,
+        'duplicate_ids_in_new_page': duplicates,
+        'instruction': (
+            'Nur collisions_with_accepted_messages_read_only bezeichnet bereits angenommene '
+            'Nachrichten; diese bleiben unverändert. duplicate_ids_in_new_page bezeichnet '
+            'mehrfach ausgegebene IDs der abgelehnten neuen Seite. Kein Eintrag dieser '
+            'abgelehnten Antwort wurde übernommen. '
+            'Keine vorhandene Nachricht erneut ausgeben, ändern, umbenennen oder unter neuer ID kopieren. '
+            'Bearbeite ausschließlich noch tatsächlich fehlende neue Nachrichten der ausgewählten Sender. '
+            'Wenn deren fachlicher Bedarf mit den vorhandenen Nachrichten vollständig gedeckt ist, '
+            'liefere communication_choices=[] und communication_complete=true. '
+            'Andernfalls nur tatsächlich neue Nachrichten mit bisher unbenutzten IDs liefern; '
+            'weitere notwendige Seiten mit communication_complete=false offenhalten. '
+            'Echte fehlende Fachentscheidungen bleiben unresolved; complete ist keine Freigabe. '
+            'Vollständige Quelle, aktuelle Planung und alle bisherigen Validatoren bleiben maßgeblich.'
+        ),
+    }
+
+
 def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=(), port_intent=False, port_groups=False, device_ids=(), producer_ids=(), inventory_target=None, derivation_fact_ids=None, existing_devices=(), owner_ids=()):
     """Narrow the native decoder, without changing public proposal validation."""
     if inventory_target and inventory_target.get('proposed_names'):
@@ -2876,6 +2911,7 @@ class LocalEngineeringReasoner:
                            'options': {'temperature': 0, 'num_predict': 8192, 'num_ctx': self.context_tokens}}
                 payload['format'], inventory_codec = _reference_compact_inventory_schema(payload['format'])
                 for attempt in range(2):
+                    communication_identity_correction = None
                     try:
                         payload['options']['num_ctx'] = await token_budget.admit(payload['messages'])
                     except ValueError:
@@ -3030,6 +3066,8 @@ class LocalEngineeringReasoner:
                             from backend.nis.agent.orchestration.project_intake import (
                                 _reference_unique, validate_reference_communication_release,
                                 validate_reference_communication_endpoints)
+                            communication_identity_correction = _reference_communication_identity_correction(
+                                selected_known_communication, result['communication'], producer_ids, communication_page)
                             _reference_unique([*current['communication'], *result['communication']],
                                               'id', 'Kommunikation')
                             # An ID alone cannot make an exact repeated definition
@@ -3160,6 +3198,9 @@ class LocalEngineeringReasoner:
                             raise ValueError(f'Kein gültiger strukturierter Referenzvorschlag: {error}') from error
                         correction = (f'Abgelehnter, unbestätigter Modellinhalt; Validierungsfehler: {error}. '
                                       f'Nur für die aktuelle Phase {stage} gemäß letzter Planungsvorgabe mit nis_current_selection korrigieren; keine Quellen ändern.')
+                        if communication_identity_correction is not None:
+                            correction += '\nnis_communication_correction=' + json.dumps(
+                                communication_identity_correction, ensure_ascii=False, separators=(',', ':'))
                         if (inventory_target and inventory_target.get('proposed_names')
                                 and any(reason in str(error) for reason in ('eindeutige Namen', 'Mengenplätze'))):
                             correction += ' ' + _reference_inventory_name_correction(

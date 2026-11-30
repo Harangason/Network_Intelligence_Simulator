@@ -237,6 +237,8 @@ async function verifyArtifacts(page: Page, project: string, minimumCanonicalSign
   } : undefined };
 }
 
+type RestoredWizardExecution = { projectId: string; runId: string; requestRevision: string };
+
 type ParameterReturnScenario = {
   technology: string;
   fields: Record<string, string>;
@@ -247,10 +249,14 @@ type ParameterReturnScenario = {
 // Exercise the user's detour, including repeated saves in an existing run.
 // Reads inspect real persisted state; writes and return navigation use the UI.
 async function repeatParameterReturn(page: Page, project: string, proposalId: string,
-  scenarios: ParameterReturnScenario[], seeds = [41, 43, 42]) {
+  scenarios: ParameterReturnScenario[], seeds = [41, 43, 42]): Promise<RestoredWizardExecution> {
+  expect(scenarios.length).toBeGreaterThan(0);
+  expect(seeds.length).toBeGreaterThan(0);
   const before = await readProject(page, project, '/api/engineering/workflow?view=summary');
+  expect(before.project_id).toBe(project);
   const identity = before.context.agent_execution;
   expect(identity.run_id).toBeTruthy();
+  expect(identity.request_revision).toBeTruthy();
   const nodeIds = (await allObjects(page, project, 'hardware-nodes')).map(item => item.id).sort();
   const starts: unknown[] = [];
   const trackStarts = (request: import('playwright/test').Request) => {
@@ -406,16 +412,17 @@ async function repeatParameterReturn(page: Page, project: string, proposalId: st
     page.off('request', trackStarts);
     await test.info().attach('repeated-parameter-return', {body: JSON.stringify(evidence), contentType: 'application/json'});
   }
+  return { projectId: project, runId: identity.run_id, requestRevision: identity.request_revision };
 }
 
 async function completeThroughWizard(page: Page, project: string, restart: boolean, expectedHardware: string[] = [], crashSimulation = false,
   expectedSignals?: Record<string, unknown>, afterFirstModelApplied?: () => Promise<void>, stopOnEvidenceBlock = false,
-  beforeProposalReview?: (proposalId: string, proposalType: string) => Promise<void | 'STOP_AFTER_REVIEW'>) {
+  beforeProposalReview?: (proposalId: string, proposalType: string) => Promise<void | 'STOP_AFTER_REVIEW' | RestoredWizardExecution>) {
   let reviewCount = 0;
   let runId: string | undefined;
   const reviewed = new Set<string>();
   let restartedJobId: string | undefined;
-  let restoredExecution: { projectId: string; runId: string; requestRevision: string } | undefined;
+  let restoredExecution: RestoredWizardExecution | undefined;
   const reopenWizardForSameExecution = async (before: any) => {
     expect(before.project_id).toBe(project);
     const expected = before.context.agent_execution;
@@ -590,6 +597,18 @@ async function completeThroughWizard(page: Page, project: string, restart: boole
       // exercised but is not applied and this is not nine-stage completion.
       return { runId, reviewed: [...reviewed], restartedJobId,
         reviewOnly: { proposalId, proposalType: candidate.data.proposal_type } };
+    }
+    if (reviewAction && typeof reviewAction === 'object') {
+      // Parameter navigation reloads the document too. Bind its verified
+      // identity before approval so the later passive resume is explicit.
+      expect(reviewAction.projectId).toBe(project);
+      expect(reviewAction.runId).toBe(execution.run_id);
+      expect(reviewAction.requestRevision).toBe(execution.request_revision);
+      const restored = await readProject(page, project, '/api/engineering/workflow?view=summary');
+      expect(restored.project_id).toBe(reviewAction.projectId);
+      expect(restored.context.agent_execution?.run_id).toBe(reviewAction.runId);
+      expect(restored.context.agent_execution?.request_revision).toBe(reviewAction.requestRevision);
+      restoredExecution = reviewAction;
     }
     const applyResponse = page.waitForResponse(response => response.url().includes(`/proposals/${proposalId}/approve-apply`) && response.request().method() === 'POST', { timeout: 180_000 });
     const approval = dialog.getByRole('button', { name: /^(Freigeben, übernehmen & fortfahren|Übernehmen & fortfahren)$/ });
@@ -908,8 +927,9 @@ test('exact confirmed 50/250/250 request completes through real wizard review @l
       // leaves the existing proposal VALIDATED instead of making it OUTDATED.
       const reviewSeed = proposalType === 'WIZARD_ENGINEERING_MODEL' ? 41
         : proposalType === 'WIZARD_ROUTING' ? 43 : 42;
-      await repeatParameterReturn(page, project, proposalId, largeParameterScenarios(), [reviewSeed]);
+      const restored = await repeatParameterReturn(page, project, proposalId, largeParameterScenarios(), [reviewSeed]);
       parameterReturnReviews.push(proposalType);
+      return restored;
     });
   expect(parameterReturnReviews).toEqual(['WIZARD_ENGINEERING_MODEL', 'WIZARD_ROUTING', 'WIZARD_NETWORK_TOPOLOGY']);
   expect(continuity.runId).toBe(runId);
@@ -1051,11 +1071,9 @@ test('reviewable functional TX/RX OFF survives request reload and canonical mode
   const selected = txrx.getByRole('switch', { name: 'MotorDrehmomentIst → Getriebesteuerung', exact: true });
   await expect(selected).toBeChecked(); await selected.uncheck();
   const startRequest = page.waitForRequest(request => request.url().endsWith('/api/agent/chat') && request.method() === 'POST' && request.postDataJSON()?.wizard_command?.action === 'START');
-  for (let step = 0; step < 10; step++) {
-    const button = dialog.locator('.eng-agent-questionnaire-head').getByRole('button');
-    await expect(button).toBeEnabled(); const label = await button.innerText(); await button.click();
-    if (label === 'Auftrag starten') break;
-  }
+  // Leave the reviewed equipment step through the shared explicit prestart
+  // review. Do not infer a successful START from a racing button label.
+  await startReviewedIntake(dialog);
   const context = (await startRequest).postDataJSON().wizard_command.wizard_context;
   const submitted = context.system_cluster_assignments.flatMap((cluster: any) => cluster.functional_routes ?? []);
   const off = submitted.find((route: any) => route.source === 'Motorsteuerung' && route.target === 'Getriebesteuerung');

@@ -1,6 +1,7 @@
 # Changelog
 
-## 1.2.0 – 2026-11-29
+## 1.2.0 – 2026-11-30
+- Bei wiederholten Nachrichtenkennungen erhält die lokale KI eine gezielte Korrekturrückmeldung: bestehende Nachrichten bleiben unverändert, doppelte neue Einträge werden weiterhin vollständig abgewiesen.
 - Wizardentwürfe behalten Gerätepläne und Fehlermeldungen bei unveränderter Dokumentquelle auch nach PostgreSQL-JSONB-Roundtrip.
 - Anschlussentscheidungen bleiben je ausgewähltem Teilnehmer gebunden; offene Entscheidungen und nachfolgende Arbeitsschritte werden getrennt behandelt.
 - Offene Sensor-/Aktor-Zuordnungen werden nach vollständiger Geräte- und Funktionsplanung vor den Anschlüssen ausdrücklich vorgeschlagen; bestätigte Zuordnungen bleiben geschützt.
