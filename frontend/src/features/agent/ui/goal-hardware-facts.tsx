@@ -1,6 +1,8 @@
 "use client";
+import { readActiveProjectId } from '@/features/settings/lib/user-settings';
+import { requestReviewSession, fetchReviewMutation, createReviewLeaseSlot } from '@/features/agent/lib/review-session';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { publishEngineeringModelChanged } from '@/features/engineering/lib/engineering-events';
 import styles from './goal-hardware-facts.module.css';
 
@@ -21,6 +23,13 @@ function numbers(text: string) {
 }
 
 function FactForm({ inventory, hardware, technology, projectId, workloadId, onSaved }: { inventory: Inventory; hardware: Hardware; technology: string; projectId: string; workloadId: string; onSaved: () => void }) {
+  const reviewKey = JSON.stringify([projectId, workloadId, hardware.id, technology, inventory.model_revision]);
+  const reviewLife = useRef(createReviewLeaseSlot(reviewKey));
+  useLayoutEffect(() => {
+    const dispose = reviewLife.current.mount(reviewKey);
+    setBusy(false); setError(''); setConfirmed(false);
+    return dispose;
+  }, [reviewKey]);
   const matches = (value: string) => normalize(value) === normalize(technology);
   const capabilities = hardware.capabilities.filter(c => matches(c.technology));
   const existing = capabilities[0];
@@ -38,6 +47,8 @@ function FactForm({ inventory, hardware, technology, projectId, workloadId, onSa
   const [error, setError] = useState('');
   const reservedIds = new Set(hardware.controllers.map(c => c.id));
   async function save() {
+    const lease = reviewLife.current.capture();
+    const isCurrent = () => reviewLife.current.isCurrent(lease, reviewKey) && readActiveProjectId() === projectId;
     setBusy(true); setError('');
     try {
       const rates = numbers(bitrates);
@@ -48,15 +59,17 @@ function FactForm({ inventory, hardware, technology, projectId, workloadId, onSa
         controllers: controllers.map(c => ({...c.value, max_channels: Number(c.max), active_channels: numbers(c.reserved)})),
         assignments: assignments.map(a => ({...a, channel_index: Number(a.channel_index)})),
       };
-      const session = await fetch('/api/engineering/agent/review-session', {cache: 'no-store'}).then(r => r.json());
-      const response = await fetch(`/api/engineering/agent/execution-goals/${encodeURIComponent(workloadId)}/hardware-facts`, {
+      const session = await requestReviewSession().then(r => r.json());
+      if (!isCurrent()) return;
+      const response = await fetchReviewMutation(`/api/engineering/agent/execution-goals/${encodeURIComponent(workloadId)}/hardware-facts`, {
         method: 'POST', headers: {'Content-Type': 'application/json', 'X-Project-ID': projectId, 'X-Human-Review': 'confirmed', 'X-Review-CSRF': session.csrf_token}, body: JSON.stringify(body),
-      });
+      }, { isCurrent: isCurrent });
       const result = await response.json();
+      if (!isCurrent()) return;
       if (!response.ok || !result.success) throw new Error(result.error ?? result.findings?.[0]?.message ?? 'Hardwaredaten konnten nicht gespeichert werden.');
       publishEngineeringModelChanged({resource: 'hardware-nodes', id: hardware.id, name: hardware.name}); onSaved();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Speichern fehlgeschlagen.'); }
-    finally { setBusy(false); }
+    } catch (cause) { if (isCurrent()) setError(cause instanceof Error ? cause.message : 'Speichern fehlgeschlagen.'); }
+    finally { if (isCurrent()) setBusy(false); }
   }
   return <form className={styles.form} onSubmit={event => { event.preventDefault(); void save(); }}>
     <p>Bestätige die tatsächliche Ausstattung von <strong>{hardware.name}</strong>. Vorhandene Netze und Anschlüsse bleiben erhalten. Die Anschlussstrategie wird anschließend neu geprüft.</p>

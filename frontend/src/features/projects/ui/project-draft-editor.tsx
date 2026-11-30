@@ -1,4 +1,5 @@
 "use client";
+import { requestReviewSession, fetchReviewMutation } from '@/features/agent/lib/review-session';
 
 import { useEffect, useRef, useState } from 'react';
 import { readActiveProjectId, readUserSettings, writeUserSettings, withProjectParam } from '@/features/settings/lib/user-settings';
@@ -68,14 +69,14 @@ export function ProjectDraftEditor({ projectId, draftId, onProposal, onStateChan
       };
       const signature = JSON.stringify(data);
       if (pending.current?.signature !== signature) pending.current = { signature, operation: operationId() };
-      const sessionResponse = await fetch('/api/engineering/agent/review-session', { cache: 'no-store' });
+      const sessionResponse = await requestReviewSession();
       if (!sessionResponse.ok) throw new Error('Bearbeitungssitzung konnte nicht geöffnet werden.');
       const session = await sessionResponse.json();
       if (epoch.current !== requestEpoch || readActiveProjectId() !== projectId) return;
-      const response = await fetch(url, { method: 'POST', headers: {
+      const response = await fetchReviewMutation(url, { method: 'POST', headers: {
         'Content-Type': 'application/json', 'X-Project-ID': projectId,
         'X-Human-Review': 'confirmed', 'X-Review-CSRF': session.csrf_token,
-      }, body: JSON.stringify({ ...data, operation_id: pending.current.operation }) });
+      }, body: JSON.stringify({ ...data, operation_id: pending.current.operation }) }, { isCurrent: () => epoch.current === requestEpoch && readActiveProjectId() === projectId });
       const result = await response.json();
       if (epoch.current !== requestEpoch || readActiveProjectId() !== projectId) return;
       if (result.status === 'CONFLICT') {
@@ -100,11 +101,11 @@ export function ProjectDraftEditor({ projectId, draftId, onProposal, onStateChan
     setBusy(true); setError(''); setSaved('');
     try {
       if (readActiveProjectId() !== projectId) throw new Error('Das aktive Projekt wurde gewechselt.');
-      const session = await fetch('/api/engineering/agent/review-session', { cache: 'no-store' }).then(response => response.json());
+      const session = await requestReviewSession().then(response => response.json());
       if (epoch.current !== requestEpoch || readActiveProjectId() !== projectId) return;
-      const response = await fetch(url + '/plan', { method: 'POST', headers: { 'Content-Type': 'application/json',
+      const response = await fetchReviewMutation(url + '/plan', { method: 'POST', headers: { 'Content-Type': 'application/json',
         'X-Project-ID': projectId, 'X-Human-Review': 'confirmed', 'X-Review-CSRF': session.csrf_token },
-        body: JSON.stringify({ draft_id: draft.draft_id, revision: draft.revision }) });
+        body: JSON.stringify({ draft_id: draft.draft_id, revision: draft.revision }) }, { isCurrent: () => epoch.current === requestEpoch && readActiveProjectId() === projectId });
       const result = await response.json();
       if (epoch.current !== requestEpoch || readActiveProjectId() !== projectId) return;
       if (!response.ok || !result.success) throw new Error(result.findings?.[0]?.message ?? 'Modellvorschlag konnte nicht erstellt werden.');
@@ -127,15 +128,15 @@ export function ProjectDraftEditor({ projectId, draftId, onProposal, onStateChan
     try {
       if (readActiveProjectId() !== projectId) throw new Error('Das aktive Projekt wurde gewechselt.');
       confirmOperation.current ??= operationId();
-      const sessionResponse = await fetch('/api/engineering/agent/review-session', { cache: 'no-store' });
+      const sessionResponse = await requestReviewSession();
       if (!sessionResponse.ok) throw new Error('Bestätigungssitzung konnte nicht geöffnet werden.');
       const session = await sessionResponse.json();
       if (epoch.current !== requestEpoch || readActiveProjectId() !== projectId) return;
-      const response = await fetch(url + '/confirm-model', { method: 'POST', headers: {
+      const response = await fetchReviewMutation(url + '/confirm-model', { method: 'POST', headers: {
         'Content-Type': 'application/json', 'X-Project-ID': projectId,
         'X-Human-Review': 'confirmed', 'X-Review-CSRF': session.csrf_token,
       }, body: JSON.stringify({ draft_id: draft.draft_id, revision: draft.revision,
-        operation_id: confirmOperation.current }) });
+        operation_id: confirmOperation.current }) }, { isCurrent: () => epoch.current === requestEpoch && readActiveProjectId() === projectId });
       const result = await response.json();
       if (epoch.current !== requestEpoch || readActiveProjectId() !== projectId) return;
       if (!response.ok || !result.success || result.data?.status !== 'MODEL_CONFIRMED'
@@ -157,11 +158,11 @@ export function ProjectDraftEditor({ projectId, draftId, onProposal, onStateChan
       const signature = JSON.stringify({ createProject: data });
       if (pending.current?.signature !== signature) pending.current = { signature, operation: operationId() };
       const operation = pending.current.operation;
-      const session = await fetch('/api/engineering/agent/review-session', { cache: 'no-store' }).then(response => response.json());
+      const session = await requestReviewSession().then(response => response.json());
       if (epoch.current !== requestEpoch || readActiveProjectId() !== projectId) return;
-      const response = await fetch(url + '/create-project', { method: 'POST', headers: { 'Content-Type': 'application/json',
+      const response = await fetchReviewMutation(url + '/create-project', { method: 'POST', headers: { 'Content-Type': 'application/json',
         'X-Project-ID': projectId, 'X-Human-Review': 'confirmed', 'X-Review-CSRF': session.csrf_token },
-        body: JSON.stringify({ ...data, operation_id: operation }) });
+        body: JSON.stringify({ ...data, operation_id: operation }) }, { isCurrent: () => epoch.current === requestEpoch && readActiveProjectId() === projectId });
       const result = await response.json();
       if (epoch.current !== requestEpoch || readActiveProjectId() !== projectId) return;
       if (!response.ok || !result.success || !result.data.receipt?.accepted) throw new Error(result.findings?.[0]?.message ?? 'Projektanlage nicht bestätigt.');

@@ -1,3 +1,4 @@
+import { requestReviewSession } from './review-session.ts';
 import { readIntakeDraft, saveIntakeDraft } from './project-intake.ts';
 
 export type WizardResume = { phase: 'intake' | 'execution'; mode: 'full' | 'can'; step?: number; status: string };
@@ -118,9 +119,7 @@ export class WizardIntakeStore<T> {
     try {
       const send = async () => {
         if (!this.csrf) {
-          const session = await fetch('/api/engineering/agent/review-session', {
-            headers: { 'X-Project-ID': this.project }, cache: 'no-store', signal: AbortSignal.timeout(15000),
-          });
+          const session = await requestReviewSession({ signal: AbortSignal.timeout(15000) });
           const value = await session.json();
           if (!session.ok || typeof value.csrf_token !== 'string' || !value.csrf_token)
             throw new Error('Die Projektsitzung ist nicht verfügbar.');

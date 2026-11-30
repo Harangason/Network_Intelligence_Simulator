@@ -1,6 +1,9 @@
 # Changelog
 
 ## 1.2.0 – 2026-11-30
+
+- Die Quellenanalyse im Wizard startet erst nach ausdrücklicher Übernahme. Optionale Geräte- und Kommunikationsmengen lassen sich schon in Schritt 1 eingeben und im Projekt wiederaufnehmen.
+- Ergänzungen im Wizard bleiben auch während automatischer Speicherung zuverlässig erhalten. Review-Aktionen teilen ihre Sitzung; Abbruch und Projektwechsel verhindern verspätete Wiederholungen.
 - Netzsegmentkorrekturen beschränken die KI-Antwort auf die betroffenen Kennungen; Technologien und Stückzahlen bleiben erhalten. Neue Namen bleiben prüfbare Entwurfsannahmen. Funktionsabhängigkeiten werden vor dem Zwischenspeichern auf echte Funktionen geprüft; gültige Vorwärtsverweise bleiben möglich.
 - Anschlussparameter, Netzbereiche und Signalkodierungen werden bereits vor dem Speichern einer KI-Teilantwort nach den bestehenden Fachregeln geprüft. Der private Decoder bildet dieselben Kodierungsregeln ab; ungültige Antworten korrigieren nur ihre betroffene Planungsstufe.
 - Bei wiederholten Nachrichtenkennungen erhält die lokale KI eine gezielte Korrekturrückmeldung: bestehende Nachrichten bleiben unverändert, doppelte neue Einträge werden weiterhin vollständig abgewiesen.

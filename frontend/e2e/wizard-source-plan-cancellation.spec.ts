@@ -45,6 +45,7 @@ test('original-source planning is cancellable on its initiating wizard step @doc
     await projectName.fill('Allgemeine Quellenplanung mit Abbruch');
     const description = dialog.getByLabel('Projektbeschreibung', { exact: true });
     await description.fill(source);
+    await dialog.getByRole('button', { name: 'Quelle übernehmen und analysieren', exact: true }).click();
     await dialog.getByRole('button', { name: '4', exact: true }).click();
     await page.clock.runFor(700);
     await expect(dialog.getByText('Geprüfte neutrale Mengen und Funktionen', { exact: true })).toBeVisible();
@@ -54,6 +55,8 @@ test('original-source planning is cancellable on its initiating wizard step @doc
     await dialog.getByRole('button', { name: '1', exact: true }).click();
     await dialog.getByLabel('Weitere Hinweise', { exact: true }).focus();
     await page.clock.runFor(700);
+    expect(plans).toBe(0);
+    await dialog.getByRole('button', { name: 'Geräteplan aus Quelle erstellen', exact: true }).click();
     await expect.poll(() => plans).toBe(1);
     await expect(dialog.getByRole('button', { name: '1', exact: true })).toHaveClass(/active/);
     const optional = dialog.getByRole('region', { name: 'Optionale Ergänzungen zur Quelle' });

@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { readActiveProjectId } from '@/features/settings/lib/user-settings';
+import { requestReviewSession, fetchReviewMutation, createReviewLeaseSlot, createReviewBusySlot } from '@/features/agent/lib/review-session';
+
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { reconcileQuestionSelection } from '@/features/agent/lib/question-selection';
 import type { EngineeringAgentEvent, EngineeringProposal } from "@/features/agent/lib/engineering-agent";
 import { publishEngineeringModelChanged } from "@/features/engineering/lib/engineering-events";
@@ -58,6 +61,18 @@ function Value({ value, references = {} }: { value: unknown; references?: Record
 
 function ProposalReview({ initial, projectId, wizardReview = false, onProposalChange, onReviewBusyChange }: { initial: EngineeringProposal; projectId: string; wizardReview?: boolean; onProposalChange?: (proposal: EngineeringProposal) => void; onReviewBusyChange?: (busy: boolean) => void }) {
   const [proposal, setProposal] = useState(initial);
+  const reviewKey = JSON.stringify([projectId, initial.proposal_id, proposal.proposal_id, proposal.revision]);
+  const reviewLife = useRef(createReviewLeaseSlot(reviewKey));
+  const reviewBusyOwner = useRef(createReviewBusySlot());
+  useLayoutEffect(() => {
+    const dispose = reviewLife.current.mount(reviewKey);
+    const mounted = reviewLife.current.capture();
+    setBusy(false); setError('');
+    return () => {
+      if (reviewBusyOwner.current.release(mounted)) onReviewBusyChange?.(false);
+      dispose();
+    };
+  }, [reviewKey]);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -91,15 +106,20 @@ function ProposalReview({ initial, projectId, wizardReview = false, onProposalCh
   }, [base, projectId, busy, proposal.revision, loaded, wizardReview]);
   async function action(kind: "approve" | "approveApply" | "reject" | "apply" | "validate" | "revise") {
     if (!loaded || !hasCompleteProposal(proposal) || busy) return;
+    const lease = reviewLife.current.capture();
+    const isCurrent = () => reviewLife.current.isCurrent(lease, reviewKey) && readActiveProjectId() === projectId;
+    reviewBusyOwner.current.claim(lease);
     setBusy(true); onReviewBusyChange?.(true); setError("");
     try {
-      const session = await fetch("/api/engineering/agent/review-session", { cache: "no-store" });
+      const session = await requestReviewSession();
       if (!session.ok) throw new Error("Review-Sitzung konnte nicht geöffnet werden.");
       const { csrf_token } = await session.json();
+      if (!isCurrent()) return;
       if (kind === "apply" || kind === "approveApply") {
         const persisted = kind === "approveApply"
-          ? await approveAndApplyWizardProposal(proposal, projectId, csrf_token)
-          : await applyReviewedProposal(proposal, projectId, csrf_token);
+          ? await approveAndApplyWizardProposal(proposal, projectId, csrf_token, isCurrent)
+          : await applyReviewedProposal(proposal, projectId, csrf_token, isCurrent);
+        if (!isCurrent()) return;
         setProposal(persisted);
         onProposalChange?.(persisted);
         setEditing(false);
@@ -111,12 +131,13 @@ function ProposalReview({ initial, projectId, wizardReview = false, onProposalCh
         return;
       }
       const actionPath = kind === "validate" || kind === "revise" ? kind : "review";
-      const response = await fetch(`${base}/${actionPath}`, {
+      const response = await fetchReviewMutation(`${base}/${actionPath}`, {
         method: "POST", headers: { "Content-Type": "application/json", "X-Project-ID": projectId,
           "X-Review-CSRF": csrf_token, "X-Human-Review": "confirmed" },
         body: JSON.stringify({ decision: kind, revision: proposal.revision, ...(kind === 'revise' ? { names, rationale } : {}) }),
-      });
+      }, { isCurrent: isCurrent });
       const result = await response.json();
+      if (!isCurrent()) return;
       if (!response.ok || !result.success) throw new Error(result.error ?? result.findings?.[0]?.message ?? "Aktion fehlgeschlagen.");
       const updated = { ...proposal, ...result.data };
       setProposal(updated); onProposalChange?.(updated);
@@ -126,8 +147,8 @@ function ProposalReview({ initial, projectId, wizardReview = false, onProposalCh
         window.dispatchEvent(new Event("engineering:write-completed"));
         publishEngineeringModelChanged({ resource: "hardware-nodes", id: proposal.proposal_id, name: "Engineering-Vorschlag" });
       }
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Aktion fehlgeschlagen."); }
-    finally { setBusy(false); onReviewBusyChange?.(false); }
+    } catch (cause) { if (isCurrent()) setError(cause instanceof Error ? cause.message : "Aktion fehlgeschlagen."); }
+    finally { if (isCurrent() && reviewBusyOwner.current.release(lease)) { setBusy(false); onReviewBusyChange?.(false); } }
   }
   const complete = loaded && hasCompleteProposal(proposal);
   const review = proposalChangePage(complete ? proposal : { ...proposal, changes: [] }, page);
@@ -272,20 +293,31 @@ function FindingDecision({ event, projectId, onAnswer }: { event: EngineeringAge
     void refresh(); const timer = window.setInterval(refresh, 10000);
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [event.id, projectId]);
+  const reviewKey = JSON.stringify([projectId, event.id]);
+  const reviewLife = useRef(createReviewLeaseSlot(reviewKey));
+  useLayoutEffect(() => {
+    const dispose = reviewLife.current.mount(reviewKey);
+    setBusy(false); setError('');
+    return dispose;
+  }, [reviewKey]);
   async function save() {
+    const lease = reviewLife.current.capture();
+    const isCurrent = () => reviewLife.current.isCurrent(lease, reviewKey) && readActiveProjectId() === projectId;
     setBusy(true); setError('');
     try {
-      const session = await fetch('/api/engineering/agent/review-session', { cache: 'no-store' }).then(r => r.json());
-      const response = await fetch(`/api/engineering/agent/findings/${encodeURIComponent(event.id ?? '')}/decision`, {
+      const session = await requestReviewSession().then(r => r.json());
+      if (!isCurrent()) return;
+      const response = await fetchReviewMutation(`/api/engineering/agent/findings/${encodeURIComponent(event.id ?? '')}/decision`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Project-ID': projectId, 'X-Human-Review': 'confirmed', 'X-Review-CSRF': session.csrf_token },
         body: JSON.stringify({ decision: choice, rationale, review_on_change: review }),
-      });
+      }, { isCurrent: isCurrent });
       const result = await response.json();
+      if (!isCurrent()) return;
       if (!response.ok || !result.success) throw new Error(result.findings?.[0]?.message ?? 'Entscheidung konnte nicht gespeichert werden.');
       setStatus(result.data.status);
       if (choice === 'MITIGATE' && event.id) onAnswer?.({type:'FINDING_ACTION', finding_id:event.id});
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Speichern fehlgeschlagen.'); }
-    finally { setBusy(false); }
+    } catch (cause) { if (isCurrent()) setError(cause instanceof Error ? cause.message : 'Speichern fehlgeschlagen.'); }
+    finally { if (isCurrent()) setBusy(false); }
   }
   const states: Record<string, string> = { MITIGATE: 'Abhilfe angefordert', ACCEPTED_RISK: 'Risiko akzeptiert', DEFERRED: 'Zurückgestellt', NEEDS_REVIEW: 'Modell geändert · erneute Prüfung erforderlich' };
   return <LazyDetails title={`Entscheidung: ${states[status] ?? status}`}>{() => <div>

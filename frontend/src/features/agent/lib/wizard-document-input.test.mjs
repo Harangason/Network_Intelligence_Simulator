@@ -38,67 +38,12 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 
-test('source planning waits for blur and cancels its pending timer when the input refocuses', () => {
+test('source analysis and planning have no automatic timer', () => {
   const component = readFileSync(new URL('../ui/agent-chat-core.tsx', import.meta.url), 'utf8');
-  const timerCall = "const timer = window.setTimeout(() => { void referenceAction(false, 'REAL_PROJECT'); }, 700);";
-  const timer = component.indexOf(timerCall);
-  const effect = component.lastIndexOf('  useEffect(() => {', timer);
-  const end = component.indexOf('  }, [', timer);
-  const dependencyEnd = component.indexOf(']);', end);
-  assert.ok(timer > 0 && effect > 0 && end > timer && dependencyEnd > end);
-  assert.match(component.slice(end, dependencyEnd), /documentInputFocused/);
-  const body = component.slice(effect + '  useEffect(() => {'.length, end);
-  const timers = new Map();
-  const cleared = [];
-  const actions = [];
-  let nextId = 0;
-  const referenceInput = { project: 'project-a', mode: 'full', originalSource: 'Neutral source',
-    equipment: { facts: [{ id: 'f1', details: { a: 1, b: 2 } }] }, parts: ['', [], '', false, {}, {}, 'general', [], ''] };
-  const base = {
-    resumePassive: false, passiveSourceAutomationBlocked: false,
-    phase: 'questionnaire', documentInputFocused: false, activeDocumentEquipment: { facts: [] }, referenceExample: false,
-    plannedEquipment: { sourcePlanningRequired: true }, effectiveBusy: false, communicationSystemReady: true,
-    domainMismatch: false, domainMismatchAccepted: false, currentReference: null,
-    sourcePlanAttemptRef: { current: null }, referenceSignature: referenceInputSignature(referenceInput),
-    referenceInput, referenceSignatureMatches,
-    referenceAction: (...args) => actions.push(args),
-    window: { setTimeout(fn, ms) { const id = ++nextId; timers.set(id, { fn, ms }); return id; },
-      clearTimeout(id) { cleared.push(id); timers.delete(id); } },
-  };
-  const runEffect = values => vm.runInNewContext(`(()=>{${body}
-})()`, { ...base, ...values });
-  assert.equal(runEffect({ resumePassive: true, passiveSourceAutomationBlocked: true }), undefined);
-  assert.equal(timers.size, 0, 'opening a saved draft never starts source planning');
-  assert.equal(runEffect({ documentInputFocused: true }), undefined);
-  assert.equal(timers.size, 0);
-  const reorderedInput = { ...referenceInput, equipment: { facts: [{ details: { b: 2, a: 1 }, id: 'f1' }] } };
-  const storedAttempt = { signature: referenceInputSignature(reorderedInput), project: referenceInput.project, mode: referenceInput.mode };
-  assert.equal(runEffect({ sourcePlanAttemptRef: { current: storedAttempt } }), undefined);
-  assert.equal(timers.size, 0, 'an equivalent saved attempt must not schedule a duplicate plan');
-  const changedInput = { ...referenceInput, originalSource: 'Neutral source with changed requirement' };
-  assert.equal(runEffect({ sourcePlanAttemptRef: { current: storedAttempt }, referenceInput: changedInput, documentInputFocused: true }), undefined);
-  assert.equal(timers.size, 0, 'a changed source must still wait for blur');
-  const changedCleanup = runEffect({ sourcePlanAttemptRef: { current: storedAttempt }, referenceInput: changedInput, documentInputFocused: false });
-  assert.equal(timers.size, 1, 'a changed source can schedule after blur');
-  changedCleanup();
-  assert.equal(timers.size, 0);
-  cleared.length = 0;
-  const firstCleanup = runEffect({ documentInputFocused: false });
-  assert.equal(timers.size, 1);
-  const pendingId = [...timers.keys()][0];
-  assert.equal(timers.get(pendingId).ms, 700);
-  firstCleanup(); // React cleanup before the focus-state rerender.
-  assert.deepEqual(cleared, [pendingId]);
-  assert.equal(timers.size, 0);
-  assert.equal(runEffect({ documentInputFocused: true }), undefined);
-  assert.equal(timers.size, 0);
-  const blurCleanup = runEffect({ documentInputFocused: false });
-  assert.equal(timers.size, 1);
-  const [blurId] = timers.keys();
-  timers.get(blurId).fn();
-  assert.deepEqual(actions, [[false, 'REAL_PROJECT']]);
-  blurCleanup();
-  assert.equal(timers.size, 0);
+  assert.doesNotMatch(component, /setTimeout\(\(\) => \{ void reviewDocumentWithQwen\(\);/);
+  assert.doesNotMatch(component, /setTimeout\(\(\) => \{ void referenceAction\(false/);
+  assert.match(component, /Quelle übernehmen und analysieren/);
+  assert.match(component, /Geräteplan aus Quelle erstellen/);
 });
 
 test('restored source intent is limited to a changed canonical source in the same project and mode', () => {
@@ -124,41 +69,14 @@ test('primary attachment add/remove changes canonical source while references an
   assert.equal(documentRequestSource('Erzeuge ein Testsystem.', ['Sensorliste.txt: Sensor T1']), baseline.source,
     'notes and reference-only changes do not alter the canonical primary source');
 });
-test('automatic document analysis stays passive until a restored source is explicitly changed and blurred', () => {
+test('file selection does not call extraction before explicit action', () => {
   const component = readFileSync(new URL('../ui/agent-chat-core.tsx', import.meta.url), 'utf8');
-  const timerCall = 'const timer = window.setTimeout(() => { void reviewDocumentWithQwen(); }, 700);';
-  const timer = component.indexOf(timerCall);
-  const effect = component.lastIndexOf('  useEffect(() => {', timer);
-  const end = component.indexOf('  }, [', timer);
-  const dependencyEnd = component.indexOf(']);', end);
-  assert.ok(timer > 0 && effect > 0 && end > timer && dependencyEnd > end);
-  const body = component.slice(effect + '  useEffect(() => {'.length, end);
-  assert.match(body, /passiveSourceAutomationBlocked/);
-  assert.match(component, /if \(resumePassive \|\| !needsAutomaticRecovery/);
-  assert.match(component, /if \(resumePassive \|\| !key \|\| agentPending/);
-  const timers = new Map();
-  const calls = [];
-  let nextId = 0;
-  const base = {
-    phase: 'questionnaire', documentInputFocused: false, documentAnalysisRequired: true, taskReady: true,
-    taskAttachmentError: '', effectiveBusy: false, currentDocumentProposal: null, activeDocumentEquipment: null,
-    documentAttemptRef: { current: null }, documentAttemptKey: 'project-a:changed-source',
-    reviewDocumentWithQwen: (...args) => calls.push(args),
-    window: { setTimeout(fn, ms) { const id = ++nextId; timers.set(id, { fn, ms }); return id; }, clearTimeout(id) { timers.delete(id); } },
-  };
-  const runEffect = values => vm.runInNewContext(`(()=>{${body}
-})()`, { ...base, ...values });
-  runEffect({ passiveSourceAutomationBlocked: true });
-  assert.equal(timers.size, 0, 'restored source cannot start analysis without changed-source intent');
-  runEffect({ passiveSourceAutomationBlocked: false, documentInputFocused: true });
-  assert.equal(timers.size, 0, 'editing focus waits for blur');
-  const cleanup = runEffect({ passiveSourceAutomationBlocked: false, documentInputFocused: false });
-  assert.equal(timers.size, 1);
-  const [id] = timers.keys();
-  assert.equal(timers.get(id).ms, 700);
-  timers.get(id).fn();
-  assert.deepEqual(calls, [[]]);
-  cleanup();
+  const start = component.indexOf('<label className="agent-file-drop">');
+  const end = component.indexOf('</label>', start);
+  const input = component.slice(start, end);
+  assert.match(input, /setPendingTaskFiles/);
+  assert.doesNotMatch(input, /handleTaskFiles\(/);
+  assert.match(component, /Ausgewählte Dateien einlesen/);
 });
 test('the project description input records only the explicit current source edit', () => {
   const component = readFileSync(new URL('../ui/agent-chat-core.tsx', import.meta.url), 'utf8');
@@ -199,6 +117,8 @@ test('analysis and planning function bodies never release restored execution pau
   assert.doesNotMatch(analysisSource, /setResumePassive/);
   let pauseCalls = 0;
   const analysisContext = { documentIntakeBusy: true, setResumePassive() { pauseCalls += 1; } };
+  analysisContext.requestReviewSession = ({ signal } = {}) => analysisContext.fetch('/api/engineering/agent/review-session', { cache: 'no-store', signal });
+  analysisContext.fetchReviewMutation = (url, init) => analysisContext.fetch(url, init);
   const analysis = vm.runInNewContext(`(${compile(analysisSource)})`, analysisContext);
   await analysis();
   assert.equal(pauseCalls, 0);
@@ -253,6 +173,8 @@ test('analysis, planning and acceptance function bodies reach their real transpo
     setDocumentIntake: value => analysisState.proposal.push(value),
     setResumePassive: () => { throw new Error('analysis must not release passive execution'); },
   };
+  analysisContext.requestReviewSession = ({ signal } = {}) => analysisContext.fetch('/api/engineering/agent/review-session', { cache: 'no-store', signal });
+  analysisContext.fetchReviewMutation = (url, init) => analysisContext.fetch(url, init);
   const analysis = vm.runInNewContext(`(${compile(analysisSource)})`, analysisContext);
   await analysis();
   assert.deepEqual(analysisCalls.map(call => call.url), [
@@ -298,6 +220,8 @@ test('analysis, planning and acceptance function bodies reach their real transpo
       setReferenceProgress() {}, setReferenceDesign: value => state.design.push(value),
       setResumePassive: () => { throw new Error('reference work must not release passive execution'); },
     };
+    context.requestReviewSession = ({ signal } = {}) => context.fetch('/api/engineering/agent/review-session', { cache: 'no-store', signal });
+    context.fetchReviewMutation = (url, init) => context.fetch(url, init);
     const action = vm.runInNewContext(`(${compile(planSource)})`, context);
     await action(accept, 'REAL_PROJECT');
     assert.equal(context.restoredIntakeFailures.current.documentError, 'keep');
@@ -323,4 +247,32 @@ test('analysis, planning and acceptance function bodies reach their real transpo
   };
   await runReference({ accept: false, currentReference: null });
   await runReference({ accept: true, currentReference: { design_id: 'design-a', revision: 3, request_sha256: 'b'.repeat(64) } });
+});
+
+
+test('optional basis counts retain explicit zero, leave blanks unknown and bind only current registered rows', () => {
+  const component=readFileSync(new URL('../ui/agent-chat-core.tsx',import.meta.url),'utf8');
+  const start=component.indexOf('  function confirmBasisCountsForSource()');
+  const end=component.indexOf('  function renderEquipmentCountInputs',start);
+  assert.ok(start>0&&end>start);
+  const compiled=ts.transpileModule(component.slice(start,end),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+  for(const invalid of [null,'-1','1.5','1001']) {
+    const writes=[],errors=[];
+    const values=invalid===null ? {gateways:'0',sensors:'3',actuators:''} : {sensors:invalid};
+    const context={
+      equipmentEdits:{source:'old source',values},
+      communicationSystemEdits:{source:'old source',values:{registered:'2',not_current:'4'}},
+      communicationSystemRows:[{id:'registered'}],
+      equipmentReviewSource:'current full source',
+      communicationSystemSource:'current source and industry',
+      setEquipmentEdits:value=>writes.push(['devices',JSON.parse(JSON.stringify(value))]),
+      setCommunicationSystemEdits:value=>writes.push(['networks',JSON.parse(JSON.stringify(value))]),
+      setDocumentIntakeError:value=>errors.push(value),
+    };
+    const accepted=vm.runInNewContext(compiled+';confirmBasisCountsForSource()',context);
+    if(invalid!==null){assert.equal(accepted,false);assert.deepEqual(writes,[]);assert.equal(errors.length,1);continue;}
+    assert.equal(accepted,true);assert.deepEqual(errors,[]);
+    assert.deepEqual(writes,[['devices',{source:'current full source',values:{gateways:'0',sensors:'3'}}],
+      ['networks',{source:'current source and industry',values:{registered:'2'}}]]);
+  }
 });

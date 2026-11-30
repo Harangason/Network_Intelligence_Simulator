@@ -19,6 +19,8 @@ test(`raw sample ${sourceName} retains the complete review UI without inventing 
     name: sourceName, mimeType: 'text/plain',
     buffer: readFileSync(new URL('./fixtures/document-preview-example.txt', import.meta.url)),
   });
+  await dialog.getByRole('button', { name: 'Ausgewählte Dateien einlesen', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Quelle übernehmen und analysieren', exact: true }).click();
   await expect(dialog.getByText(/vollständig gelesen \(11\.578 Zeichen\)/)).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Dokument erneut prüfen', exact: true })).toBeEnabled();
   await dialog.getByRole('button', { name: '4', exact: true }).click();
@@ -111,6 +113,8 @@ test('document network failure retains the complete attachment and permits only 
   await dialog.locator('fieldset.agent-project-name-step input[type=file]').setInputFiles({
     name: 'vollstaendige-pruefquelle.md', mimeType: 'text/markdown', buffer: Buffer.from(source),
   });
+  await dialog.getByRole('button', { name: 'Ausgewählte Dateien einlesen', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Quelle übernehmen und analysieren', exact: true }).click();
   await expect(dialog.getByText(/vollständig gelesen \(419\.634 Zeichen\)/)).toBeVisible();
   const error = dialog.locator('fieldset.agent-project-name-step').getByRole('alert');
   await expect(error).toContainText('Verbindung zur lokalen Dokumentauswertung wurde unterbrochen');
@@ -221,6 +225,8 @@ test('document intake preserves complete requirements and reports unresolved sco
   await dialog.locator('#engineering-project-name').fill('Dokumentaufnahme Fahrzeug');
   await dialog.locator('fieldset.agent-project-name-step input[type=file]').setInputFiles(
     fileURLToPath(new URL('./fixtures/document-intake-vehicle.txt', import.meta.url)));
+  await dialog.getByRole('button', { name: 'Ausgewählte Dateien einlesen', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Quelle übernehmen und analysieren', exact: true }).click();
   await expect(dialog.getByRole('button', { name: 'Dokument erneut prüfen', exact: true })).toBeEnabled();
   await expect(dialog.getByText(/vollständig gelesen \(19\.088 Zeichen\)/)).toBeVisible();
   await dialog.getByRole('button', { name: '4', exact: true }).click();
@@ -242,6 +248,8 @@ test('document scope answers enter inventory without hiding unanswered sensor ty
   await dialog.locator('#engineering-project-name').fill('Dokument-Rückfragen');
   await dialog.locator('fieldset.agent-project-name-step input[type=file]').setInputFiles(
     fileURLToPath(new URL('./fixtures/document-intake-vehicle.txt', import.meta.url)));
+  await dialog.getByRole('button', { name: 'Ausgewählte Dateien einlesen', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Quelle übernehmen und analysieren', exact: true }).click();
   await expect(dialog.getByRole('button', { name: 'Dokument erneut prüfen', exact: true })).toBeEnabled();
   await dialog.getByRole('button', { name: '4', exact: true }).click();
   await dialog.getByRole('spinbutton', { name: 'Anzahl Kamera', exact: true }).fill('2');
@@ -277,6 +285,7 @@ test('typed document handoff retains source facts and asks for a function host @
   await dialog.locator('#engineering-project-name').fill('Typed document contract');
   const description = dialog.getByPlaceholder('Was soll dieses Projekt leisten?');
   await description.fill(source);
+  await dialog.getByRole('button', { name: 'Quelle übernehmen und analysieren', exact: true }).click();
   await dialog.getByRole('button', { name: '4', exact: true }).click();
   await expect(dialog.getByRole('region', { name: 'Funktionen zuordnen' })).toHaveCount(0);
   await expect(dialog.getByText('Controlled handoff contract')).toBeVisible();
@@ -301,7 +310,7 @@ test('typed document handoff retains source facts and asks for a function host @
   await expectIntakeStartReady(dialog, false);
 });
 
-test('source totals automatically reach a reviewable plan and named I/O clusters @document-contract', async ({ page }) => {
+test('source totals reach a reviewable plan through explicit actions and retain named I/O clusters @document-contract', async ({ page }) => {
   // Controlled UI lifecycle only: neither native inference, durable acceptance nor simulation evidence.
   const source = '# Quellenanforderungen\n2 Controller\n2 Sensoren\n2 Aktoren\n1 Gateway\nMotorregelung\nKarosseriesteuerung';
   const facts = [
@@ -351,6 +360,7 @@ test('source totals automatically reach a reviewable plan and named I/O clusters
   const dialog = page.getByRole('dialog', {name:'Engineering-Auftrag erstellen'});
   await dialog.locator('#engineering-project-name').fill('Quellenplan-Cluster');
   await dialog.getByPlaceholder('Was soll dieses Projekt leisten?').fill(source);
+  await dialog.getByRole('button', { name: 'Quelle übernehmen und analysieren', exact: true }).click();
   await dialog.getByRole('button', {name:'4',exact:true}).click();
   await expect(dialog.getByText('Geprüfte Mengen und Funktionen', {exact:true})).toBeVisible();
   expect(analyses).toBe(1);
@@ -359,6 +369,7 @@ test('source totals automatically reach a reviewable plan and named I/O clusters
   const mismatch = dialog.getByRole('button', {name:'Custom / Proprietary bewusst beibehalten',exact:true});
   if (await mismatch.count()) await mismatch.click();
   const planning = dialog.getByRole('region', {name:'Geräteplan aus Originalquelle',exact:true});
+  await planning.getByRole('button', {name:'Geräteplan aus Quelle erstellen',exact:true}).click();
   await expect(planning.getByText(/Geräteplan zur Prüfung/)).toBeVisible();
   expect(plans).toBe(1); expect(accepts).toBe(0);
   await expect(dialog.getByRole('region', {name:'Funktionen zuordnen',exact:true})).toHaveCount(0);
@@ -380,6 +391,13 @@ test('source totals automatically reach a reviewable plan and named I/O clusters
   await dialog.getByRole('button', {name:'1',exact:true}).click();
   await dialog.getByRole('button', {name:'4',exact:true}).click();
   await expect(planning.getByText(/Geräteplan übernommen/)).toBeVisible();
+  expect([analyses,plans,accepts]).toEqual([1,1,1]);
+  await expect(dialog.getByText('Entwurf im Projekt gesichert.', {exact:true})).toBeVisible();
+  await page.reload();
+  const restored=page.getByRole('dialog',{name:'Engineering-Auftrag erstellen'});
+  await expect(restored.getByText(/Gespeicherten Wizard wiederhergestellt/)).toBeVisible();
+  await expect(restored.getByRole('region',{name:'Geräteplan aus Originalquelle',exact:true}).getByText(/Geräteplan übernommen/)).toBeVisible();
+  await page.waitForTimeout(1100);
   expect([analyses,plans,accepts]).toEqual([1,1,1]);
 });
 
@@ -408,6 +426,7 @@ test('Gateway is a selectable function host without becoming another ECU @docume
   const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
   await dialog.locator('#engineering-project-name').fill('Gateway host contract');
   await dialog.getByPlaceholder('Was soll dieses Projekt leisten?').fill(source);
+  await dialog.getByRole('button', { name: 'Quelle übernehmen und analysieren', exact: true }).click();
   await dialog.getByRole('button', { name: '4', exact: true }).click();
   await expect(dialog.getByText('Gateway host contract', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Geprüfte Dokumentangaben übernehmen', exact: true }).click();
@@ -526,6 +545,7 @@ test('questionnaire navigation remains available while automatic document review
   const description = dialog.getByRole('textbox', { name: 'Projektbeschreibung', exact: true });
   await description.fill(source);
   await dialog.getByRole('textbox', { name: 'Weitere Hinweise', exact: true }).fill('Manuelle Angaben bleiben getrennt von der Quellenprüfung.');
+  await dialog.getByRole('button', { name: 'Quelle übernehmen und analysieren', exact: true }).click();
   await intakeStarted;
   const equipmentStep = dialog.getByTitle('Geräteumfang', { exact: true });
   try {
@@ -965,6 +985,7 @@ Klima 1 s`;
     await dialog.getByTitle('Projektname', { exact: true }).click();
     await dialog.locator('#engineering-project-name').fill('Inventar S09-A');
     await dialog.getByRole('textbox', { name: 'Projektbeschreibung', exact: true }).fill(input);
+    await dialog.getByRole('button', { name: 'Quelle übernehmen und analysieren', exact: true }).click();
     await dialog.getByTitle('Geräteumfang', { exact: true }).click();
 
     const labels = { sensors: 'Sensoren', actuators: 'Aktoren', ecus: 'Controller', gateways: 'Gateways' };
@@ -1063,6 +1084,7 @@ test('source planning timer respects task focus after accepted source findings @
   const description = dialog.getByLabel('Projektbeschreibung', { exact: true });
   const notes = dialog.getByLabel('Weitere Hinweise', { exact: true });
   await description.fill(source);
+  await dialog.getByRole('button', { name: 'Quelle übernehmen und analysieren', exact: true }).click();
   await dialog.getByRole('button', { name: '4', exact: true }).click();
   await expect(dialog.getByTitle('Geräteumfang', { exact: true })).toHaveClass(/active/);
   await expect(dialog.getByRole('group', { name: 'Geräteumfang prüfen', exact: true })).toBeVisible();
@@ -1097,6 +1119,9 @@ test('source planning timer respects task focus after accepted source findings @
   await page.clock.runFor(699);
   expect(plans).toHaveLength(0);
   await page.clock.runFor(1);
+  expect(plans).toHaveLength(0);
+  await dialog.getByTitle('Geräteumfang', { exact: true }).click();
+  await sourcePlan.getByRole('button', { name: 'Geräteplan aus Quelle erstellen', exact: true }).click();
   await expect.poll(() => plans.length).toBe(1);
   expect(plans[0].mode).toBe('REAL_PROJECT');
   expect(plans[0].prompt).toContain(source);

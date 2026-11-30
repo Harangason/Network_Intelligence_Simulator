@@ -155,8 +155,7 @@ Kommunikationssysteme und Systemcluster werden nicht durch einen Hinweis ersetzt
 Fehlende geprüfte Befunde erscheinen als offene Zustände, nicht als erfundene
 Teilnehmer. Die vorhandene Dokumentauswertung, Quellenübernahme und
 Referenzplanung sind auch direkt in diesem Schritt bedienbar. START bleibt bis
-zur vollständigen Prüfung gesperrt. Der automatische Analysestart folgt der unten
-beschriebenen aktuellen Nutzerentscheidung.
+zur vollständigen Prüfung gesperrt. Die Analyse startet ausschließlich nach ausdrücklicher Quellenübernahme.
 
 Vollständiger Quelltext und ausdrücklich genannte Sollzahlen/Technologien bleiben
 erhalten. Geprüfte Dokumentbefunde und angenommene Referenzentwürfe verwenden ihre
@@ -192,19 +191,19 @@ REAL_PROJECT bei; der Entwurf ersetzt weder Modell-Review/Apply noch Preflight,
 Simulation oder deren Nachweise. EXAMPLE_PROJECT bleibt ein gesonderter expliziter
 Planungsmodus und darf aus Quellenwörtern nicht automatisch aktiviert werden.
 
-### Automatische Quellenanalyse und funktionale Cluster (17.11.2026)
+### Ausdrückliche Quellenanalyse und funktionale Cluster (30.11.2026)
 
-Nach dem vollständigen Einlesen einer Quelldatei oder dem Beenden der Eingabe
-eines mehrzeiligen Quelltexts startet die lokale Dokumentanalyse automatisch.
-Kurze strukturierte Aufträge behalten ihre deterministische Auswertung. Pro
-aktueller Quelle wird ein Versuch gestartet; Fehler und Abbruch führen zu einer
-sichtbaren Meldung und einer ausdrücklichen Wiederholungsaktion. Navigation
-startet keinen zweiten Versuch. Quellen- oder Projektwechsel brechen alte
+Die modellgestützte Dokumentanalyse startet erst nach „Quelle übernehmen und
+analysieren“. Schreiben, Einfügen, Fokuswechsel und Dateiauswahl starten keinen
+solchen Auftrag. Das Einlesen ausgewählter Dateien ist eine eigene ausdrückliche
+Aktion; bei Bildern kann es lokale Bildauswertung auslösen. Kurze strukturierte
+Aufträge verwenden „Quelle übernehmen“ ohne unnötigen Modellaufruf. Fehler und
+Abbruch bleiben sichtbar; Navigation startet keinen zweiten Versuch. Quellen- oder Projektwechsel brechen alte
 Anfragen ab; verspätete Antworten werden verworfen.
 
 Nach Übernahme geprüfter Mengenbefunde arbeitet der vorhandene REAL_PROJECT-
-Planer fehlende konkrete Teilnehmer und Zuordnungen automatisch aus, sobald
-Industrie und Kommunikationsvorgaben geklärt sind. Mengen wie „100 Sensoren“
+Planer fehlende konkrete Teilnehmer und Zuordnungen erst nach ausdrücklicher
+Anforderung aus, sobald Industrie und Kommunikationsvorgaben geklärt sind. Mengen wie „100 Sensoren“
 bleiben Sollumfang; daraus entstehen keine nummerierten Ersatzidentitäten.
 Der Geräteplan wird weiterhin ausdrücklich geprüft und übernommen. Danach
 verwenden die vorhandenen Systemcluster dessen benannte Teilnehmer, Funktionen
@@ -225,3 +224,15 @@ PDF-Seiten ohne lesbaren Text werden im Wizard lokal gerendert und mit dem
 konfigurierten Bildmodell als prüfpflichtige Transkription gelesen. Textseiten
 behalten ihren Text und jede Seite ihre Nummer. Benötigen mehr als acht Seiten
 Bildauswertung, fordert der Wizard zum Aufteilen der Datei auf.
+
+
+### Optionale Mengenbasis in Schritt 1 (30.11.2026)
+
+Geräte- und Kommunikationsmengen sind bereits unter der Projektbeschreibung als
+optionale Nutzerangaben editierbar. Sie verwenden dieselben vorhandenen
+equipmentEdits/communicationSystemEdits und denselben versionierten Projektentwurf
+wie die spätere Geräteprüfung. Leere Eingaben bleiben offen, eine ausdrücklich
+angegebene Null bleibt Null. Mengen erzeugen keine Geräte, Funktionen oder Cluster.
+Nach Quellenänderung bleiben bisherige Mengen als noch ungebundene Basis sichtbar;
+erst die ausdrückliche Quellenübernahme bindet sie an die aktuelle Quelle. Spätere
+Quellenbefunde und konkrete Geräte müssen weiterhin abgeglichen werden.

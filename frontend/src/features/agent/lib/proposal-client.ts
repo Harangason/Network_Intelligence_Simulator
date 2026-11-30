@@ -1,3 +1,4 @@
+import { fetchReviewMutation } from './review-session.ts';
 import type { EngineeringProposal } from "./engineering-agent";
 
 type ProposalStatus = Partial<EngineeringProposal> & Pick<EngineeringProposal, "proposal_id" | "revision" | "status">;
@@ -100,15 +101,15 @@ async function restoreKnownWizardStatus(
 
 /** A lost response does not imply a lost commit. Read back, never repeat the POST. */
 export async function applyReviewedProposal(
-  proposal: EngineeringProposal, projectId: string, csrfToken: string,
+  proposal: EngineeringProposal, projectId: string, csrfToken: string, isCurrent: () => boolean = () => false,
 ): Promise<EngineeringProposal> {
   try {
-    const result = await readResult(await fetch(
+    const result = await readResult(await fetchReviewMutation(
       `/api/engineering/agent/proposals/${encodeURIComponent(proposal.proposal_id)}/apply?view=status`,
       { method: "POST", headers: { "Content-Type": "application/json", "X-Project-ID": projectId,
         "X-Review-CSRF": csrfToken, "X-Human-Review": "confirmed" },
         body: JSON.stringify({ revision: proposal.revision }) },
-    ));
+    { isCurrent }));
     if (result.status !== 'APPLIED') throw new Error('Der Vorschlag wurde nicht übernommen. Projektwerte wurden geändert; bitte erneut prüfen und die aktuelle Fassung freigeben.');
     return { ...proposal, ...result, canonical_count: result.canonical_ids?.length ?? proposal.canonical_count };
   } catch (cause) {
@@ -124,15 +125,15 @@ export async function applyReviewedProposal(
 
 /** One explicit wizard review performs both governed transitions atomically. */
 export async function approveAndApplyWizardProposal(
-  proposal: EngineeringProposal, projectId: string, csrfToken: string,
+  proposal: EngineeringProposal, projectId: string, csrfToken: string, isCurrent: () => boolean = () => false,
 ): Promise<EngineeringProposal> {
   try {
-    const result = await readResult(await fetch(
+    const result = await readResult(await fetchReviewMutation(
       `/api/engineering/agent/proposals/${encodeURIComponent(proposal.proposal_id)}/approve-apply?view=status`,
       { method: "POST", headers: { "Content-Type": "application/json", "X-Project-ID": projectId,
         "X-Review-CSRF": csrfToken, "X-Human-Review": "confirmed" },
         body: JSON.stringify({ revision: proposal.revision }) },
-    ));
+    { isCurrent }));
     if (result.status !== 'APPLIED') throw new Error('Der Vorschlag wurde nicht übernommen. Projektwerte wurden geändert; bitte erneut prüfen und die aktuelle Fassung freigeben.');
     return { ...proposal, ...result, canonical_count: result.canonical_ids?.length ?? proposal.canonical_count };
   } catch (cause) {

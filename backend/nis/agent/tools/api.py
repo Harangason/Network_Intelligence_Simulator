@@ -9,6 +9,7 @@ import json
 import os
 from queue import Queue, Empty
 import secrets
+import re
 import threading
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -207,7 +208,9 @@ def wizard_source_attachment():
 
 @agent_api.get("/review-session")
 def review_session():
-    token = secrets.token_urlsafe(32)
+    token = request.cookies.get(COOKIE, '')
+    if re.fullmatch(r'[A-Za-z0-9_-]{43}', token) is None:
+        token = secrets.token_urlsafe(32)
     response = jsonify({"csrf_token": token})
     response.set_cookie(COOKIE,token,httponly=True,samesite="Strict",secure=request.is_secure,path="/api/engineering/agent",max_age=1800)
     response.headers["Cache-Control"] = "no-store"

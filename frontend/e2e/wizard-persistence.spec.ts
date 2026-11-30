@@ -67,8 +67,8 @@ test('unfinished wizard resumes from gallery and a clean browser after app resta
     expect(saved.artifact_checks.engineering_model.counts.hardware_nodes).toBe(0);
     await restored.getByRole('button', { name: 'Wizard schließen', exact: true }).click();
 
-    // Keep a full analysis-eligible source focused while the normal server
-    // WizardIntake draft saves. No analysis response or model output is mocked.
+    // Editing and optional counts never start analysis, including after blur.
+    // No analysis response or model output is mocked.
     const nativeName = 'Gesicherter Quellen-Wizard ' + randomUUID().slice(0, 8);
     const nativeSourcePath = new URL('./fixtures/document-intake-vehicle.txt', import.meta.url);
     const nativeSource = readFileSync(fileURLToPath(nativeSourcePath), 'utf8');
@@ -111,7 +111,9 @@ test('unfinished wizard resumes from gallery and a clean browser after app resta
       const state = result.data?.state;
       return { status: response.status(), success: result.success, projectName: state?.projectName ?? '',
         sourceSha256: typeof state?.taskText === 'string' ? hashText(state.taskText) : '',
-        step: state?.step ?? -1, error: state?.documentIntakeError ?? '' };
+        step: state?.step ?? -1, error: state?.documentIntakeError ?? '',
+        sensors: state?.equipmentEdits?.values?.sensors ?? '',
+        networks: state?.communicationSystemEdits?.values ?? {} };
     };
 
     await fresh.goto('/projects');
@@ -123,20 +125,29 @@ test('unfinished wizard resumes from gallery and a clean browser after app resta
     await nativeDialog.locator('#engineering-project-name').fill(nativeName);
     const initialEvents: ProtectedPost[] = [];
     await attachProtectedPostMonitor(fresh, initialEvents);
+    const basis = nativeDialog.getByRole('region', { name: 'Optionale Basisangaben zum Umfang', exact: true });
+    await basis.getByRole('spinbutton', { name: 'Sensoren: Basisanzahl', exact: true }).fill('101');
     const description = nativeDialog.getByLabel('Projektbeschreibung', { exact: true });
     await description.focus();
     await description.fill(nativeSourceInput);
     await expect(description).toBeFocused();
+    await expect(basis.getByRole('spinbutton', { name: 'Sensoren: Basisanzahl', exact: true })).toHaveValue('101');
+    const basisNetworkRow = basis.getByRole('table', { name: 'Kommunikationssysteme als Basisangabe', exact: true }).locator('tbody tr').first();
+    const basisNetworkId = await basisNetworkRow.getAttribute('data-communication-system-id');
+    expect(basisNetworkId).toBeTruthy();
+    await basisNetworkRow.getByRole('spinbutton').fill('4');
+    await nativeDialog.getByLabel('Weitere Hinweise', { exact: true }).fill('Basisangaben bleiben ausdrückliche Nutzerangaben.');
+    await fresh.waitForTimeout(1100);
+    expect(initialEvents).toEqual([]);
     await expect(nativeDialog.locator('label[for="engineering-project-name"] small[aria-live="polite"]'))
       .toContainText('Projektname im Projektkontext übernommen.');
     await expect(nativeDialog.getByText('Entwurf im Projekt gesichert.', { exact: true })).toBeVisible();
     expect(initialEvents).toEqual([]);
     await expect.poll(() => readServerDraft(fresh)).toEqual({
       status: 200, success: true, projectName: nativeName, sourceSha256: nativeSourceSha256, step: 0, error: '',
+      sensors: '101', networks: { [basisNetworkId!]: '4' },
     });
-    expect(await description.evaluate(element => element === document.activeElement)).toBe(true);
-    // Close directly while the source textarea remains focused. Do not blur or
-    // navigate the wizard, which would release its ordinary 700 ms analyzer.
+    // Normal blur and autosave above must remain passive until confirmation.
     await fresh.close();
 
     const galleryEvents: ProtectedPost[] = [];
@@ -153,6 +164,8 @@ test('unfinished wizard resumes from gallery and a clean browser after app resta
     await expect(galleryDescription).toBeVisible();
     await expect(galleryDialog.locator('#engineering-project-name')).toHaveValue(nativeName);
     expect(hashText(await galleryDescription.inputValue())).toBe(nativeSourceSha256);
+    await expect(galleryDialog.getByRole('spinbutton', { name: 'Sensoren: Basisanzahl', exact: true })).toHaveValue('101');
+    await expect(galleryDialog.locator(`tr[data-communication-system-id="${basisNetworkId}"]`).getByRole('spinbutton')).toHaveValue('4');
     await galleryDialog.getByTitle('Netzarchitektur', { exact: true }).click();
     await expect(galleryDialog.getByTitle('Netzarchitektur', { exact: true })).toHaveClass(/active/);
     await galleryPage.waitForTimeout(1000);
@@ -184,6 +197,8 @@ test('unfinished wizard resumes from gallery and a clean browser after app resta
       await expect(plainDescription).toBeVisible();
       await expect(plainDialog.locator('#engineering-project-name')).toHaveValue(nativeName);
       expect(hashText(await plainDescription.inputValue())).toBe(nativeSourceSha256);
+      await expect(plainDialog.getByRole('spinbutton', { name: 'Sensoren: Basisanzahl', exact: true })).toHaveValue('101');
+      await expect(plainDialog.locator(`tr[data-communication-system-id="${basisNetworkId}"]`).getByRole('spinbutton')).toHaveValue('4');
       await plainDialog.getByTitle('Netzarchitektur', { exact: true }).click();
       await expect(plainDialog.getByTitle('Netzarchitektur', { exact: true })).toHaveClass(/active/);
       await nativePlainPage.waitForTimeout(1000);

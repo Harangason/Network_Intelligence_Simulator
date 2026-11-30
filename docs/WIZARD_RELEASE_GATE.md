@@ -58,7 +58,7 @@ The raw sample-file preview additionally uploads the byte-preserved historical
 status, and verifies that declared scope is not presented as concrete generated
 devices. Both the neutral filename and `neu 9.txt` retain the complete equipment UI,
 including counts, communication systems and an empty cluster state. Function host review appears once actual source facts exist; empty placeholder cards are absent.
-Document analysis starts automatically after complete source input; controlled
+Document analysis starts only after explicit source acceptance; controlled
 transport failure verifies one attempt, retained source, explicit retry and a new
 attempt for a changed source. Review/adoption remain explicit in the equipment
 step; typed handoff coverage verifies function-host assignment there. START is
