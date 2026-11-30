@@ -773,6 +773,12 @@ def test_strict_local_start_still_rejects_missing_requested_model(monkeypatch):
         ({"schema": "EIP_OLLAMA_DUAL_PORT_STATUS_V1", "healthy": True, "upstream": "127.0.0.1:11434", "processId": 19396, "listeners": ["127.0.0.1:11435", "127.0.0.1:11436"]}, True),
         ({"schema": "EIP_OLLAMA_DUAL_PORT_STATUS_V1", "healthy": False, "upstream": "127.0.0.1:11434", "processId": 19396, "listeners": ["127.0.0.1:11435", "127.0.0.1:11436"]}, False),
         ({"schema": "EIP_OLLAMA_DUAL_PORT_STATUS_V1", "healthy": True, "upstream": "127.0.0.1:11434", "processId": 19396, "listeners": ["127.0.0.1:11435"]}, False),
+        ({'schema': 'EIP_OLLAMA_DUAL_PORT_STATUS_V1', 'healthy': True, 'mode': 'ai-core', 'upstream': 'ai-core-ai-gateway-1', 'processId': 0, 'listeners': ['127.0.0.1:11436']}, True),
+        ({'schema': 'EIP_OLLAMA_DUAL_PORT_STATUS_V1', 'healthy': False, 'mode': 'ai-core', 'upstream': 'ai-core-ai-gateway-1', 'processId': 0, 'listeners': ['127.0.0.1:11436']}, False),
+        ({'schema': 'EIP_OLLAMA_DUAL_PORT_STATUS_V1', 'healthy': True, 'mode': 'unknown', 'upstream': 'ai-core-ai-gateway-1', 'processId': 0, 'listeners': ['127.0.0.1:11436']}, False),
+        ({'schema': 'EIP_OLLAMA_DUAL_PORT_STATUS_V1', 'healthy': True, 'mode': 'ai-core', 'upstream': '127.0.0.1:11434', 'processId': 0, 'listeners': ['127.0.0.1:11436']}, False),
+        ({'schema': 'EIP_OLLAMA_DUAL_PORT_STATUS_V1', 'healthy': True, 'mode': 'ai-core', 'upstream': 'ai-core-ai-gateway-1', 'processId': 0, 'listeners': ['127.0.0.1:11435']}, False),
+        ({'schema': 'EIP_OLLAMA_DUAL_PORT_STATUS_V1', 'healthy': True, 'mode': 'ai-core', 'upstream': 'ai-core-ai-gateway-1', 'processId': 19396, 'listeners': ['127.0.0.1:11436']}, False),
     ],
 )
 def test_powershell_startup_preserves_provider_and_does_not_generate(adapter_status, expected_ready):
@@ -800,16 +806,17 @@ for ($i = 0; $i -lt $statements.Count; $i++) {
   }
   if ($node -is [System.Management.Automation.Language.IfStatementAst]) {
     $predicate = $node.Clauses[0].Item1
-    $schemaCheck = $predicate.Find({param($part)
-      $part -is [System.Management.Automation.Language.MemberExpressionAst] -and
-      $part.Member.Extent.Text -eq 'schema' -and
-      $part.Expression.Extent.Text -eq '$AdapterStatus'
+    $admissionCall = $predicate.Find({param($part)
+      $part -is [System.Management.Automation.Language.CommandAst] -and
+      $part.GetCommandName() -ceq 'Test-NisOllamaAdapterStatus'
     }, $true)
-    if ($schemaCheck) { $adapterEnd = $i; break }
+    if ($admissionCall) { $adapterEnd = $i; break }
   }
 }
 if ($providerStatements.Count -ne $providerVariables.Count -or $adapterStart -lt 0 -or $adapterEnd -lt $adapterStart) { throw 'Provider assignments or adapter admission AST missing' }
 $adapterNodes = @($statements[$adapterStart..$adapterEnd])
+$validatorNodes = @($adapterNodes | Where-Object { $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -ceq 'Test-NisOllamaAdapterStatus' })
+if ($validatorNodes.Count -ne 1) { throw 'Real adapter validator missing from selected startup block' }
 if ($adapterNodes | Where-Object { $_.Extent.Text -match 'Wait-DockerEngine|HostMetrics|Invoke-RestMethod|Invoke-WebRequest|Start-Process' }) { throw 'Unrelated startup or provider I/O entered adapter AST selection' }
 $providerText = (@($providerStatements | ForEach-Object { $_.Extent.Text }) -join "`n")
 $adapterFirst = $statements[$adapterStart]; $adapterLast = $statements[$adapterEnd]
