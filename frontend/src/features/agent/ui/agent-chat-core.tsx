@@ -1,7 +1,7 @@
 "use client";
 import { requestReviewSession, fetchReviewMutation } from '@/features/agent/lib/review-session';
 
-import { DOCUMENT_EQUIPMENT_MARKER, documentSourceFunctionAssignments, documentFactIdentity, documentEvidenceCounts, documentDeviceQuestions, documentRequestSource, documentReviewSource, restoredDocumentSourceEditIntent, restoredDocumentSourceEditIsCurrent, type RestoredDocumentSourceEditIntent, type RestoredDocumentSourceIdentity, reviewDocumentEquipment, type ReviewedDocumentEquipment, type DocumentTechnologyDecision } from '@/features/agent/lib/document-clarification';
+import { projectCommunicationEditIdentities, DOCUMENT_EQUIPMENT_MARKER, documentSourceFunctionAssignments, documentFactIdentity, documentEvidenceCounts, documentDeviceQuestions, documentRequestSource, documentReviewSource, restoredDocumentSourceEditIntent, restoredDocumentSourceEditIsCurrent, type RestoredDocumentSourceEditIntent, type RestoredDocumentSourceIdentity, reviewDocumentEquipment, type ReviewedDocumentEquipment, type DocumentTechnologyDecision } from '@/features/agent/lib/document-clarification';
 import type { AgentInput } from "@/features/agent/lib/agent-response";
 import { readConversation, type ConversationSnapshot } from '@/features/agent/lib/conversation-client';
 import { wizardContextForRequest, wizardConversationMatches, wizardQuestionFromConversation, wizardReceipt, wizardRequestRevision, wizardTargets, type WizardCommand } from '@/features/agent/lib/wizard-protocol';
@@ -1419,7 +1419,7 @@ export function EngineeringAgentWizard({
   const previewDomain = domainMismatch && !domainMismatchAccepted ? detectedDomain.domain : selectedDomainId;
   // A review updates metadata, not the source specification. Keep all previously
   // reviewed systems/counts while a device's connection or function is clarified.
-  const equipmentReviewSource = documentReviewSource(taskSource);
+  const equipmentReviewSource = documentSourceIdentity.trim();
   const recognizedEquipment = useMemo(
     () => extractEngineeringSpecification(taskSource, {}, previewDomain, false, { preview: true, sourceOnly: true }),
     [previewDomain, taskSource],
@@ -1430,7 +1430,8 @@ export function EngineeringAgentWizard({
       : key === 'actuators' && intakeRequirement && /\b(?:aktoren|actuators|ventile|valves)\b/i.test(taskText)
         && recognizedEquipment.targetCounts.actuators === 0 ? '' : String(recognizedEquipment.targetCounts[key]),
   ])) as Record<keyof EngineeringHardwareCounts, string>;
-  const equipmentReady = !taskAttachmentError && Object.values(equipmentValues).every((value) => /^\d+$/.test(value)
+  const unboundEquipmentBasis = equipmentEdits.source !== equipmentReviewSource && Object.keys(equipmentEdits.values).length > 0;
+  const equipmentReady = !unboundEquipmentBasis && !taskAttachmentError && Object.values(equipmentValues).every((value) => /^\d+$/.test(value)
     && Number(value) <= 1000) && Object.values(equipmentValues).some((value) => Number(value) > 0);
   const equipmentCounts = Object.fromEntries(EQUIPMENT_CATEGORIES.map(({ key }) => [key, Number(equipmentValues[key])])) as EngineeringHardwareCounts;
   useEffect(() => {
@@ -2241,6 +2242,7 @@ export function EngineeringAgentWizard({
     equipmentReviewSource,
     selectedIndustry,
   ].join("\n");
+  const unboundCommunicationBasis = communicationSystemEdits.source !== communicationSystemSource && Object.keys(communicationSystemEdits.values).length > 0;
   const communicationSystemRows = useMemo(() => communicationSystemInputRows({
     edits: communicationSystemEdits.source === communicationSystemSource || extendingController ? communicationSystemEdits.values : {},
     recognizedSystemCounts: recognizedEquipment.communicationSystemCounts,
@@ -2248,8 +2250,16 @@ export function EngineeringAgentWizard({
     selectedTechnologyIds: selectedTechnologies,
     technologies: technologyChoices,
   }), [communicationSystemEdits, communicationSystemSource, recognizedEquipment.communicationSystemCounts, recognizedEquipment.communicationSystems, selectedTechnologies, technologyChoices]);
-  const communicationSystemReady = communicationSystemRows.every((row) => /^\d+$/.test(row.value) && Number(row.value) <= 1000);
-  const communicationSystemCounts = communicationSystemRows.map((row) => ({
+  const basisCommunicationRows = useMemo(() => communicationSystemInputRows({
+    edits: communicationSystemEdits.values,
+    recognizedSystemCounts: recognizedEquipment.communicationSystemCounts,
+    recognizedSystems: recognizedEquipment.communicationSystems,
+    selectedTechnologyIds: selectedTechnologies,
+    technologies: technologyChoices,
+  }), [communicationSystemEdits.values, recognizedEquipment.communicationSystemCounts, recognizedEquipment.communicationSystems, selectedTechnologies, technologyChoices]);
+  const communicationSystemReady = !unboundCommunicationBasis && !basisCommunicationRows.some(row => row.conflict)
+    && communicationSystemRows.every(row => !row.conflict && !row.unresolved && /^\d+$/.test(row.value) && Number(row.value) <= 1000);
+  const communicationSystemCounts = (communicationSystemReady ? communicationSystemRows.filter(row => !row.unresolved) : []).map((row) => ({
     id: row.id,
     label: row.label,
     recognized: row.recognized,
@@ -2259,7 +2269,11 @@ export function EngineeringAgentWizard({
     const present = (values: Record<string, string>) => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== ''));
     const deviceValues = present(equipmentEdits.values);
     const networkIds = new Set(communicationSystemRows.map(row => row.id));
-    const networkValues = present(Object.fromEntries(Object.entries(communicationSystemEdits.values).filter(([id]) => networkIds.has(id))));
+    if (basisCommunicationRows.some(row => row.conflict || (row.unresolved && row.explicit && row.value !== ''))) {
+      setDocumentIntakeError('Widersprüchliche oder nicht zugeordnete Kommunikationsmengen bitte in der betreffenden Zeile klären.');
+      return false;
+    }
+    const networkValues = present({ ...communicationSystemEdits.values, ...Object.fromEntries(basisCommunicationRows.filter(row => networkIds.has(row.id) && row.explicit).map(row => [row.id, row.value])) });
     if (![...Object.values(deviceValues), ...Object.values(networkValues)].every(value => /^\d+$/.test(value) && Number(value) <= 1000)) {
       setDocumentIntakeError('Basisangaben müssen ganze Anzahlen zwischen 0 und 1000 sein. Leere Felder bleiben offen.');
       return false;
@@ -2271,6 +2285,7 @@ export function EngineeringAgentWizard({
 
   function renderEquipmentCountInputs(basis = false) {
     return <>
+          {!basis && (unboundEquipmentBasis || unboundCommunicationBasis) && <p role="status">Vorhandene Basisangaben sind noch nicht an diese Quelle gebunden. Bitte in Schritt 1 die Quelle übernehmen.</p>}
           <table className="agent-equipment-table">
             <thead><tr><th>Gerätetyp</th><th>Anzahl</th></tr></thead>
             <tbody>{EQUIPMENT_CATEGORIES.map(({ key, label }) => (
@@ -2283,8 +2298,13 @@ export function EngineeringAgentWizard({
                     <label>
                       <small>{basis ? "Optionale Vorgabe" : "Verbindlich"}</small>
                       <input aria-label={`${label}: ${basis ? "Basisanzahl" : "verbindliche Anzahl"}`} type="number" min="0" max="1000" step="1"
-                        value={basis ? (equipmentEdits.values[key] ?? (Number(equipmentValues[key]) > 0 ? equipmentValues[key] : "")) : equipmentValues[key]} disabled={effectiveBusy}
-                        onChange={(event) => setEquipmentEdits({ source: equipmentReviewSource, values: { ...(basis ? equipmentEdits.values : equipmentValues), [key]: event.target.value } })} />
+                        value={basis || unboundEquipmentBasis ? (equipmentEdits.values[key] ?? (basis && Number(equipmentValues[key]) > 0 ? equipmentValues[key] : "")) : equipmentValues[key]} disabled={effectiveBusy}
+                        readOnly={!basis && unboundEquipmentBasis}
+                        onChange={(event) => setEquipmentEdits({
+                          source: Object.keys(equipmentEdits.values).length > 0 && equipmentEdits.source !== equipmentReviewSource
+                            ? equipmentEdits.source : equipmentReviewSource,
+                          values: { ...(basis || unboundEquipmentBasis ? equipmentEdits.values : equipmentValues), [key]: event.target.value },
+                        })} />
                     </label>
                   </div>
                 </td>
@@ -2293,11 +2313,13 @@ export function EngineeringAgentWizard({
           </table>
           <table className="agent-equipment-table" aria-label={basis ? "Kommunikationssysteme als Basisangabe" : "Kommunikationssysteme prüfen"}>
             <thead><tr><th>Kommunikationssystem</th><th>Anzahl</th></tr></thead>
-            <tbody>{communicationSystemRows.map((row) => (
+            <tbody>{(basis || unboundCommunicationBasis ? basisCommunicationRows : communicationSystemRows).map((row) => (
               <tr key={row.id} data-communication-system-id={row.id}>
                 <th scope="row">
                   {row.label}
                   <small>{row.detail}</small>
+                  {row.conflict && <small role="alert">Widersprüchliche Werte: {row.conflictValues.join(" / ")}. Bitte Anzahl neu eingeben.</small>}
+                  {row.unresolved && <small role="alert">Kommunikation ist keiner eindeutig ausgewählten Technologie zugeordnet. Bitte zuordnen oder die Vorgabe leeren.</small>}
                 </th>
                 <td>
                   <div className="agent-count-stack">
@@ -2305,11 +2327,17 @@ export function EngineeringAgentWizard({
                     <label>
                       <small>{basis ? "Optionale Vorgabe" : "Verbindlich"}</small>
                       <input aria-label={`${row.label}: ${basis ? "Basisanzahl" : "verbindliche Anzahl"}`} type="number" min="0" max="1000" step="1"
-                        value={basis ? (communicationSystemEdits.values[row.id] ?? (row.recognized > 0 ? String(row.recognized) : "")) : row.value} disabled={effectiveBusy}
-                        onChange={(event) => setCommunicationSystemEdits({
-                          source: communicationSystemSource,
-                          values: { ...(basis ? communicationSystemEdits.values : Object.fromEntries(communicationSystemRows.map((item) => [item.id, item.value]))), [row.id]: event.target.value },
-                        })} />
+                        value={row.conflict ? "" : basis || unboundCommunicationBasis ? (row.explicit ? row.value : (basis && row.recognized > 0 ? String(row.recognized) : "")) : row.value} disabled={effectiveBusy}
+                        readOnly={!basis && unboundCommunicationBasis}
+                        onChange={(event) => {
+                          const values = { ...communicationSystemEdits.values };
+                          for (const key of row.legacyKeys) delete values[key];
+                          values[row.id] = event.target.value;
+                          // Editing a single field must not rebind stale unrelated values.
+                          const hasUnboundValues = Object.keys(communicationSystemEdits.values).length > 0
+                            && communicationSystemEdits.source !== communicationSystemSource;
+                          setCommunicationSystemEdits({ source: hasUnboundValues ? communicationSystemEdits.source : communicationSystemSource, values });
+                        }} />
                     </label>
                   </div>
                 </td>
@@ -2654,6 +2682,10 @@ export function EngineeringAgentWizard({
   }
 
   async function referenceAction(accept = false, mode: 'REAL_PROJECT' | 'EXAMPLE_PROJECT' = currentReference?.request.mode ?? 'EXAMPLE_PROJECT') {
+    if (unboundEquipmentBasis || unboundCommunicationBasis || !communicationSystemReady) {
+      setReferenceError('Bitte Basisangaben in Schritt 1 mit der Quelle übernehmen und offene Kommunikationszuordnungen klären.');
+      return;
+    }
     if (effectiveBusy || !activeDocumentEquipment || (mode === 'EXAMPLE_PROJECT' && !referenceExample)) return;
     if (!accept) invalidateRestoredReferenceFailure(restoredIntakeFailures.current);
     if (!accept && mode === 'REAL_PROJECT') sourcePlanAttemptRef.current = { signature: referenceSignature, project: projectId, mode: referenceInput.mode };
@@ -3897,6 +3929,9 @@ export function EngineeringAgentWizard({
             {(equipmentEdits.source !== equipmentReviewSource && Object.keys(equipmentEdits.values).length > 0
               || communicationSystemEdits.source !== communicationSystemSource && Object.keys(communicationSystemEdits.values).length > 0)
               && <p role="status">Die Quelle wurde geändert. Die angezeigten Mengen werden erst mit der ausdrücklichen Quellenübernahme an diese Quelle gebunden.</p>}
+            {currentDocumentProposal && (unboundEquipmentBasis || unboundCommunicationBasis)
+              && <button type="button" className="button secondary" disabled={effectiveBusy}
+                onClick={() => { confirmBasisCountsForSource(); }}>Basisangaben für diese Quelle bestätigen</button>}
             {!communicationSystemRows.length && <p>Kommunikationstechniken lassen sich im nächsten Schritt auswählen oder in der Quelle angeben.</p>}
           </section>
           <label className="agent-questionnaire-note">
@@ -4904,6 +4939,11 @@ type CommunicationSystemInputRow = {
   label: string;
   recognized: number;
   value: string;
+  explicit: boolean;
+  conflict: boolean;
+  unresolved: boolean;
+  conflictValues: string[];
+  legacyKeys: string[];
 };
 
 function normalizedCommunicationSystem(value: string) {
@@ -4956,43 +4996,45 @@ function communicationSystemInputRows(args: {
   technologies: Technology[];
 }): CommunicationSystemInputRow[] {
   const selected = new Set(args.selectedTechnologyIds);
-  const selectedTechnologies = args.technologies.filter((technology) => selected.has(technology.id));
-  // Catalog availability is not a confirmed technology selection.
-  const technologies = selectedTechnologies;
+  const technologies = args.technologies.filter(technology => selected.has(technology.id));
+  const projected = projectCommunicationEditIdentities(args.edits, args.technologies);
+  const recognizedOwners = projectCommunicationEditIdentities(
+    Object.fromEntries(args.recognizedSystems.map(system => [`detected:${communicationSystemSlug(system)}`, ''])),
+    args.technologies,
+  );
   const representedRecognized = new Set<string>();
-  const rows = technologies.map((technology) => {
-    const matches = args.recognizedSystems.filter((system) => technologyMatchesRecognizedSystem(technology, system));
-    matches.forEach((system) => representedRecognized.add(system));
+  const rows: CommunicationSystemInputRow[] = technologies.map(technology => {
+    const identity = projected[technology.id];
+    const recognizedKeys = new Set(recognizedOwners[technology.id]?.keys ?? []);
+    const matches = args.recognizedSystems.filter(system => recognizedKeys.has(`detected:${communicationSystemSlug(system)}`));
+    matches.forEach(system => representedRecognized.add(system));
     const recognized = matches.reduce((sum, system) => sum + (args.recognizedSystemCounts[system] ?? 1), 0);
-    const label = technologyLabel(technology.id, technology.family);
+    const keys = identity?.keys ?? [];
     return {
       detail: `${technology.medium} · ${technology.topology}`,
-      id: technology.id,
-      label,
-      recognized,
-      value: args.edits[technology.id] ?? String(Math.max(1, recognized)),
+      id: technology.id, label: technologyLabel(technology.id, technology.family), recognized,
+      value: identity?.value ?? (identity?.conflict ? '' : String(Math.max(1, recognized))),
+      explicit: keys.length > 0, conflict: identity?.conflict ?? false, unresolved: false,
+      conflictValues: keys.map(key => args.edits[key]), legacyKeys: keys.filter(key => key.startsWith('detected:')),
     };
   });
-
-  args.recognizedSystems.forEach((system) => {
+  args.recognizedSystems.forEach(system => {
     if (representedRecognized.has(system)) return;
     const id = `detected:${communicationSystemSlug(system)}`;
     const recognized = args.recognizedSystemCounts[system] ?? 1;
-    const existing = rows.find((row) => row.id === id);
-    if (existing) {
-      existing.recognized += recognized;
-      if (args.edits[id] === undefined) existing.value = String(existing.recognized);
-      return;
-    }
-    rows.push({
-      detail: "Aus Aufgaben-/Dateitext erkannt",
-      id,
-      label: system,
-      recognized,
-      value: args.edits[id] ?? String(recognized),
-    });
+    const existing = rows.find(row => row.id === id);
+    if (existing) { existing.recognized += recognized; return; }
+    rows.push({ detail: 'Aus Aufgaben-/Dateitext erkannt', id, label: system, recognized,
+      value: args.edits[id] ?? String(recognized), explicit: Object.hasOwn(args.edits, id),
+      conflict: false, unresolved: true, conflictValues: [], legacyKeys: [] });
   });
-
+  const representedKeys = new Set(rows.flatMap(row => [row.id, ...row.legacyKeys]));
+  for (const [id, value] of Object.entries(args.edits)) {
+    if (representedKeys.has(id)) continue;
+    rows.push({ detail: 'Gespeicherte Kommunikation; Zuordnung bitte prüfen', id,
+      label: id.startsWith('detected:') ? id.slice('detected:'.length) : id, recognized: 0, value, explicit: true,
+      conflict: false, unresolved: true, conflictValues: [], legacyKeys: [] });
+  }
   return rows;
 }
 

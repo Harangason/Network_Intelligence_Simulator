@@ -14,7 +14,7 @@ export function registeredTechnologies(catalog: Pick<Catalog, 'domains'>): Techn
   return [...unique.values()];
 }
 
-const compact = (value: string): string => value.normalize('NFKD')
+export const compact = (value: string): string => value.normalize('NFKD')
   .replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
 function editDistance(left: string, right: string): number {

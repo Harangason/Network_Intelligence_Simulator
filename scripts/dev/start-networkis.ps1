@@ -159,8 +159,30 @@ $AdapterExitCode = $LASTEXITCODE
 if ($AdapterExitCode -ne 0) { throw "EIP Ollama Dual-Port Adapter schlug fehl (Exit $AdapterExitCode)." }
 if ($AdapterOutput.Count -ne 1) { throw 'EIP Ollama Dual-Port Adapter lieferte keine eindeutige Statuszeile.' }
 $AdapterStatus = [string]$AdapterOutput[0] | ConvertFrom-Json
-$RequiredAdapterListeners = @('127.0.0.1:11435','127.0.0.1:11436')
-if ($AdapterStatus.schema -cne 'EIP_OLLAMA_DUAL_PORT_STATUS_V1' -or $AdapterStatus.healthy -ne $true -or $AdapterStatus.upstream -cne '127.0.0.1:11434' -or [int]$AdapterStatus.processId -lt 1 -or @($RequiredAdapterListeners | Where-Object { $_ -notin @($AdapterStatus.listeners) }).Count -gt 0) { throw 'EIP Ollama Dual-Port Adapter ist nicht nachweislich bereit.' }
+function Test-NisOllamaAdapterStatus {
+  param($Status)
+  if ($null -eq $Status -or $Status.schema -isnot [string] -or
+      $Status.schema -cne 'EIP_OLLAMA_DUAL_PORT_STATUS_V1' -or
+      $Status.healthy -isnot [bool] -or $Status.healthy -ne $true -or
+      $Status.upstream -isnot [string] -or
+      ($null -ne $Status.mode -and $Status.mode -isnot [string]) -or
+      $null -eq $Status.processId -or
+      $Status.processId.GetType().FullName -cnotin @('System.Byte','System.SByte','System.Int16','System.UInt16','System.Int32','System.UInt32','System.Int64','System.UInt64') -or
+      $Status.listeners -isnot [array]) { return $false }
+  foreach ($listener in $Status.listeners) {
+    if ($listener -isnot [string]) { return $false }
+  }
+  $mode = [string]$Status.mode
+  if ($mode -ceq 'ai-core') {
+    return ($Status.upstream -ceq 'ai-core-ai-gateway-1' -and $Status.processId -eq 0 -and
+      $Status.listeners.Count -eq 1 -and $Status.listeners[0] -ceq '127.0.0.1:11436')
+  }
+  if ($mode -cne '') { return $false }
+  $required = @('127.0.0.1:11435', '127.0.0.1:11436')
+  return ($Status.upstream -ceq '127.0.0.1:11434' -and $Status.processId -gt 0 -and
+    @($required | Where-Object { $_ -cnotin $Status.listeners }).Count -eq 0)
+}
+if (-not (Test-NisOllamaAdapterStatus $AdapterStatus)) { throw 'EIP Ollama Dual-Port Adapter ist nicht nachweislich bereit.' }
 Write-Host "EIP Ollama Adapter ist fuer NIS bereit."
 
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { documentReviewSource, reviewDocumentEquipment } from './document-clarification.ts';
+import { documentReviewSource, reviewDocumentEquipment, projectCommunicationEditIdentities } from './document-clarification.ts';
 import { selectDeviceConnectionInTask } from './device-connections.ts';
 import { selectSensorMeasurements } from './sensor-measurements.ts';
 
@@ -66,4 +66,32 @@ test('mixed named and unknown technology scopes remain blocking despite a forged
   assert.throws(() => reviewDocumentEquipment(source, proposal, {}, false, {}, {}, 'project-a', {
     'TQ-SCOPE-UNKNOWN': { selected_evidence_id: 'TE-30', scope_confirmation: 'SAME_PROJECT_TOTAL' },
   }), /bleiben UNKNOWN/);
+});
+
+
+test('legacy communication edits bind only to one exact catalog identity', () => {
+  const catalog = [{ id: 'lin', label: 'LIN', aliases: ['LIN bus'] }, { id: 'can', aliases: [] }, { id: 'can_fd', aliases: [] }];
+  for (const value of ['4', '0', '']) {
+    const values = { 'detected:lin': value, unrelated: '7' };
+    const output = projectCommunicationEditIdentities(values, catalog);
+    assert.deepEqual(output.lin, { value, keys: ['detected:lin'], conflict: false });
+    assert.equal(values.unrelated, '7');
+  }
+  assert.equal(projectCommunicationEditIdentities({ 'detected:lin-bus': '4' }, catalog).lin.value, '4');
+  assert.equal(projectCommunicationEditIdentities({ 'detected:can': '4' }, catalog).can_fd.value, undefined);
+  assert.equal(projectCommunicationEditIdentities({ lin: '4', 'detected:lin': '5' }, catalog).lin.conflict, true);
+  const ambiguous = [...catalog, { id: 'another', aliases: ['LIN'] }];
+  assert.equal(projectCommunicationEditIdentities({ 'detected:lin': '4' }, ambiguous).lin.value, undefined);
+});
+
+test('communication identity projection keeps conflicting raw values and distinguishes zero and blank', () => {
+  const catalog = [{ id: 'x', label: 'X', aliases: [] }, { id: 'other', aliases: [] }];
+  const raw = { x: '0', 'detected:x': '', other: '4', unrelated: '9' };
+  const before = structuredClone(raw);
+  const projection = projectCommunicationEditIdentities(raw, catalog);
+  assert.equal(projection.x.conflict, true);
+  assert.deepEqual(projection.x.keys, ['x', 'detected:x']);
+  assert.equal(projection.x.value, undefined);
+  assert.equal(projection.other.value, '4');
+  assert.deepEqual(raw, before);
 });

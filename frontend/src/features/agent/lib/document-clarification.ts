@@ -1,3 +1,4 @@
+import { compact } from '../../communication/lib/technology-catalog-selection.ts';
 import inventoryVocabulary from './inventory-vocabulary.json' with { type: 'json' };
 import type { DocumentIntakeProposal } from './engineering-agent.ts';
 
@@ -364,4 +365,35 @@ export function documentEvidenceCounts(equipment: ReviewedDocumentEquipment) {
   return { devices: facts.filter(item => item.kind === 'INSTANCE' || item.kind === 'CATEGORY').length,
     functions: facts.filter(item => item.kind === 'FUNCTION').length,
     requirements: requirements.length, requirementIds: ids.size, total: facts.length };
+}
+
+/** Project saved detected keys only through an unambiguous registered identity. */
+export function projectCommunicationEditIdentities(
+  values: Record<string, string>,
+  technologies: Array<{ id: string; label?: string; aliases?: string[] }>,
+) {
+  const owners = new Map<string, Set<string>>();
+  for (const technology of technologies) {
+    for (const text of [technology.id, technology.label ?? '', ...(technology.aliases ?? [])]) {
+      const key = compact(text);
+      if (!key) continue;
+      const ids = owners.get(key) ?? new Set<string>();
+      ids.add(technology.id); owners.set(key, ids);
+    }
+  }
+  const keysById: Record<string, string[]> = {};
+  for (const key of Object.keys(values)) {
+    if (!key.startsWith('detected:')) continue;
+    const candidates = owners.get(compact(key.slice('detected:'.length)));
+    if (candidates?.size !== 1) continue;
+    const id = [...candidates][0];
+    (keysById[id] ??= []).push(key);
+  }
+  const projected: Record<string, { value?: string; keys: string[]; conflict: boolean }> = {};
+  for (const technology of technologies) {
+    const keys = [...(Object.hasOwn(values, technology.id) ? [technology.id] : []), ...(keysById[technology.id] ?? [])];
+    const distinct = new Set(keys.map(key => values[key]));
+    projected[technology.id] = { value: distinct.size === 1 ? values[keys[0]] : undefined, keys, conflict: distinct.size > 1 };
+  }
+  return projected;
 }

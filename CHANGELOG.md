@@ -2,6 +2,8 @@
 
 ## 1.2.0 – 2026-11-30
 
+- Gespeicherte Kommunikationsmengen bleiben beim Laden der Katalogidentität erhalten. Nicht zugeordnete oder widersprüchliche Basiswerte bleiben sichtbar und sperren ihre Übernahme.
+- Der NIS-Starter prüft sowohl den bisherigen Windows-Adapter als auch das bestehende ai-core-Gateway anhand ihres jeweiligen Statusvertrags.
 - Die Quellenanalyse im Wizard startet erst nach ausdrücklicher Übernahme. Optionale Geräte- und Kommunikationsmengen lassen sich schon in Schritt 1 eingeben und im Projekt wiederaufnehmen.
 - Ergänzungen im Wizard bleiben auch während automatischer Speicherung zuverlässig erhalten. Review-Aktionen teilen ihre Sitzung; Abbruch und Projektwechsel verhindern verspätete Wiederholungen.
 - Netzsegmentkorrekturen beschränken die KI-Antwort auf die betroffenen Kennungen; Technologien und Stückzahlen bleiben erhalten. Neue Namen bleiben prüfbare Entwurfsannahmen. Funktionsabhängigkeiten werden vor dem Zwischenspeichern auf echte Funktionen geprüft; gültige Vorwärtsverweise bleiben möglich.

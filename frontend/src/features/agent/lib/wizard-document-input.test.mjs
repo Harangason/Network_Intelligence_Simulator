@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { invalidateRestoredReferenceFailure, referenceInputSignature, referenceSignatureMatches } from './reference-signature.ts';
 import { wizardDocumentAnalysisRequired } from './engineering-specification.ts';
-import { documentRequestSource, restoredDocumentSourceEditIntent, restoredDocumentSourceEditIsCurrent } from './document-clarification.ts';
+import { documentReviewSource, documentRequestSource, restoredDocumentSourceEditIntent, restoredDocumentSourceEditIsCurrent } from './document-clarification.ts';
 import { extractEngineeringSpecification } from './engineering-specification.ts';
 
 test('literal multiline role declarations retain the deterministic device path', () => {
@@ -128,7 +128,7 @@ test('analysis and planning function bodies never release restored execution pau
   assert.ok(planStart >= 0 && planEnd > planStart);
   const planSource = component.slice(planStart, planEnd + 4);
   assert.doesNotMatch(planSource, /setResumePassive/);
-  const planContext = { effectiveBusy: true, activeDocumentEquipment: null, referenceExample: false,
+  const planContext = { unboundEquipmentBasis: false, unboundCommunicationBasis: false, communicationSystemReady: true, effectiveBusy: true, activeDocumentEquipment: null, referenceExample: false,
     setResumePassive() { pauseCalls += 1; } };
   const plan = vm.runInNewContext(`(${compile(planSource)})`, planContext);
   await plan(false, 'REAL_PROJECT');
@@ -196,10 +196,12 @@ test('analysis, planning and acceptance function bodies reach their real transpo
     '\n  }\n\n  function referenceResultReview',
   );
   assert.doesNotMatch(planSource, /setResumePassive/);
-  const runReference = async ({ accept, currentReference }) => {
+  const runReference = async ({ accept, currentReference, blockedBasis = null }) => {
     const calls = [];
     const state = { busy: [], errors: [], design: [] };
     const context = {
+      unboundEquipmentBasis: blockedBasis === 'equipment', unboundCommunicationBasis: blockedBasis === 'communication',
+      communicationSystemReady: blockedBasis !== 'registry',
       effectiveBusy: false, activeDocumentEquipment: { source_sha256: 'a'.repeat(64) }, referenceExample: null,
       currentReference, referenceFiles: [], referenceClarification: '', communicationSystemCounts: [],
       sourcePlanAttemptRef: { current: null }, referenceRequestRef: { current: null },
@@ -224,6 +226,14 @@ test('analysis, planning and acceptance function bodies reach their real transpo
     context.fetchReviewMutation = (url, init) => context.fetch(url, init);
     const action = vm.runInNewContext(`(${compile(planSource)})`, context);
     await action(accept, 'REAL_PROJECT');
+    if (blockedBasis) {
+      assert.deepEqual(calls, [], 'unconfirmed or unresolved quantities cannot dispatch planning or acceptance');
+      assert.deepEqual(state.busy, []);
+      assert.deepEqual(state.design, []);
+      assert.equal(state.errors.length, 1);
+      assert.equal(context.restoredIntakeFailures.current.referenceError, 'old');
+      return;
+    }
     assert.equal(context.restoredIntakeFailures.current.documentError, 'keep');
     assert.equal(context.restoredIntakeFailures.current.referenceError, accept ? 'old' : '');
     assert.deepEqual(calls.map(call => call.url), [
@@ -247,6 +257,10 @@ test('analysis, planning and acceptance function bodies reach their real transpo
   };
   await runReference({ accept: false, currentReference: null });
   await runReference({ accept: true, currentReference: { design_id: 'design-a', revision: 3, request_sha256: 'b'.repeat(64) } });
+  for (const blockedBasis of ['equipment','communication','registry']) {
+    await runReference({ accept:false,currentReference:null,blockedBasis });
+    await runReference({ accept:true,currentReference:{design_id:'design-a',revision:3,request_sha256:'b'.repeat(64)},blockedBasis });
+  }
 });
 
 
@@ -261,8 +275,9 @@ test('optional basis counts retain explicit zero, leave blanks unknown and bind 
     const values=invalid===null ? {gateways:'0',sensors:'3',actuators:''} : {sensors:invalid};
     const context={
       equipmentEdits:{source:'old source',values},
-      communicationSystemEdits:{source:'old source',values:{registered:'2',not_current:'4'}},
+      communicationSystemEdits:{source:'old source',values:{registered:'2',not_current:''}},
       communicationSystemRows:[{id:'registered'}],
+      basisCommunicationRows:[{id:'registered',value:'2',explicit:true,conflict:false,unresolved:false},{id:'not_current',value:'',explicit:true,conflict:false,unresolved:true}],
       equipmentReviewSource:'current full source',
       communicationSystemSource:'current source and industry',
       setEquipmentEdits:value=>writes.push(['devices',JSON.parse(JSON.stringify(value))]),
@@ -275,4 +290,62 @@ test('optional basis counts retain explicit zero, leave blanks unknown and bind 
     assert.deepEqual(writes,[['devices',{source:'current full source',values:{gateways:'0',sensors:'3'}}],
       ['networks',{source:'current source and industry',values:{registered:'2'}}]]);
   }
+});
+
+test('basis confirmation preserves unresolved and contradictory stored quantities until explicit correction', () => {
+  const component=readFileSync(new URL('../ui/agent-chat-core.tsx',import.meta.url),'utf8');
+  const start=component.indexOf('  function confirmBasisCountsForSource()');
+  const end=component.indexOf('  function renderEquipmentCountInputs',start);
+  const compiled=ts.transpileModule(component.slice(start,end),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+  for (const conflict of [false,true]) {
+    const values=conflict ? {registered:'2','detected:registered':'4'} : {registered:'2',not_current:'4'};
+    const original=JSON.stringify(values),writes=[],errors=[];
+    const context={
+      equipmentEdits:{source:'old',values:{gateways:'0'}},communicationSystemEdits:{source:'old',values},
+      communicationSystemRows:[{id:'registered'}],
+      basisCommunicationRows:conflict ? [{id:'registered',value:'',explicit:true,conflict:true,unresolved:false}]
+        : [{id:'registered',value:'2',explicit:true,conflict:false,unresolved:false},{id:'not_current',value:'4',explicit:true,conflict:false,unresolved:true}],
+      equipmentReviewSource:'new',communicationSystemSource:'new and industry',
+      setEquipmentEdits:value=>writes.push(['devices',JSON.parse(JSON.stringify(value))]),
+      setCommunicationSystemEdits:value=>writes.push(['networks',JSON.parse(JSON.stringify(value))]),
+      setDocumentIntakeError:value=>errors.push(value),
+    };
+    const accepted=vm.runInNewContext(compiled+';confirmBasisCountsForSource()',context);
+    assert.equal(accepted,false);assert.deepEqual(writes,[]);assert.equal(errors.length,1);
+    assert.equal(JSON.stringify(context.communicationSystemEdits.values),original,'a rejected confirmation cannot discard either stored value');
+    if (!conflict) {
+      context.communicationSystemEdits.values.not_current='';
+      context.basisCommunicationRows[1].value='';
+      assert.equal(vm.runInNewContext(compiled+';confirmBasisCountsForSource()',context),true);
+      assert.deepEqual(writes,[['devices',{source:'new',values:{gateways:'0'}}],['networks',{source:'new and industry',values:{registered:'2'}}]]);
+    }
+  }
+});
+
+test('quantity source binding uses the original source while accepted plan metadata changes', () => {
+  const component = readFileSync(new URL('../ui/agent-chat-core.tsx', import.meta.url), 'utf8');
+  const ast = ts.createSourceFile('agent-chat-core.tsx', component, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let expression;
+  const visit = node => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'equipmentReviewSource')
+      expression = node.initializer.getText(ast);
+    ts.forEachChild(node, visit);
+  };
+  visit(ast);
+  assert.ok(expression, 'the actual component source binding is present');
+  const compiled = ts.transpileModule('(' + expression + ')', {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
+  }).outputText;
+  const description = 'Controller: Regelung; Sensor: Temperatur';
+  const attachments = ['Spezifikation.txt:\n- Dokument-Geräte: literal source data\nSensoranzahl: 1'];
+  const source = documentRequestSource(description, attachments);
+  const bind = (identity, metadata) => vm.runInNewContext(compiled, {
+    documentSourceIdentity: identity, taskSource: identity + '\n- Dokument-Referenzentwurf: ' + JSON.stringify(metadata),
+    documentReviewSource,
+  });
+  assert.equal(bind(source, { design_id: 'a', revision: 1 }), source.trim());
+  assert.equal(bind(source, { design_id: 'a', revision: 2, status: 'ACCEPTED' }), source.trim());
+  assert.match(bind(source, {}), /literal source data/, 'metadata-like original attachment lines remain source data');
+  const changed = documentRequestSource(description + '; Sensor: Druck', attachments);
+  assert.notEqual(bind(changed, {}), bind(source, {}), 'a real source edit still invalidates the quantity binding');
 });

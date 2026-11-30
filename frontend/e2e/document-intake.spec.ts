@@ -210,6 +210,9 @@ test('document network failure retains the complete attachment and permits only 
   expect(requests).toHaveLength(2);
   await description.fill('Geänderte vollständige Anlage prüfen.');
   await notes.focus();
+  await page.waitForTimeout(1100);
+  expect(requests).toHaveLength(2);
+  await dialog.getByRole('button', { name: 'Quelle übernehmen und analysieren', exact: true }).click();
   await expect.poll(() => requests.length).toBe(3);
   await expect(dialog.getByRole('button', { name: 'Dokument erneut prüfen', exact: true })).toBeEnabled();
   expect(requests[2].source).toContain(source);
@@ -360,6 +363,8 @@ test('source totals reach a reviewable plan through explicit actions and retain 
   const dialog = page.getByRole('dialog', {name:'Engineering-Auftrag erstellen'});
   await dialog.locator('#engineering-project-name').fill('Quellenplan-Cluster');
   await dialog.getByPlaceholder('Was soll dieses Projekt leisten?').fill(source);
+  await dialog.getByRole('region', {name:'Optionale Basisangaben zum Umfang',exact:true})
+    .getByRole('spinbutton',{name:'Sensoren: Basisanzahl',exact:true}).fill('2');
   await dialog.getByRole('button', { name: 'Quelle übernehmen und analysieren', exact: true }).click();
   await dialog.getByRole('button', {name:'4',exact:true}).click();
   await expect(dialog.getByText('Geprüfte Mengen und Funktionen', {exact:true})).toBeVisible();
@@ -378,6 +383,8 @@ test('source totals reach a reviewable plan through explicit actions and retain 
   await expect(dialog.getByRole('region', {name:'Intelligente Systemcluster'})).not.toContainText('Systemgruppe · 1 Teilnehmer');
   await planning.getByRole('button', {name:'Geprüften Geräteplan übernehmen',exact:true}).click();
   await expect(planning.getByText(/Geräteplan übernommen/)).toBeVisible();
+  await expect(dialog.getByRole('spinbutton', {name:'Sensoren: verbindliche Anzahl',exact:true})).toHaveValue('2');
+  await expect(dialog.getByRole('spinbutton', {name:'Sensoren: verbindliche Anzahl',exact:true})).not.toHaveAttribute('readonly');
   const clusters = dialog.getByRole('region', {name:'Intelligente Systemcluster'});
   const selector = clusters.locator('.agent-cluster-selector select');
   const options = await selector.locator('option').evaluateAll(elements=>elements.map(element=>(element as HTMLOptionElement).value));
@@ -399,6 +406,46 @@ test('source totals reach a reviewable plan through explicit actions and retain 
   await expect(restored.getByRole('region',{name:'Geräteplan aus Originalquelle',exact:true}).getByText(/Geräteplan übernommen/)).toBeVisible();
   await page.waitForTimeout(1100);
   expect([analyses,plans,accepts]).toEqual([1,1,1]);
+
+  // Compatibility fixture through the normal revisioned draft API: older
+  // clients included accepted proposal metadata in the quantity source key.
+  // This is a draft migration contract, never a native/model/simulation PASS.
+  await restored.getByRole('button',{name:'Wizard schließen',exact:true}).click();
+  const projectId = new URL(page.url()).searchParams.get('project')!;
+  const beforeMigration = await page.request.get('/api/engineering/agent/wizard-intake?mode=full', {
+    headers:{'X-Project-ID':projectId},
+  });
+  expect(beforeMigration.ok()).toBe(true);
+  const draft = (await beforeMigration.json()).data;
+  expect(draft.state.equipmentEdits.values.sensors).toBe('2');
+  const legacyState = structuredClone(draft.state);
+  legacyState.step = 0;
+  legacyState.equipmentEdits.source += '\n- Dokument-Referenzentwurf: {"old-client-binding":true}';
+  const review = await page.request.get('/api/engineering/agent/review-session');
+  expect(review.ok()).toBe(true);
+  const csrf = (await review.json()).csrf_token;
+  const migrated = await page.request.put('/api/engineering/agent/wizard-intake', {
+    headers:{'X-Project-ID':projectId,'X-Human-Review':'confirmed','X-Review-CSRF':csrf},
+    data:{mode:'full',operation_id:randomUUID(),revision:draft.revision,state:legacyState,request_revision:draft.request_revision ?? null},
+  });
+  expect(migrated.ok()).toBe(true);
+  await page.goto('/projects');
+  await page.getByRole('link').filter({hasText:'Quellenplan-Cluster'}).click();
+  const migratedDialog = page.getByRole('dialog',{name:'Engineering-Auftrag erstellen'});
+  await expect(migratedDialog.getByRole('button',{name:'Basisangaben für diese Quelle bestätigen',exact:true})).toBeVisible();
+  expect([analyses,plans,accepts]).toEqual([1,1,1]);
+  await migratedDialog.getByRole('button',{name:'Basisangaben für diese Quelle bestätigen',exact:true}).click();
+  await expect(migratedDialog.getByRole('button',{name:'Basisangaben für diese Quelle bestätigen',exact:true})).toHaveCount(0);
+  await expect(migratedDialog.getByText('Entwurf im Projekt gesichert.', {exact:true})).toBeVisible();
+  await page.waitForTimeout(1100);
+  expect([analyses,plans,accepts]).toEqual([1,1,1]);
+  const afterMigration = await page.request.get('/api/engineering/agent/wizard-intake?mode=full', {
+    headers:{'X-Project-ID':projectId},
+  });
+  expect(afterMigration.ok()).toBe(true);
+  const recoveredState = (await afterMigration.json()).data.state;
+  expect(recoveredState.equipmentEdits.values.sensors).toBe('2');
+  expect(recoveredState.equipmentEdits.source).toBe(draft.state.equipmentEdits.source);
 });
 
 test('Gateway is a selectable function host without becoming another ECU @document-contract', async ({ page }) => {
@@ -861,7 +908,7 @@ test('catalog readiness does not move the equipment step under an in-flight clic
   }
 });
 
-test('S09-A keeps review navigation available during a real pending automatic analysis and START blocked @s09-primary-navigation-busy', async ({ page }) => {
+test('S09-A keeps review navigation available during a real pending explicit analysis and START blocked @s09-primary-navigation-busy', async ({ page }) => {
   const project = `nis-e2e-s09-primary-busy-${randomUUID()}`;
   const input = `4 Zone Controller
 20 Sensoren:
@@ -894,6 +941,8 @@ Klima 1 s`;
   let routeError: Error | undefined;
   let deadline = 0;
   let calls = 0;
+  let armed = false;
+  let allIntakePosts = 0;
   let realResponse: { status: number; bytes: number; sha256: string } | undefined;
   let browserResponseWaitError: string | undefined;
   const isHeld = () => received && !delivered && !routeError && Date.now() < deadline;
@@ -909,9 +958,8 @@ Klima 1 s`;
         const request = input instanceof Request ? input : undefined;
         const url = new URL(request?.url ?? String(input), location.href);
         const method = String(init?.method ?? request?.method ?? 'GET').toUpperCase();
-        targeted = url.origin === location.origin && method === 'GET'
-          && url.pathname === '/api/engineering/agent/review-session'
-          && !new Headers(init?.headers ?? request?.headers).has('X-Project-ID');
+        targeted = url.origin === location.origin && method === 'POST'
+          && url.pathname === '/api/engineering/agent/document-intake';
       } catch { /* Keep native fetch validation and errors authoritative. */ }
       const pending = Reflect.apply(originalFetch, this, args) as ReturnType<typeof window.fetch>;
       if (targeted) {
@@ -931,26 +979,25 @@ Klima 1 s`;
   const browserResponsePromise = page.waitForResponse(response => {
     const request = response.request();
     const url = new URL(response.url());
-    return request.method() === 'GET' && url.origin === expectedOrigin
-      && url.pathname === '/api/engineering/agent/review-session'
-      && !Object.keys(request.headers()).some(name => name.toLowerCase() === 'x-project-id');
+    return request.method() === 'POST' && url.origin === expectedOrigin
+      && url.pathname === '/api/engineering/agent/document-intake';
   }).catch(error => {
     browserResponseWaitError = error instanceof Error ? error.name : 'Error';
     return undefined;
   });
   page.on('request', request => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/engineering/agent/document-intake') allIntakePosts += 1;
     if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/agent/chat') {
       try {
         if (request.postDataJSON()?.wizard_command?.action === 'START') startRequests.push(request.url());
       } catch { /* Record only START requests; do not retain request contents. */ }
     }
   });
-  await page.route('**/api/engineering/agent/review-session', async route => {
+  await page.route('**/api/engineering/agent/document-intake', async route => {
     const request = route.request();
     const requestUrl = new URL(request.url());
-    const hasProjectId = Object.keys(request.headers()).some(name => name.toLowerCase() === 'x-project-id');
-    if (request.method() !== 'GET' || requestUrl.origin !== expectedOrigin
-      || requestUrl.pathname !== '/api/engineering/agent/review-session' || hasProjectId) {
+    if (!armed || request.method() !== 'POST' || requestUrl.origin !== expectedOrigin
+      || requestUrl.pathname !== '/api/engineering/agent/document-intake') {
       await route.continue();
       return;
     }
@@ -958,16 +1005,16 @@ Klima 1 s`;
     try {
       calls += 1;
       expect(calls).toBe(1);
-      expect(route.request().method()).toBe('GET');
+      expect(route.request().method()).toBe('POST');
       expect(new URL(route.request().url()).origin).toBe(expectedOrigin);
       const actual = await route.fetch({ maxRedirects: 0, timeout: 30_000 });
       const body = await actual.body();
       expect(actual.status()).toBe(200);
       realResponse = { status: actual.status(), bytes: body.length, sha256: createHash('sha256').update(body).digest('hex') };
       received = true;
-      deadline = Date.now() + 30_000;
+      deadline = Date.now() + 12_000;
       await Promise.race([release, new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Held real review-session GET exceeded 30000 ms')), 30_000);
+        timer = setTimeout(() => reject(new Error('Held real document-intake POST exceeded 12000 ms')), 12_000);
       })]);
       await route.fulfill({ response: actual });
       delivered = true;
@@ -985,7 +1032,18 @@ Klima 1 s`;
     await dialog.getByTitle('Projektname', { exact: true }).click();
     await dialog.locator('#engineering-project-name').fill('Inventar S09-A');
     await dialog.getByRole('textbox', { name: 'Projektbeschreibung', exact: true }).fill(input);
+    await expect.poll(async () => {
+      const saved = await page.request.get('/api/engineering/agent/wizard-intake?mode=full', { headers: { 'X-Project-ID': project } });
+      if (!saved.ok()) return false;
+      const state = (await saved.json()).data?.state;
+      return state?.taskText === input;
+    }, { timeout: 15000, message: 'Initial project source is saved before arming the analysis hold' }).toBe(true);
+    expect(allIntakePosts).toBe(0);
+    armed = true;
     await dialog.getByRole('button', { name: 'Quelle übernehmen und analysieren', exact: true }).click();
+    await expect.poll(() => received || Boolean(routeError), { timeout: 12000, message: 'The real explicit document-intake response is held' }).toBe(true);
+    if (routeError) throw routeError;
+    requireHeld();
     await dialog.getByTitle('Geräteumfang', { exact: true }).click();
 
     const labels = { sensors: 'Sensoren', actuators: 'Aktoren', ecus: 'Controller', gateways: 'Gateways' };
@@ -994,7 +1052,7 @@ Klima 1 s`;
     await expect(dialog.getByTitle('Geräteumfang', { exact: true })).toHaveClass(/active/);
     await expect(dialog.getByRole('group', { name: 'Geräteumfang prüfen', exact: true })).toBeVisible();
 
-    await expect.poll(() => received || Boolean(routeError), { message: 'The real automatic review-session GET arrives or reports failure' }).toBe(true);
+    await expect.poll(() => received || Boolean(routeError), { message: 'The real explicit document-intake POST arrives or reports failure' }).toBe(true);
     if (routeError) throw routeError;
     requireHeld();
     await expect(dialog.getByRole('status').filter({ hasText: 'Lokale KI startet' })).toBeVisible();
@@ -1004,6 +1062,7 @@ Klima 1 s`;
     expect(realResponse!.bytes).toBeGreaterThan(0);
     expect(realResponse!.sha256).toMatch(/^[a-f0-9]{64}$/);
     expect(calls).toBe(1);
+    expect(allIntakePosts).toBe(1);
     expect(startRequests).toHaveLength(0);
 
     const next = dialog.locator('.eng-agent-questionnaire-head').getByRole('button');
@@ -1018,9 +1077,10 @@ Klima 1 s`;
     releaseResponse();
   }
 
-  await expect.poll(() => delivered || Boolean(routeError), { message: 'The unchanged real review-session response is released' }).toBe(true);
+  await expect.poll(() => delivered || Boolean(routeError), { message: 'The unchanged real document-intake response is released' }).toBe(true);
   if (routeError) throw routeError;
   expect(calls).toBe(1);
+  expect(allIntakePosts).toBe(1);
   expect(realResponse).toBeDefined();
   const browserResponse = await browserResponsePromise;
   expect(browserResponseWaitError).toBeUndefined();

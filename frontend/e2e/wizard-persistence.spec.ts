@@ -132,9 +132,9 @@ test('unfinished wizard resumes from gallery and a clean browser after app resta
     await description.fill(nativeSourceInput);
     await expect(description).toBeFocused();
     await expect(basis.getByRole('spinbutton', { name: 'Sensoren: Basisanzahl', exact: true })).toHaveValue('101');
-    const basisNetworkRow = basis.getByRole('table', { name: 'Kommunikationssysteme als Basisangabe', exact: true }).locator('tbody tr').first();
+    const basisNetworkRow = basis.getByRole('table', { name: 'Kommunikationssysteme als Basisangabe', exact: true }).locator('tr[data-communication-system-id=\"lin\"], tr[data-communication-system-id=\"detected:lin\"]');
     const basisNetworkId = await basisNetworkRow.getAttribute('data-communication-system-id');
-    expect(basisNetworkId).toBeTruthy();
+    expect(['lin', 'detected:lin']).toContain(basisNetworkId);
     await basisNetworkRow.getByRole('spinbutton').fill('4');
     await nativeDialog.getByLabel('Weitere Hinweise', { exact: true }).fill('Basisangaben bleiben ausdrückliche Nutzerangaben.');
     await fresh.waitForTimeout(1100);
@@ -165,7 +165,7 @@ test('unfinished wizard resumes from gallery and a clean browser after app resta
     await expect(galleryDialog.locator('#engineering-project-name')).toHaveValue(nativeName);
     expect(hashText(await galleryDescription.inputValue())).toBe(nativeSourceSha256);
     await expect(galleryDialog.getByRole('spinbutton', { name: 'Sensoren: Basisanzahl', exact: true })).toHaveValue('101');
-    await expect(galleryDialog.locator(`tr[data-communication-system-id="${basisNetworkId}"]`).getByRole('spinbutton')).toHaveValue('4');
+    await expect(galleryDialog.locator(`tr[data-communication-system-id="lin"]`).getByRole('spinbutton')).toHaveValue('4');
     await galleryDialog.getByTitle('Netzarchitektur', { exact: true }).click();
     await expect(galleryDialog.getByTitle('Netzarchitektur', { exact: true })).toHaveClass(/active/);
     await galleryPage.waitForTimeout(1000);
@@ -198,7 +198,7 @@ test('unfinished wizard resumes from gallery and a clean browser after app resta
       await expect(plainDialog.locator('#engineering-project-name')).toHaveValue(nativeName);
       expect(hashText(await plainDescription.inputValue())).toBe(nativeSourceSha256);
       await expect(plainDialog.getByRole('spinbutton', { name: 'Sensoren: Basisanzahl', exact: true })).toHaveValue('101');
-      await expect(plainDialog.locator(`tr[data-communication-system-id="${basisNetworkId}"]`).getByRole('spinbutton')).toHaveValue('4');
+      await expect(plainDialog.locator(`tr[data-communication-system-id="lin"]`).getByRole('spinbutton')).toHaveValue('4');
       await plainDialog.getByTitle('Netzarchitektur', { exact: true }).click();
       await expect(plainDialog.getByTitle('Netzarchitektur', { exact: true })).toHaveClass(/active/);
       await nativePlainPage.waitForTimeout(1000);
