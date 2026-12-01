@@ -413,7 +413,10 @@ def test_function_and_interface_scope_survive_window_boundaries():
 def test_explicit_aggregate_quantity_does_not_become_a_single_named_device_in_task():
     from backend.nis.agent.orchestration.project_intake import compose_document_proposal
     result=compose_document_proposal([{'components':[{'name':'3 Sensoren','kind':'INSTANCE','role':'SENSOR','quantity':3,'source_quote':'3 Sensoren'}],'technologies':[]}])
-    assert 'Die 3 durch 1 Quellenangaben belegten Geräteinstanzen' in result['proposed_task']
+    assert 'Die 1 Geräteangaben mit Stückzahlen gemeinsam prüfen' in result['proposed_task']
+    assert 'Geräteangaben: 3 Sensoren' in result['proposed_task']
+    assert 'Benannte Geräte: 3 Sensoren' not in result['proposed_task']
+    assert result['components'][0]['quantity'] == 3
     assert '1 konkret benannten Geräte' not in result['proposed_task']
 
 
@@ -2337,3 +2340,126 @@ def test_technology_context_uses_trimmed_quote_offset_after_preserved_blanklines
     assert actual == expected
     checked = validate_document_interpretation(resolved, source)
     assert {tuple(item['source_context']) for item in checked['technologies']} == expected
+
+
+def test_source_scope_strips_role_list_heading_but_retains_named_gateway():
+    from backend.nis.agent.orchestration.project_intake import document_source_scope
+    assert document_source_scope(['Anlage', 'Sensoren:']) == ['Anlage']
+    assert document_source_scope(['Anlage', 'Zentrales Gateway']) == ['Anlage', 'Zentrales Gateway']
+    assert document_source_scope(['Anlage', '2.1 Central Gateway']) == ['Anlage', '2.1 Central Gateway']
+
+
+def test_illustration_source_keeps_explicit_function_but_never_turns_example_count_into_hardware():
+    from backend.nis.agent.orchestration.project_intake import document_component_sources, document_source_references
+    source = '# Beispiel Sensorik\n2 Sensoren\nMotorstromüberwachung\n'
+    units = document_component_sources(document_source_references(source))
+    assert any('2 Sensoren' in unit['text'] and unit['policy']['kind'] == 'REQUIREMENT' for unit in units)
+    assert any('Motorstromüberwachung' in unit['text'] and unit['policy']['kind'] == 'FUNCTION' for unit in units)
+    assert not any('2 Sensoren' in unit['text'] and unit['policy']['kind'] == 'INSTANCE' for unit in units)
+
+
+def test_multiple_aggregate_device_facts_are_not_named_singletons_or_silently_summed():
+    from backend.nis.agent.orchestration.project_intake import compose_document_proposal
+    facts = [{'name': f'{count} Sensoren', 'kind': 'INSTANCE', 'role': 'SENSOR', 'quantity': count,
+              'source_quote': f'{count} Sensoren'} for count in (2, 3)]
+    result = compose_document_proposal([{'components': facts, 'technologies': []}])
+    assert result['components'] == facts
+    assert 'Überschneidungen und Widersprüche klären' in result['proposed_task']
+    assert 'Benannte Geräte:' not in result['proposed_task']
+    assert '5 konkret benannten' not in result['proposed_task']
+
+
+def test_registered_quantified_sensor_nouns_share_source_policy():
+    from backend.nis.agent.orchestration.project_intake import document_component_policy
+    for source, count in (('16 elektrische Messstellen', 16), ('10 intelligente Messknoten', 10), ('12 Positionsrückführungen', 12)):
+        assert document_component_policy(source) == {'kind': 'INSTANCE', 'role': 'SENSOR', 'quantity': count}
+
+
+def test_registered_sensor_nouns_do_not_override_normative_or_example_scope():
+    from backend.nis.agent.orchestration.project_intake import document_component_policy, document_component_sources, document_source_references
+    for source in ('Jede Funktion soll 16 elektrische Messstellen unterstützen', 'Pro Controller müssen 10 intelligente Messknoten unterstützt werden', 'Das System soll maximal 12 Positionsrückführungen unterstützen'):
+        assert document_component_policy(source)['kind'] == 'REQUIREMENT'
+    source = '# Beispiel Sensorik\n16 elektrische Messstellen\n'
+    units = document_component_sources(document_source_references(source))
+    assert not any('16 elektrische Messstellen' in unit['text'] and unit['policy'] and unit['policy']['kind'] == 'INSTANCE' for unit in units)
+
+
+def test_explicit_normative_controller_host_keeps_requirement_and_literal_quantity():
+    from backend.nis.agent.orchestration.project_intake import document_quantity_analysis, document_component_sources, document_source_references
+    for source in ('Vier Temperatursensoren und drei Lüfter\nsollen durch eine gemeinsame Steuerung geregelt werden.', 'Sensors shall be controlled by one controller.'):
+        units = document_component_sources(document_source_references(source))
+        assert any(unit['policy'] and unit['policy']['kind'] == 'REQUIREMENT' for unit in units)
+        result = document_quantity_analysis(source)
+        evidence = [row for row in result['evidence'] if row['role'] == 'ecus']
+        assert len(evidence) == 1 and evidence[0]['quantity'] == 1
+        start, end = evidence[0]['source_span']
+        assert source[start:end] == evidence[0]['source_quote']
+
+
+def test_normative_host_does_not_promote_limits_options_examples_or_abstract_functions():
+    from backend.nis.agent.orchestration.project_intake import document_quantity_analysis
+    for source in ('Es soll durch maximal eine Steuerung geregelt werden.', 'Es soll optional durch eine Steuerung geregelt werden.', 'Je Sensor soll durch eine Steuerung geregelt werden.', '# Beispiel\nEs soll durch eine Steuerung geregelt werden.', 'Es soll durch eine Funktion geregelt werden.'):
+        result = document_quantity_analysis(source)
+        assert not any(row['role'] == 'ecus' for row in result['evidence'])
+
+
+def test_single_optional_or_capacity_quantity_is_not_installed_inventory():
+    from backend.nis.agent.orchestration.project_intake import document_component_policy, document_quantity_analysis
+    for source in ('Optional: 10 intelligente Messknoten', 'Maximal 12 Positionsrückführungen', 'Unterstützt bis zu 16 elektrische Messstellen', 'Optional: 3 Sensoren', 'Maximal 3 Sensoren'):
+        assert document_component_policy(source)['kind'] == 'REQUIREMENT'
+        assert not any(row['role'] == 'sensors' for row in document_quantity_analysis(source)['evidence'])
+
+
+@pytest.mark.parametrize('header', ['Kommunikation:', 'Communication:'])
+@pytest.mark.parametrize('declaration,role,count', [
+    ('1 Building Gateway','gateways',1),('2 Sensoren','sensors',2),
+    ('3 Aktoren','actuators',3),('1 Controller','ecus',1),
+])
+def test_plain_communication_paragraph_does_not_consume_later_explicit_inventory(header,declaration,role,count):
+    from backend.nis.agent.orchestration.project_intake import document_quantity_analysis
+    source=header+'\n- Ethernet zum Gateway\n\n'+declaration
+    value=document_quantity_analysis(source)
+    assert value['roles'][role]['state']=='KNOWN'
+    assert value['roles'][role]['quantity']==count
+    assert any(row['source_quote']==declaration for row in value['evidence'])
+
+
+@pytest.mark.parametrize('source', [
+    'Kommunikation:\n- Ethernet zum Gateway\n\n- 2 Sensoren',
+    '## Schnittstellen\nEthernet\n\n2 Sensoren',
+    'Kommunikation:\nEthernet für 2 Sensoren',
+])
+def test_bulleted_structured_and_transport_usage_remain_interface_scope(source):
+    from backend.nis.agent.orchestration.project_intake import document_quantity_analysis
+    assert document_quantity_analysis(source)['roles']['sensors']['state']=='UNKNOWN'
+
+
+def test_counted_inventory_captions_bind_counted_members_without_losing_total():
+    from backend.nis.agent.orchestration.project_intake import document_source_references, document_component_sources, document_source_contexts
+    source = '4 Aktoren:\n- 2 PWM-Ventile\n- 1 DC-Motorcontroller über CAN-FD\n- 1 Relaisausgang'
+    units = document_component_sources(document_source_references(source))
+    assert any(unit['text'] == '4 Aktoren:' and unit['policy']['quantity'] == 4 for unit in units)
+    members = [unit for unit in units if unit.get('inventory_role') == 'ACTUATOR']
+    assert [unit['policy']['quantity'] for unit in members] == [2, 1, 1]
+    assert all(unit['source_context'][-1] == '4 Aktoren:' for unit in members)
+
+
+def test_counted_inventory_rejects_optional_and_type_members():
+    from backend.nis.agent.orchestration.project_intake import document_source_references, document_component_sources
+    source = '4 Aktoren:\n- 2 optional Ventile\n- 1 Aktortyp\n- 1 Beispiel Motor'
+    units = document_component_sources(document_source_references(source))
+    assert not any(unit.get('inventory_role') == 'ACTUATOR' for unit in units)
+
+
+def test_bare_inventory_caption_keeps_source_role_and_context():
+    from backend.nis.agent.orchestration.project_intake import document_component_sources, document_source_references
+    units = document_component_sources(document_source_references('Sensoren\n- Temperatursensor'))
+    member = next(unit for unit in units if 'Temperatursensor' in unit['text'])
+    assert member['inventory_role'] == 'SENSOR'
+    assert member['source_context'][-1] == 'Sensoren'
+
+
+def test_oversized_counted_inventory_member_is_rejected():
+    from backend.nis.agent.orchestration.project_intake import document_component_sources, document_source_references
+    with pytest.raises(ValueError, match='Maximal 1000'):
+        document_component_sources(document_source_references('Aktoren\n- 1001 Motoren'))

@@ -259,13 +259,33 @@ behalten ihren Text und jede Seite ihre Nummer. Benötigen mehr als acht Seiten
 Bildauswertung, fordert der Wizard zum Aufteilen der Datei auf.
 
 
-### Optionale Mengenbasis in Schritt 1 (30.11.2026)
+### Mengenbasis im Wizard (fortgeschrieben 01.12.2026)
 
-Geräte- und Kommunikationsmengen sind bereits unter der Projektbeschreibung als
-optionale Nutzerangaben editierbar. Sie verwenden dieselben vorhandenen
-equipmentEdits/communicationSystemEdits und denselben versionierten Projektentwurf
-wie die spätere Geräteprüfung. Leere Eingaben bleiben offen, eine ausdrücklich
-angegebene Null bleibt Null. Mengen erzeugen keine Geräte, Funktionen oder Cluster.
-Nach Quellenänderung bleiben bisherige Mengen als noch ungebundene Basis sichtbar;
-erst die ausdrückliche Quellenübernahme bindet sie an die aktuelle Quelle. Spätere
-Quellenbefunde und konkrete Geräte müssen weiterhin abgeglichen werden.
+Unter der Projektbeschreibung stehen die Gerätezahlen als „Basisangaben“.
+Kommunikationstechniken und ihre erste Mengeneingabe gehören in Schritt 2.
+Beide verwenden weiterhin dieselben equipmentEdits/communicationSystemEdits
+und den versionierten Projektentwurf. Leere Eingaben bleiben offen, eine
+ausdrückliche Null bleibt Null. Mengen erzeugen keine Geräte, Funktionen oder
+Cluster. Nach Quellenänderung bleiben alte Mengen ungebunden sichtbar, bis die
+Quelle ausdrücklich übernommen und die Befunde erneut abgeglichen wurden.
+
+### Abgeleitete Quellenmengen und lokale Antwortkorrektur (01.12.2026)
+
+Die Quellenmengenrevision inventory-source-v2 bindet Klauselwortlaut und exakte
+Originalspans. Optionale Bestände und Kapazitätsgrenzen sind Anforderungen;
+explizit installierte unabhängige Klauseln behalten ihre physische Mengenangabe.
+Die bisher registrierten zusätzlichen Compute-Familien ergänzen den allgemeinen
+Controllerumfang; ausdrücklich enthaltene Teilmengen bleiben UNKNOWN, statt
+doppelt gezählt zu werden. Die ganze normative Aussage bleibt REQUIREMENT, auch
+wenn ein separat belegter passiver Controller-Funktionsträger seine eigene
+quantifizierte Fundstelle erhält. Daraus folgt keine Freigabe zur Modelländerung.
+Neue Parserrevisionen invalidieren abgeleitete Mengenfragen und Entscheidungen;
+Originalquelle, Review-/Projektbindung und Audit werden weiterverwendet.
+
+Kommunikationsantworten verwenden dieselbe Messgrößen-/Befehlsbindung wie der
+abschließende Referenzvalidator, bevor die jeweilige Teilantwort zwischengespeichert
+wird. Spätere Vorwärtsverweise und Vollständigkeit bleiben abschließende Prüfungen.
+Ein bereits gültiger Entwurf mit offenen Prüfpunkten geht in REVIEW_REQUIRED;
+die offenen Befunde bleiben erhalten. Nur echte Validierungsfehler lösen die
+begrenzte Profilkorrektur aus. Dies ersetzt weder Review/Apply, technische Gates,
+Hardware-/Timing-/Safety-Nachweise noch erfolgreiche native Simulation.

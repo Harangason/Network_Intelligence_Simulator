@@ -11,6 +11,7 @@ WORDS = {'ein': 1, 'eine': 1, 'einen': 1, 'einem': 1, 'einer': 1, 'eins': 1,
          'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
          'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10}
 NUMBER = r'(\d+|' + '|'.join(WORDS) + ')'
+INSTALLATION_ASSERTION = r'\b(?:installiert|verbaut|vorhanden|installed|fitted|mounted|present)\b'
 
 
 def canonical_quantity_line(raw):
@@ -28,6 +29,16 @@ def canonical_quantity_line(raw):
     if after:
         line = after[2] + ' ' + after[1]
     return re.sub(r'[^a-z0-9]+', ' ', line).strip()
+
+
+
+def uncommitted_inventory_member(text):
+    """List intent is independent of hardware qualification or industry."""
+    value = canonical_quantity_line(text)
+    return bool(re.search(
+        r'\b(?:optional(?:e[rsnm]?)?|optionally|beispiel\w*|examples?|alternativ\w*|oder|or|'
+        r'\w*typ(?:en)?|\w*types?|muss|muessen|must|shall|soll|sollen|should)\b|\b(?:z b|e g)\b',
+        value, re.I))
 
 
 def explicit_zero_quantity(text):
@@ -60,7 +71,7 @@ def resolve_quantity_evidence(candidates):
     Callers retain source policy and current project authority. This pure
     projection does not instantiate hardware or approve a source decision.
     """
-    candidates = list(candidates)
+    candidates = [row for row in candidates if not row.get('quantity_constraint')]
     results = {}
     conflicts = []
     legacy = {}
@@ -91,15 +102,29 @@ def resolve_quantity_evidence(candidates):
         unknown = any(len(a) < len(b) and b[:len(a)] == a for a in bound_scopes for b in bound_scopes)
         role_conflicts = []
         for scope, scoped in scopes.items():
-            totals, families = [], {}
+            totals, families, additional_families = [], {}, {}
             for row in scoped:
                 label = row['family']
                 is_total = bool(re.fullmatch(rule['generic'], label))
                 if role == 'ecus' and re.search(r'\becus?\b', label):
                     is_total = False
-                (totals if is_total else families.setdefault(label, [])).append(row)
+                is_additional = bool(rule.get('additional_compute') and
+                                     re.fullmatch(rule['additional_compute'], label))
+                target = additional_families if is_additional else families
+                (totals if is_total else target.setdefault(label, [])).append(row)
+            # Dedicated compute families are additional to the generic control
+            # population, as registered centrally. Explicit subset wording does
+            # not prove disjointness and must stay open for source review.
+            if additional_families and (totals or families) and any(
+                    re.search(r'\b(?:davon|darunter|inklusive|einschliesslich|eingeschlossen|includes?|including|included|subset|enthalten|inbegriffen)\b|\bof which\b',
+                              row['source_quote'], re.I)
+                    for members in additional_families.values() for row in members):
+                unknown = True
+                continue
+            additional_sum = sum(members[0]['quantity'] for members in additional_families.values()
+                                 if len({item['quantity'] for item in members}) == 1)
             distinct_totals = {item['quantity'] for item in totals}
-            family_conflicts = [(family, members) for family, members in families.items()
+            family_conflicts = [(family, members) for family, members in {**families, **additional_families}.items()
                                 if len({item['quantity'] for item in members}) > 1]
             family_labels = list(families)
             if any(a != b and re.sub(r'\s+', '', a) == re.sub(r'\s+', '', b)
@@ -137,7 +162,7 @@ def resolve_quantity_evidence(candidates):
                         ids = list(dict.fromkeys(item['id'] for item in involved))
                         role_conflicts.append({'role': role, 'scope': list(scope), 'family': family, 'evidence_ids': ids})
                 continue
-            scope_values.append(next(iter(distinct_totals)) if distinct_totals else family_sum)
+            scope_values.append((next(iter(distinct_totals)) if distinct_totals else family_sum) + additional_sum)
         # An unresolved containment or overlapping group must not become an
         # actionable conflict merely because another disjoint group exists.
         if unknown:
@@ -185,9 +210,21 @@ def quantity_evidence_candidates(text, *, contexts=None):
             if index < 0:
                 raise ValueError('Quellenkontext für Mengenbeleg fehlt.')
             scope = list(scopes[index])
-        clauses = re.split(r'[,;.!?]|\b(?:und|and|sondern|but|instead|aber)\b', safe, flags=re.I)
-        for clause_index, clause in enumerate(clauses):
+        separators = list(re.finditer(r'[,;.!?]|\b(?:und|and|sondern|but|instead|aber)\b', safe, re.I))
+        boundaries = [(0 if index == 0 else separators[index-1].end(),
+                       separators[index].start() if index < len(separators) else len(safe))
+                      for index in range(len(separators)+1)]
+        inherited_constraint = False
+        qualifier = r'\b(?:optional(?:e[rsnm]?)?|optionally|maximal|maximum|mindestens|minimum|hoechstens|at most|at least|bis zu|up to|unterstuetzt|unterstuetzen|supports?|capacity|kapazitaet|beispielsweise|for example)\b'
+        for clause_index, (clause_start, clause_end) in enumerate(boundaries):
+            if clause_index and re.fullmatch(r'[;.!?]|sondern|but|instead|aber', separators[clause_index-1].group(), re.I):
+                inherited_constraint = False
+            clause = safe[clause_start:clause_end]
             normalized = canonical_quantity_line(clause)
+            if re.search(INSTALLATION_ASSERTION, normalized):
+                inherited_constraint = False
+            first_number = re.search(r'\b' + NUMBER + r'\b', normalized)
+            leading_constraint = bool(first_number and re.search(qualifier, normalized[:first_number.start()]))
             for role, rule in VOCABULARY['roles'].items():
                 nouns = rule['nouns']
                 if rule.get('additional_compute'):
@@ -197,12 +234,19 @@ def quantity_evidence_candidates(text, *, contexts=None):
                     prefix = normalized[:match.start()].split()[-3:]
                     if any(word in {'kein', 'keine', 'nicht', 'ohne', 'no', 'not'} for word in prefix):
                         continue
+                    constraint = (inherited_constraint or bool(re.search(qualifier, normalized[:match.start()]))
+                                  or bool(re.match(r'\s+(?:optional(?:e[rsnm]?)?|optionally)\b', normalized[match.end():]))
+                                  or bool(re.fullmatch(r'\s+(?:maximal|maximum|mindestens|minimum|at most|at least)', normalized[match.end():])))
                     count = int(match[1]) if match[1].isdigit() else WORDS[match[1]]
-                    if count > 1000:
+                    if count > 1000 and not constraint:
                         raise ValueError('Maximal 1000 Geräte pro Geräteart.')
                     label = match[2]
                     identity = hashlib.sha256(f'{start}:{position}:{clause_index}:{role}:{match.start()}:{match.end()}:{quote}'.encode()).hexdigest()
                     candidates.append({'id': identity, 'role': role, 'family': label,
                         'quantity': count, 'source_quote': quote, 'source_span': [start, start + len(quote)],
-                        'source_context': scope})
+                        'source_context': scope,
+                        'source_clause_quote': quote[clause_start:clause_end],
+                        'source_clause_span': [start+clause_start, start+clause_end],
+                        'quantity_constraint': bool(constraint)})
+            inherited_constraint = inherited_constraint or leading_constraint
     return candidates

@@ -103,10 +103,54 @@ def migrate_draft(value):
 
 def parse_requirement(requirement: str, industry: str | None = None) -> dict:
     """Extract only explicit inventory. Missing facts become actionable gaps."""
-    from backend.nis.agent.orchestration.project_intake import document_quantity_analysis
-    from backend.nis.agent.tools.inventory_quantities import mask_invalid_quantity_tokens
+    from backend.nis.agent.orchestration.project_intake import document_quantity_analysis, document_source_references, document_component_sources
+    from backend.nis.agent.tools.inventory_quantities import mask_invalid_quantity_tokens, canonical_quantity_line
     source_quantities = document_quantity_analysis(requirement)
     counting_text = mask_invalid_quantity_tokens(requirement)
+    allowed_counts = {
+        role: source_quantities['roles'][key]['quantity']
+        for key, role in [('sensors', 'SENSOR'), ('actuators', 'ACTUATOR'),
+                          ('ecus', 'CONTROLLER'), ('gateways', 'GATEWAY')]
+        if source_quantities['roles'][key]['state'] == 'KNOWN'
+    }
+    # Admission is per original quantified clause, not merely per role budget.
+    # Ambiguous qualified clauses fail closed; source offsets remain unchanged by masking.
+    role_keys = {'SENSOR': 'sensors', 'ACTUATOR': 'actuators', 'CONTROLLER': 'ecus', 'GATEWAY': 'gateways'}
+    source_rows = document_source_references(requirement)
+    source_units = document_component_sources(source_rows)
+    row_spans = {}
+    cursor = 0
+    for source_row in source_rows:
+        row_spans[source_row['source_ref']] = (cursor, cursor + len(source_row['text']))
+        cursor += len(source_row['text'])
+    def admits_quantity(role, quantity, start, end, matched_text):
+        for unit in source_units:
+            policy = unit.get('policy') or {}
+            span = row_spans.get(unit['source_ref'].split('.')[0])
+            if (span and span[0] <= start < end <= span[1]
+                    and unit.get('inventory_role') == role and unit.get('source_intent') == 'INVENTORY'
+                    and policy.get('kind') == 'INSTANCE' and policy.get('role') == role
+                    and policy.get('quantity') == quantity
+                    and unit['text'].strip() == requirement[span[0]:span[1]].strip()):
+                return True
+        for row in source_quantities['evidence']:
+            span = row.get('source_clause_span')
+            if (row.get('role') != role_keys.get(role) or row.get('quantity') != quantity
+                    or row.get('quantity_constraint') or not span or not (span[0] <= start < end <= span[1])):
+                continue
+            # The numeric match must be the same registered source family, not
+            # another equal-sized group in the same source clause.
+            if not re.search(r'(?<!\w)' + re.escape(row['family']) + r'(?!\w)', canonical_quantity_line(matched_text)):
+                continue
+            before = requirement[span[0]:start]
+            after = requirement[end:span[1]]
+            if re.search(r'\b(?:optional(?:e[rsnm]?)?|optionally|maximal|maximum|mindestens|minimum|höchstens|hoechstens|at\s+most|at\s+least|bis\s+zu|up\s+to)\b', before, re.I):
+                continue
+            if re.match(r'^\s*(?:optional(?:e[rsnm]?)?|optionally|maximal|maximum|mindestens|minimum|höchstens|hoechstens|at\s+most|at\s+least)\b', after, re.I):
+                continue
+            return True
+        return False
+
     devices = {}
     count_derived = set()
     counts = {}
@@ -145,7 +189,9 @@ def parse_requirement(requirement: str, industry: str | None = None) -> dict:
         ('ACTUATOR', r'aktor(?:en)?|actuators?', 'Aktor', False),
     ]:
         matches = [match for match in re.finditer(r'\b' + _NUMBER + r'\s+(?:' + pattern + r')\b', counting_text, re.I)
-                   if not _negated(requirement, match)]
+                   if not _negated(requirement, match) and role in allowed_counts
+                   and (int(match[1]) if match[1].isdigit() else _COUNTS[match[1].lower()]) <= allowed_counts[role]
+                   and admits_quantity(role, int(match[1]) if match[1].isdigit() else _COUNTS[match[1].lower()], match.start(), match.end(), match.group(0))]
         if not matches or (not known and any(d['role'] == role for d in devices.values())):
             continue
         match = matches[-1]
@@ -161,7 +207,7 @@ def parse_requirement(requirement: str, industry: str | None = None) -> dict:
     # roles. Unspecified identities are draft slots, never confirmed hardware
     # capabilities, connections or canonical model objects.
     from backend.nis.agent.tools.inventory_details import details
-    explicit_groups = details(counting_text)
+    explicit_groups = details(requirement, allowed_counts=allowed_counts, admit_quantity=admits_quantity)
     original_rows = dict(zip(counting_text.splitlines(), requirement.splitlines()))
     for group in explicit_groups:
         group['source'] = '\n'.join(original_rows.get(line, line) for line in group['source'].splitlines())

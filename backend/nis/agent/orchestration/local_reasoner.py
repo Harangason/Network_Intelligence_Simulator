@@ -3220,7 +3220,7 @@ class LocalEngineeringReasoner:
                         if producer_ids:
                             from backend.nis.agent.orchestration.project_intake import (
                                 _reference_unique, validate_reference_communication_release,
-                                validate_reference_communication_endpoints)
+                                validate_reference_communication_endpoints, validate_reference_communication_binding)
                             communication_identity_correction = _reference_communication_identity_correction(
                                 selected_known_communication, result['communication'], producer_ids, communication_page)
                             _reference_unique([*current['communication'], *result['communication']],
@@ -3251,6 +3251,8 @@ class LocalEngineeringReasoner:
                                     raise ValueError(f"Kommunikation {row['id']}: {error}") from error
                                 validate_reference_communication_endpoints(row, endpoint_devices, endpoint_ports)
                                 validate_reference_communication_release(row)
+                                validate_reference_communication_binding(row, endpoint_devices,
+                                    current['measurements'], current['commands'], prepared['catalog'])
                             result['communication_complete'] = communication_complete
                             calls[-1].update(communication_complete=communication_complete,
                                              communication_page=communication_page,
@@ -3616,11 +3618,11 @@ class LocalEngineeringReasoner:
                     checked_profile = validate_reference_design_profile(current, prepared, list(profile))
                     if any(row['name'].casefold() in reserved_names for row in current['devices']):
                         raise ValueError('Ein Teilnehmername gehört bereits zu einem anderen ursprünglichen Profil. Bestehende Quellnamen beibehalten und abgeleitete Instanzen eindeutig qualifizieren.')
-                    findings = checked_profile['proposal']['unresolved']
-                    if not findings or repair_attempt == 2:
-                        current = deepcopy(checked_profile['proposal'])
-                        break
-                    feedback = {'findings': findings, 'instruction': 'Offene Beispieldaten als begründete Annahmen auslegen; fehlende echte Hardware-/Referenznachweise weiterhin offen kennzeichnen.'}
+                    # A valid profile with open findings is a review proposal.
+                    # Only server-side validation failures trigger replanning;
+                    # do not reinterpret, drop or silently approve open facts.
+                    current = deepcopy(checked_profile['proposal'])
+                    break
                 except (ValueError, KeyError, TypeError) as error:
                     if repair_attempt == 2:
                         raise ValueError(f'Referenzprofil {profile}: {error}') from error

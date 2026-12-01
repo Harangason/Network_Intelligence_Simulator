@@ -2,6 +2,10 @@
 
 ## 1.2.1 – 2026-12-01
 
+- Quellenmengen verwenden auch bei getrennt geschriebenen Gerätenamen und zusammengesetzten Gatewaynamen denselben neutralen Katalog. Zusätzliche Rechenknoten bleiben erhalten; ausdrücklich enthaltene Mengen bleiben zur Klärung offen.
+- Optionale und begrenzte Mengen werden von installiertem Bestand getrennt. Ein ausdrücklich genannter ausführender Controller behält seinen Quellenbezug neben der Anforderung.
+- Die Zuordnung von Messgrößen und Aktorbefehlen wird bereits in der betreffenden Kommunikationsantwort geprüft. Gültige offene Prüfpunkte bleiben im Review und lösen keine vollständige Neuplanung aus.
+
 - Basisangaben zeigen die Gerätezahlen kompakt. Kommunikationssysteme und ihre Mengen lassen sich in Schritt 2 festlegen; Gerätedetails bleiben im Cluster bearbeitbar.
 - Quellenprüfung unterscheidet belegte Nullwerte, offene Angaben und widersprüchliche Mengen. Aufzählungen können als einzelne quellengebundene Geräte geprüft werden, ohne Typ- oder Beispiellisten automatisch zu Geräten zu machen.
 - Mengenentscheidungen erhalten sämtliche Originalbelege, gelten nur für das aktuelle Projekt und bleiben im Wizardentwurf gespeichert. Unabhängige Gerätefamilien und Systembereiche bleiben erhalten.

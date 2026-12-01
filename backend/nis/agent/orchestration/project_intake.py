@@ -2,7 +2,9 @@
 import re
 import unicodedata
 
-from backend.nis.agent.tools.inventory_quantities import VOCABULARY, quantities
+from backend.nis.agent.tools.inventory_quantities import (
+    INSTALLATION_ASSERTION, VOCABULARY, quantities,
+)
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -99,8 +101,9 @@ def compose_document_proposal(parts: list[dict]):
         else:
             task.append(f'Die {len(instances)} Geräteangaben mit Stückzahlen gemeinsam prüfen; Überschneidungen und Widersprüche klären, bevor einzelne Identitäten, Anschlüsse und Funktionszuordnungen geplant werden.')
         names = '; '.join(item['name'] for item in instances)
-        task.append('Benannte Geräte: ' + names + '.' if len(names) <= 3500
-                    else 'Die vollständige Liste benannter Geräte steht in den Quellenbefunden unter INSTANCE.')
+        label = 'Benannte Geräte: ' if instance_count == len(instances) else 'Geräteangaben: '
+        task.append(label + names + '.' if len(names) <= 3500
+                    else 'Die vollständige Liste der Geräteangaben steht in den Quellenbefunden unter INSTANCE.')
     if categories:
         task.append(f'Die {len(categories)} unquantifizierten Gerätegruppen getrennt halten; konkrete Instanzen und Stückzahlen vor einer Geräteerzeugung klären.')
     if functions:
@@ -240,6 +243,12 @@ def document_component_policy(text: str):
     text = text.translate(str.maketrans({char: '-' for char in '\u2010\u2011\u2012\u2013\u2014\u2212'}))
     if re.search(r'^\s*(?:[\w-]*REQ[-_]|AT[-_]\d+\b|Anforderungen\s*:|Requirements\s*:)|\b(?:muss|müssen|must|shall|soll|sollen|should)\b', text, re.I):
         return {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
+    # Match-local quantity intent keeps capacity and options as constraints;
+    # it does not discard independent installed inventory in another clause.
+    from backend.nis.agent.tools.inventory_quantities import quantity_evidence_candidates
+    quantity_rows = quantity_evidence_candidates(text)
+    if quantity_rows and all(row.get('quantity_constraint') for row in quantity_rows):
+        return {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
     label = re.sub(r'^\s*(?:[-*]\s+)?\*{0,2}', '', text).strip().rstrip('*')
     if (explicit_zero_quantity(label)
             or re.match(r'^(?:je|pro|per|each)\b|^\d+\s+(?:der|of)\s+\d+\b', label, re.I)
@@ -292,7 +301,7 @@ def document_component_policy(text: str):
         role = 'CONTROLLER'
     elif re.match(r'\s*(?:Greifer|Greifarm|Endeffektor|[\w-]*motor(?:en)?|[\w-]*(?:aktuator|aktor)(?:en)?)\b', text, re.I):
         role = 'ACTUATOR'  # Integrated feedback does not change the actuator's hardware role.
-    elif re.search(r'[\w-]*sensor(?:en|s)?\b|sensorik|\b(?:LiDAR|Radar|Kameras?|IMU|Encoder|Scanner|Waagen?|Messtaster)\b', text, re.I):
+    elif re.search(r'[\w-]*sensor(?:en|s)?\b|sensorik|\b(?:LiDAR|Radar|Kameras?|IMU|Encoder|Scanner|Waagen?|Messtaster)\b', text, re.I) or quantities(text).get('sensors', 0):
         role = 'SENSOR'
     elif re.search(r'aktor|actuator|aktuator|[\w-]*motor(?:en|s)?\b|reaktionsräder|pumpenmechanik|greifer', text, re.I) or quantities(text).get('actuators', 0):
         role = 'ACTUATOR'
@@ -342,9 +351,11 @@ def document_source_contexts(source: str):
         text = line.strip()
         markdown = re.match(r'^(#{1,6})\s+(.+?)(?:\s+#+)?$', text)
         heading = re.match(r'^(\d+(?:\.\d+)*)[.)]?\s+(.+)', text)
-        plain_inventory = (not markdown and not heading and text and
-                           document_chapter_kind(text) == 'inventory' and
-                           _document_inventory_caption_role(text) is not None)
+        inventory_candidate = (not markdown and text and not re.match(r'^[-*]\s+', text)
+                               and not (heading and _document_context_heading(text))
+                               and _document_inventory_caption_role(text) is not None)
+        next_item = next((item.strip() for item in source[offset+len(line):].splitlines() if item.strip()), '') if inventory_candidate else ''
+        plain_inventory = bool(inventory_candidate and re.match(r'^[-*]\s+\S', next_item))
         if plain_inventory:
             inventory_caption = text
             offsets.append(offset + len(line))
@@ -385,8 +396,9 @@ def document_chapter_kind(caption: str) -> str | None:
 
 
 def _document_inventory_caption_role(caption: str) -> str | None:
-    from backend.nis.agent.tools.inventory_quantities import canonical_quantity_line
+    from backend.nis.agent.tools.inventory_quantities import canonical_quantity_line, NUMBER
     value = canonical_quantity_line(caption.rstrip(':').strip())
+    value = re.sub(r'^' + NUMBER + r'\s+', '', value, count=1)
     for key, role in (('sensors', 'SENSOR'), ('actuators', 'ACTUATOR')):
         rule = VOCABULARY['roles'][key]
         if re.fullmatch(rule['nouns'], value) and re.fullmatch(rule['generic'], value):
@@ -400,6 +412,25 @@ def _document_inventory_member_role(text: str, context: list[str]) -> str | None
         return None
     role = _document_inventory_caption_role(context[-1])
     if not role or any(document_chapter_kind(item) in {'architecture', 'interfaces', 'requirements', 'illustration', 'functions', 'assurance'} for item in context[:-1]):
+        return None
+    from backend.nis.agent.tools.inventory_quantities import NUMBER, canonical_quantity_line, mask_invalid_quantity_tokens
+    normalized = canonical_quantity_line(mask_invalid_quantity_tokens(text))
+    counted = re.fullmatch(NUMBER + r'\s+([^,;]+)', normalized, re.I) if re.match(r'^\s*[-*]\s+', text) else None
+    if counted:
+        if counted[1] == '0' or re.search(r'\b(?:optional(?:e[rsnm]?)?|optionally|maximal|maximum|mindestens|minimum|hoechstens|at most|at least|bis zu|up to|beispiel\w*|examples?|alternativ\w*|oder|or|\w*typ(?:en)?|\w*types?|muss|must|shall)\b', normalized, re.I):
+            return None
+        if document_component_policy(text) and document_component_policy(text)['kind'] in {'FUNCTION', 'REQUIREMENT'}:
+            return None
+        from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY
+        try:
+            DEFAULT_TECHNOLOGY_REGISTRY.profile(counted[2], fields=('id',))
+        except (KeyError, ValueError):
+            pass
+        else:
+            return None  # A bare communication technology is not a device.
+        return role
+    from backend.nis.agent.tools.inventory_quantities import uncommitted_inventory_member
+    if uncommitted_inventory_member(text):
         return None
     match = re.fullmatch(r'\s*[-*]\s*([^\W\d][\w-]*)\s*', text, re.UNICODE)
     if not match:
@@ -426,6 +457,14 @@ def _document_inventory_member_policy(text: str, context: list[str]):
     if not role:
         return None
     base = document_component_policy(text)
+    from backend.nis.agent.tools.inventory_quantities import NUMBER, WORDS, canonical_quantity_line, mask_invalid_quantity_tokens
+    counted = re.match(r'^' + NUMBER + r'\s+', canonical_quantity_line(mask_invalid_quantity_tokens(text)), re.I)
+    if counted:
+        count = int(counted[1]) if counted[1].isdigit() else WORDS[counted[1]]
+        if count > 1000:
+            raise ValueError('Maximal 1000 Geräte pro Geräteart.')
+        if count > 0:
+            return {'kind': 'INSTANCE', 'role': role, 'quantity': count}
     # Known single devices can be bound deterministically; unknown words are
     # offered as a role-bound model proposal, never silently accepted here.
     if not base or base.get('role') != role or base.get('kind') not in {'INSTANCE', 'CATEGORY'}:
@@ -437,7 +476,8 @@ def document_source_scope(context: list[str]) -> list[str]:
     """Remove only a semantic section caption, retaining named device scopes."""
     if not context:
         return []
-    if document_chapter_kind(context[-1]) in {'architecture', 'functions', 'requirements', 'interfaces', 'overview', 'inventory'}:
+    chapter = document_chapter_kind(context[-1])
+    if chapter in {'architecture', 'functions', 'requirements', 'interfaces', 'overview'} or _document_inventory_caption_role(context[-1]) is not None:
         return context[:-1]
     return context[:]
 
@@ -445,7 +485,7 @@ def document_source_scope(context: list[str]) -> list[str]:
 def document_system_scope(context: list[str]) -> list[str]:
     """Keep named systems while crossing shared semantic chapters."""
     for index, caption in enumerate(context):
-        if document_chapter_kind(caption):
+        if document_chapter_kind(caption) or _document_inventory_caption_role(caption) is not None:
             return context[:index]
     return context[:]
 
@@ -532,6 +572,13 @@ def document_component_sources(rows: list, *, scope_prefix=''):
             interface_section = heading[1] if heading else ''
         elif re.match(r'^(?:Aufgaben|Tasks|Responsibilities|Funktionen|Functions|Systemfunktionen|Kernfunktionen|Core functions|Funktionsbeschreibung|Hardware|Architektur|Architecture|Plattform|Platform|Implementierung|Implementation|Sensorik|Aktorik|Anforderungen|Requirements)\s*(?::|\(|$)', structural, re.I) or re.match(r'^(?:Controller|Gateway|ECU)\s*:', structural, re.I):
             interface_section = None
+        # A plain communication list ends before a new paragraph asserting
+        # quantified physical inventory. Structured chapters and bulleted
+        # interface items keep their original scope; transport use is not hardware.
+        if (interface_section == '' and row_policy and row_policy['kind'] == 'INSTANCE'
+                and not re.match(r'^[-*]\s', text)
+                and re.search(r'\n[ \t]*\r?\n[ \t]*$', full_source[:row_offset])):
+            interface_section = None
         if heading and platform_section is not None and not heading[1].startswith(platform_section + '.'):
             platform_section = None
         if re.match(r'^(?:Plattform|Platform|Implementierung|Implementation)\s*(?::|$)', structural, re.I):
@@ -551,7 +598,8 @@ def document_component_sources(rows: list, *, scope_prefix=''):
                 and (row_policy is None or row_policy['kind'] == 'CATEGORY')):
             row_policy = {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
             normative_row = True
-        if any(document_chapter_kind(item) == 'illustration' for item in source_context):
+        if (any(document_chapter_kind(item) == 'illustration' for item in source_context)
+                and not (row_policy and row_policy['kind'] == 'FUNCTION')):
             row_policy = {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
             normative_row = True
         assurance_header = chapter in {'assurance', 'engineering_process'}
@@ -623,7 +671,7 @@ def document_component_sources(rows: list, *, scope_prefix=''):
         if (re.fullmatch(r'(?:[-*_]\s*){3,}', text) or re.fullmatch(r'(?:`{3,}|~{3,})[^`~]*', text)
                 or re.match(r'^(?:Musterprojekt|Sample project)\b', text, re.I)):
             continue  # Document decoration is not executable hardware or a duty.
-        inventory_caption = _document_inventory_caption_role(text) is not None and document_chapter_kind(text) == 'inventory'
+        inventory_caption = _document_inventory_caption_role(text) is not None
         inventory_has_members = False
         if inventory_caption:
             prospective_context = [*source_context, text]
@@ -636,7 +684,7 @@ def document_component_sources(rows: list, *, scope_prefix=''):
                 if _document_inventory_member_role(item, prospective_context):
                     inventory_has_members = True
                     break
-        if function_header or (inventory_caption and inventory_has_members):
+        if function_header or (inventory_caption and inventory_has_members and not (row_policy and row_policy['kind'] == 'INSTANCE')):
             continue  # Listed members cover this caption; an empty category stays open.
         # Markdown headings and two-column numbered index rows navigate the
         # document; they do not declare additional installed hardware.
@@ -729,7 +777,10 @@ def document_component_sources(rows: list, *, scope_prefix=''):
         mixed_hardware = len({p['role'] for p in policies if p and p['kind'] in {'CATEGORY', 'INSTANCE'}}) > 1
         counted_hardware_list = (len(policies) > 1 and all(p and p['kind'] in {'CATEGORY', 'INSTANCE'} for p in policies)
                                  and sum(p['kind'] == 'INSTANCE' for p in policies) > 1)
-        split = len(clauses) > 1 and not normative_row and not function_table and (function_list or prefix or architecture_section is not None or ((mixed_hardware or counted_hardware_list) and not re.search(r'Funktion|Function|Anforderung|REQ|Testf', text, re.I)))
+        explicit_installed_clause = any(
+            policy and policy['kind'] == 'INSTANCE' and re.search(INSTALLATION_ASSERTION, clause, re.I)
+            for clause, policy in zip(clauses, policies))
+        split = len(clauses) > 1 and not normative_row and not function_table and (function_list or prefix or architecture_section is not None or explicit_installed_clause or ((mixed_hardware or counted_hardware_list) and not re.search(r'Funktion|Function|Anforderung|REQ|Testf', text, re.I)))
         for index, clause in enumerate(clauses if split else [text]):
             policy = row_policy if normative_row or function_table else (_document_inventory_member_policy(clause, source_context) or document_component_policy(clause))
             if function_section is not None and not (policy and policy['kind'] == 'REQUIREMENT'):
@@ -1826,7 +1877,7 @@ def document_fact_identity(fact: dict) -> str:
                       ensure_ascii=False, separators=(',', ':'))
 
 
-DOCUMENT_QUANTITY_PARSER_VERSION = 'inventory-source-v1'
+DOCUMENT_QUANTITY_PARSER_VERSION = 'inventory-source-v2'
 
 _DOCUMENT_QUANTITY_ROLES = {'sensors':'SENSOR','actuators':'ACTUATOR','ecus':'CONTROLLER','gateways':'GATEWAY'}
 
@@ -1855,6 +1906,34 @@ def _mark_category_unknown(resolved, components, evidence):
         if state['state']=='KNOWN' or (state['state']=='UNKNOWN' and not state['evidence_ids']):
             state.update(state='UNKNOWN',quantity=None,unknown_reason='UNQUANTIFIED_CATEGORY')
 
+def _document_normative_controller_host(row, policies):
+    """Return the literal explicitly quantified passive controller span, if unambiguous."""
+    from backend.nis.agent.tools.inventory_quantities import quantity_evidence_candidates
+    if row.get('role') != 'ecus' or not any(unit.get('policy') and unit['policy'].get('kind') == 'REQUIREMENT' for unit in policies):
+        return None
+    if any(unit.get('source_intent') in {'ILLUSTRATION', 'TYPE', 'OPTIONAL'} for unit in policies):
+        return None
+    quote = row['source_quote']
+    if re.search(r'\b(?:je|pro|per|each|every|optional|optionally|optional(?:e[rsnm]?)?|maximal|maximum|mindestens|minimum|at\s+most|at\s+least|beispiel\w*|examples?|beispielsweise|for\s+example|z\.\s*b\.)\b', quote, re.I):
+        return None
+    patterns = (r'\bdurch\s+(?P<host>[^,;.!?]+?)\s+(?:geregelt|gesteuert|kontrolliert)\b',
+                r'\b(?:regulated|controlled)\s+by\s+(?P<host>[^,;.!?]+?)(?=\s+(?:and|or|when|while|to|for)\b|[,;.!?]|$)')
+    matches = [match for pattern in patterns for match in re.finditer(pattern, quote, re.I)]
+    if len(matches) != 1:
+        return None
+    match = matches[0]
+    host = match.group('host')
+    policy = document_component_policy(host)
+    host_candidates = quantity_evidence_candidates(host)
+    if not (policy and policy['kind'] == 'INSTANCE' and policy['role'] == 'CONTROLLER'
+            and len(host_candidates) == 1 and host_candidates[0]['role'] == 'ecus'
+            and host_candidates[0]['quantity'] == row['quantity']
+            and host_candidates[0]['family'] == row['family']):
+        return None
+    start = row['source_span'][0] + match.start('host')
+    return {**row, 'source_quote': host, 'source_span': [start, start + len(host)]}
+
+
 def document_quantity_analysis(source: str, components=()):
     """Project current source policy and typed proposals through one resolver."""
     import hashlib
@@ -1881,6 +1960,8 @@ def document_quantity_analysis(source: str, components=()):
     facts={document_fact_identity(fact):fact for fact in components}
     evidence=[]
     for row in quantity_evidence_candidates(source,contexts=(offsets,scopes)):
+        if row.get('quantity_constraint'):
+            continue
         index=bisect_right(row_starts,row['source_span'][0])-1
         if index<0:
             continue
@@ -1893,8 +1974,12 @@ def document_quantity_analysis(source: str, components=()):
                         and unit['policy'].get('kind')=='INSTANCE'
                         and unit['policy'].get('role')==_DOCUMENT_QUANTITY_ROLES[row['role']]
                         and unit['policy'].get('quantity')==row['quantity']]
+        normative_host = None
         if not zero and not matching_units and not (base and base['kind']=='INSTANCE' and base['role']==_DOCUMENT_QUANTITY_ROLES[row['role']]):
-            continue
+            normative_host = _document_normative_controller_host(row, policies)
+            if normative_host is None:
+                continue
+            row = normative_host
         full_context=contexts[bisect_right(offsets,row['source_span'][0])-1]
         fact_ids=[key for key,fact in facts.items() if fact['kind']=='INSTANCE'
                   and fact['role']==_DOCUMENT_QUANTITY_ROLES[row['role']]
@@ -2491,6 +2576,45 @@ def _validate_reference_wire(definition: dict) -> None:
             raise ValueError('Referenzkodierung: diskrete Value-Domain fehlt.')
 
 
+
+def validate_reference_communication_binding(item: dict, devices: dict, measurements: list, commands: list, catalog: dict) -> None:
+    """Apply the final selected measurement/command encoding contract per page."""
+    producer = devices[item['producer_device_id']]
+    consumers = item['consumer_device_ids']
+    aliases = catalog.get('name_aliases', {})
+    def name_identity(name):
+        return aliases.get(name, name.casefold())
+    role = item['role'] or ('MEASUREMENT' if producer['kind'] == 'SENSOR' else
+        'FEEDBACK' if producer['kind'] == 'ACTUATOR' else
+        'COMMAND' if all(devices[key]['kind'] == 'ACTUATOR' for key in consumers) else 'FUNCTION_OUTPUT')
+    wire = item['encoding']
+    if role == 'COMMAND':
+        actuators = [devices[key] for key in consumers if devices[key]['kind'] == 'ACTUATOR']
+        if not actuators:
+            raise ValueError(f"Kommunikation {item['id']}, Sender {item['producer_device_id']}: Stellbefehl benötigt einen tatsächlichen Aktorempfänger.")
+        for actuator in actuators:
+            command = next((row['definition'] for row in commands if row['device_id'] == actuator['id']), None)
+            if command is None:
+                command = next((definition for name, definition in catalog.get('confirmed_commands', {}).items()
+                                if name_identity(name) == name_identity(actuator['name'])), None)
+            if command is None or not _reference_wire_compatible(command, wire):
+                raise ValueError(f"Kommunikation {item['id']}, Sender {item['producer_device_id']}: Kommunikationskodierung passt nicht zur Stellgröße des Aktorempfängers {actuator['id']}.")
+    if role == 'MEASUREMENT':
+        if producer['kind'] != 'SENSOR':
+            raise ValueError(f"Kommunikation {item['id']}, Sender {item['producer_device_id']}: Messdaten benötigen einen tatsächlichen Sensorproduzenten.")
+        measurement = next((row['measurement_id'] for row in measurements if row['device_id'] == producer['id']), None)
+        if measurement is None:
+            measurement = next((choice for name, choice in catalog.get('confirmed_measurements', {}).items()
+                                if name_identity(name) == name_identity(producer['name'])), None)
+        measurement_profile = next((row for row in catalog['measurements'] if row['id'] == measurement), None)
+        expected_semantics = ({measurement_profile['semanticType']} if measurement_profile and 'semanticType' in measurement_profile else
+                              {'STATE', 'ENUM', 'BOOLEAN', 'FLAG'} if measurement_profile and measurement_profile['unit'] in {'code', 'state'} else {'NUMERIC'})
+        if (measurement_profile is None or measurement_profile['unit'] != wire['unit']
+                or wire['semantic']['semantic_type'] not in expected_semantics
+                or ('payloadBytes' in measurement_profile and measurement_profile['payloadBytes'] * 8 != wire['length_bits'])):
+            raise ValueError(f"Kommunikation {item['id']}, Sender {item['producer_device_id']}: Kommunikationskodierung passt nicht zur gewählten Messgröße {measurement or 'unbekannt'}.")
+
+
 def validate_reference_communication_endpoints(item: dict, devices: dict, ports: dict) -> None:
     """Share the exact final LOCAL_IO owner and physical port checks."""
     consumers = item['consumer_device_ids']
@@ -3046,35 +3170,7 @@ def _validate_reference_design(result: dict, prepared: dict, *, profile=None, in
                     or request['producer_device_id'] not in consumers):
                 raise ValueError('Busantwort benötigt die zugehörige tatsächliche Anfrage im selben Kommunikationsmodell.')
         _validate_reference_wire(item['encoding'])
-        role = item['role'] or ('MEASUREMENT' if producer['kind'] == 'SENSOR' else
-            'FEEDBACK' if producer['kind'] == 'ACTUATOR' else
-            'COMMAND' if all(devices[key]['kind'] == 'ACTUATOR' for key in consumers) else 'FUNCTION_OUTPUT')
-        wire = item['encoding']
-        if role == 'COMMAND':
-            actuators = [devices[key] for key in consumers if devices[key]['kind'] == 'ACTUATOR']
-            if not actuators:
-                raise ValueError('Stellbefehl benötigt einen tatsächlichen Aktorempfänger.')
-            for actuator in actuators:
-                command = next((row['definition'] for row in value['commands'] if row['device_id'] == actuator['id']), None)
-                if command is None:
-                    command = next((definition for name, definition in current['catalog'].get('confirmed_commands', {}).items()
-                                    if name_identity(name) == name_identity(actuator['name'])), None)
-                if command is None or not _reference_wire_compatible(command, wire):
-                    raise ValueError('Kommunikationskodierung passt nicht zur Stellgröße des Aktorempfängers.')
-        if role == 'MEASUREMENT':
-            if producer['kind'] != 'SENSOR':
-                raise ValueError('Messdaten benötigen einen tatsächlichen Sensorproduzenten.')
-            measurement = next((row['measurement_id'] for row in value['measurements'] if row['device_id'] == producer['id']), None)
-            if measurement is None:
-                measurement = next((choice for name, choice in current['catalog'].get('confirmed_measurements', {}).items()
-                                    if name_identity(name) == name_identity(producer['name'])), None)
-            measurement_profile = next((row for row in current['catalog']['measurements'] if row['id'] == measurement), None)
-            expected_semantics = ({measurement_profile['semanticType']} if measurement_profile and 'semanticType' in measurement_profile else
-                                  {'STATE', 'ENUM', 'BOOLEAN', 'FLAG'} if measurement_profile and measurement_profile['unit'] in {'code', 'state'} else {'NUMERIC'})
-            if (measurement_profile is None or measurement_profile['unit'] != wire['unit']
-                    or wire['semantic']['semantic_type'] not in expected_semantics
-                    or ('payloadBytes' in measurement_profile and measurement_profile['payloadBytes'] * 8 != wire['length_bits'])):
-                raise ValueError('Kommunikationskodierung passt nicht zur gewählten Messgröße.')
+        validate_reference_communication_binding(item, devices, value['measurements'], value['commands'], current['catalog'])
         stamp(item, ['communication'], item['id'], producer['source_fact_ids'])
     for item in value['functional_dependencies']:
         validate_reference_function_dependency(item, functions, devices, facts)

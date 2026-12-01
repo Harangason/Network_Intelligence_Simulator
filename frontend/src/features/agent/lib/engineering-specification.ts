@@ -858,7 +858,7 @@ export function extractEngineeringTargetCounts(text: string): EngineeringTargetC
     ? requestedCount(body, "(?:zentrale|zentralen|zentrales|zentraler)\\s+(?:kopplung|koppelstelle)(?:en)?")
     : 0;
   const gateways = Math.max(
-    requestedCount(body, "gateway(?:s)?", modifiers + "|einziges|einzigen"),
+    requestedCount(body, inventoryVocabulary.roles.gateways.nouns, modifiers + "|einziges|einzigen"),
     requestedCount(body, "(?:uebergeordnete|übergeordnete)\\s+kommunikationsanbindung(?:en)?"),
     centralCoupling,
   );

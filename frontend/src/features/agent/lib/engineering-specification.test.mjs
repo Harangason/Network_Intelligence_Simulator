@@ -2003,3 +2003,11 @@ test('digit-leading names, reserved prose, and extra requirements cannot use the
     assert.equal(wizardDocumentAnalysisRequired(valid + '\n' + line, 0, false), true, line);
   }
 });
+
+
+test('compound gateway families use the neutral shared inventory vocabulary', () => {
+  for (const name of ['BuildingGateway','ThermalGateway','LabGateway']) {
+    assert.equal(extractEngineeringTargetCounts('1 '+name).gateways, 1);
+    assert.equal(extractEngineeringTargetCounts('0 '+name).gateways, 0);
+  }
+});

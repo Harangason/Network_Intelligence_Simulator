@@ -33,7 +33,7 @@ def _scope_matches(scope, name):
     return False
 
 
-def details(text):
+def details(text, *, allowed_counts=None, admit_quantity=None):
     if '\n' not in text:
         return []  # Prose uses the quantity/parser path, not the line grammar.
     groups = []
@@ -50,9 +50,13 @@ def details(text):
             groups.extend(pending)
         pending = []
 
-    for raw in text.splitlines():
+    line_offset = 0
+    for raw_with_end in text.splitlines(keepends=True):
+        raw = raw_with_end.rstrip('\r\n')
+        current_offset = line_offset
+        line_offset += len(raw_with_end)
         line = raw.strip()
-        header = re.fullmatch(r'(?:(\d+)\s+)?(Sensoren|Sensorik|Sensorgruppen|Aktoren|Aktuatoren)\s*:', line, re.I)
+        header = re.fullmatch(r'(?:(\d+)\s+)?(Sensoren|Sensorik|Sensorgruppen|Aktoren|Aktuatoren)\s*:?', line, re.I)
         if header:
             flush()
             section = 'SENSOR' if header[2].lower().startswith('sensor') else 'ACTUATOR'
@@ -62,9 +66,18 @@ def details(text):
             continue
         bullet = line.startswith('- ')
         body = line[2:] if bullet else line
+        # A malformed leading quantity is not an unquantified single member.
+        # Only inspect the prefix: later measurements may contain decimals.
+        from backend.nis.agent.tools.inventory_quantities import mask_invalid_quantity_tokens
+        leading = re.match(r'^\s*[-−]?\d[\d.,/]*', body)
+        if leading and mask_invalid_quantity_tokens(leading.group()) != leading.group():
+            continue
         if re.match(r'(?:keine?\b|ohne\b|nicht\b|no\b|not\b)', body, re.I):
             continue
         match = re.match(r'(\d+)\s+(.+)', body)
+        from backend.nis.agent.tools.inventory_quantities import uncommitted_inventory_member
+        if not match and uncommitted_inventory_member(body):
+            continue
         quantity, label = (int(match[1]), match[2]) if match else (1, body)
         role = section if bullet else None
         if not bullet:
@@ -78,6 +91,15 @@ def details(text):
         if role is None:
             if not bullet: section = None
             continue
+        # The canonical draft caller supplies current source authority before
+        # allocation; capacity/example/unknown claims cannot create draft slots.
+        # Standalone lexical callers keep their previous candidate-only behavior.
+        if allowed_counts is not None and (role not in allowed_counts or quantity > allowed_counts[role]):
+            continue
+        if match and admit_quantity is not None:
+            number_start = current_offset + len(raw) - len(raw.lstrip()) + (2 if bullet else 0)
+            if not admit_quantity(role, quantity, number_start, number_start + match.end(1), match.group(0)):
+                continue
         if quantity > 1000: raise ValueError('Maximal 1000 Geräte pro Geräteart.')
         # A plain heading ("24 Sensoren") is a total, not a typed group.
         name = re.split(r'\s+(?:über|ueber|via|mit)\s+|,', label, maxsplit=1, flags=re.I)[0].strip()
