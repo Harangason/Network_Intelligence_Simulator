@@ -2,6 +2,24 @@ import type { UIMessage } from "ai";
 import type { InteractiveQuestion } from "./agent-response";
 import type { ChatAttachment } from "./chat-attachments";
 
+export type DocumentQuantityRole = 'sensors' | 'actuators' | 'ecus' | 'gateways';
+export type DocumentQuantityChoice = {
+  id: string; quantity: number; basis: string; fact_ids?: string[]; superseded_fact_ids: string[];
+};
+export type DocumentQuantityQuestion = {
+  id: string; role: DocumentQuantityRole; kind: 'QUANTITY_CONFLICT' | 'QUANTITY_SCOPE_UNKNOWN';
+  evidence_ids: string[];
+  evidence: { id: string; source_quote: string; source_context_full?: string[]; source_context: string[];
+    quantity: number; fact_ids: string[]; basis: string }[];
+  choices: DocumentQuantityChoice[];
+  members: { id: string; name: string; source_quote: string; source_context: string[]; fact_ids: string[] }[];
+};
+export type DocumentQuantityAnalysis = {
+  parser_version: string; source_sha256: string;
+  roles: Record<DocumentQuantityRole, { state: 'KNOWN' | 'UNKNOWN' | 'CONFLICT'; quantity: number | null; evidence_ids: string[] }>;
+  questions: DocumentQuantityQuestion[];
+};
+
 /** Transport contracts only. Engineering orchestration lives in Python Agent Core. */
 export type DocumentIntakeProposal = {
   status: 'REVIEW_REQUIRED';
@@ -21,6 +39,7 @@ export type DocumentIntakeProposal = {
       status: 'MATCH' | 'CONFLICT' | 'UNMATCHED'; objects: { id: string; name: string }[];
     }[];
   } | null;
+  quantity_analysis?: DocumentQuantityAnalysis;
   technology_evidence_expansion?: 'DETERMINISTIC_SOURCE_GROUNDING';
   technology_conflicts?: {
     id: string; technology_id: string; kind: 'QUANTITY_CONFLICT' | 'QUANTITY_SCOPE_UNKNOWN'; required_confirmations: ('SAME_PROJECT_TOTAL' | 'QUANTITY_MEANING_NETWORK_COUNT')[];

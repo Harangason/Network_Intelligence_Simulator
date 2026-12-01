@@ -26,6 +26,50 @@ type ResultFlow = {
 };
 
 const FIELD_LABELS: Record<string, string> = {
+  id: "Kennung",
+  quantity: "Anzahl",
+  minimum: "Mindestmenge",
+  source_quote: "Originalbeleg",
+  source_context: "Fundstelle",
+  source_sha256: "Quellenrevision",
+  source_name: "Quelle",
+  request_sha256: "Auftragsrevision",
+  revision: "Revision",
+  schema_version: "Datenformatversion",
+  canonical_writes: "Kanonische Änderungen",
+  approval_required: "Freigabe erforderlich",
+  rationale: "Begründung",
+  devices: "Geräte",
+  ports: "Anschlüsse",
+  functions: "Funktionen",
+  communication: "Kommunikation",
+  measurements: "Messgrößen",
+  commands: "Stellbefehle",
+  unresolved: "Offene Punkte",
+  definition: "Definition",
+  encoding: "Kodierung",
+  unit: "Einheit",
+  bitrate: "Bitrate",
+  bitrate_bps: "Bitrate (bit/s)",
+  period_ms: "Periode (ms)",
+  deadline_ms: "Frist (ms)",
+  payload_bytes: "Nutzdaten (Byte)",
+  factor: "Faktor",
+  offset: "Offset",
+  byte_order: "Byte-Reihenfolge",
+  length: "Länge",
+  type: "Typ",
+  device_id: "Gerät",
+  source_fact_id: "Quellenbefund",
+  technology: "Technologie",
+  network_scope: "Netzbereich",
+  producer_device_id: "Sendendes Gerät",
+  consumer_device_ids: "Empfangende Geräte",
+  signal_name: "Signal",
+  functional_dependencies: "Funktionale Beziehungen",
+  fact_id_map: "Zuordnung der Quellenbefunde",
+  decision_evidence: "Entscheidungsnachweise",
+  protected_fields: "Bestätigte Angaben",
   approval_state: "Freigabe",
   category: "Kategorie",
   confidence: "Konfidenz",
@@ -78,6 +122,8 @@ function labelFor(key: string) {
     .replaceAll("_", " ")
     .replace(/\b\w/g, (character) => character.toUpperCase());
 }
+
+export { labelFor as agentValueLabel };
 
 function formatScalar(value: unknown): string {
   if (value == null || value === "") return "Nicht gesetzt";

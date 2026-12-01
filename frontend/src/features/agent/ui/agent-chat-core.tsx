@@ -1,7 +1,7 @@
 "use client";
 import { requestReviewSession, fetchReviewMutation } from '@/features/agent/lib/review-session';
 
-import { projectCommunicationEditIdentities, DOCUMENT_EQUIPMENT_MARKER, documentSourceFunctionAssignments, documentFactIdentity, documentEvidenceCounts, documentDeviceQuestions, documentRequestSource, documentReviewSource, restoredDocumentSourceEditIntent, restoredDocumentSourceEditIsCurrent, type RestoredDocumentSourceEditIntent, type RestoredDocumentSourceIdentity, reviewDocumentEquipment, type ReviewedDocumentEquipment, type DocumentTechnologyDecision } from '@/features/agent/lib/document-clarification';
+import { projectCommunicationEditIdentities, documentQuantityRoleLabel, DOCUMENT_EQUIPMENT_MARKER, documentSourceFunctionAssignments, documentFactIdentity, documentEvidenceCounts, documentDeviceQuestions, documentRequestSource, documentReviewSource, restoredDocumentSourceEditIntent, restoredDocumentSourceEditIsCurrent, type RestoredDocumentSourceEditIntent, type RestoredDocumentSourceIdentity, reviewDocumentEquipment, type ReviewedDocumentEquipment, type DocumentTechnologyDecision } from '@/features/agent/lib/document-clarification';
 import type { AgentInput } from "@/features/agent/lib/agent-response";
 import { readConversation, type ConversationSnapshot } from '@/features/agent/lib/conversation-client';
 import { wizardContextForRequest, wizardConversationMatches, wizardQuestionFromConversation, wizardReceipt, wizardRequestRevision, wizardTargets, type WizardCommand } from '@/features/agent/lib/wizard-protocol';
@@ -105,7 +105,7 @@ import {
 import { WORKFLOW_CHANGED_EVENT } from "../../workflow/ui/workflow-header";
 import { AgentToolResult } from "./agent-tool-result";
 import { WorkloadProgress } from "./workload-progress";
-import { EngineeringAgentEventCard } from "./engineering-agent-event";
+import { EngineeringAgentEventCard, EngineeringValueDetails } from "./engineering-agent-event";
 import { WizardPreflightReview } from './wizard-preflight-review';
 
 const EQUIPMENT_CATEGORIES = [
@@ -529,7 +529,7 @@ export function AgentChatCore({
                     part={part}
                     projectId={activeProjectId}
                     richText={message.role === "assistant"}
-                    onAnswer={status === "ready" ? answer => { followBottomRef.current = true; void sendMessage({ text: answer.type === 'SKIP_QUESTION' ? 'Optionale Frage übersprungen.' : answer.type === 'FINDING_ACTION' ? 'Maßnahme zum Finding angefordert.' : 'Auswahl bestätigt.' }, { body: { input: answer } }); } : undefined}
+                    onAnswer={status === "ready" ? answer => { followBottomRef.current = true; void sendMessage({ text: answer.type === 'SKIP_QUESTION' ? 'Rückfrage übersprungen.' : answer.type === 'FINDING_ACTION' ? 'Maßnahme zum Finding angefordert.' : 'Auswahl bestätigt.' }, { body: { input: answer } }); } : undefined}
                     onRetry={status === 'ready' ? () => { void regenerate({ body: { input: { type: 'RESUME' } } }); } : undefined}
                     onStartCapability={status === 'ready' ? prompt => submit(prompt, []) : undefined}
                   />
@@ -1312,9 +1312,9 @@ export function EngineeringAgentWizard({
   function documentReviewControls() {
     return <>
           {(activeStepId === 'project' || documentAnalysisRequired) && !currentDocumentProposal && !documentIntakeBusy && !documentIntakeError && <button type="button" className="button secondary" disabled={effectiveBusy || !taskReady || !!taskAttachmentError || pendingTaskFiles.length > 0}
-            onClick={() => { if (!confirmBasisCountsForSource()) return; if (documentAnalysisRequired) void reviewDocumentWithQwen(); else void navigateQuestionnaireStep(1); }}>{documentAnalysisRequired ? 'Quelle übernehmen und analysieren' : 'Quelle übernehmen'}</button>}
+            onClick={() => { if (!confirmBasisCountsForSource('devices')) return; if (documentAnalysisRequired) void reviewDocumentWithQwen(); else void navigateQuestionnaireStep(1); }}>{documentAnalysisRequired ? 'Quelle übernehmen und analysieren' : 'Quelle übernehmen'}</button>}
           {documentIntakeError && <button className="button secondary" type="button" disabled={effectiveBusy || !taskReady || !!taskAttachmentError || pendingTaskFiles.length > 0}
-            onClick={() => { if (confirmBasisCountsForSource()) void reviewDocumentWithQwen(); }}>Dokument erneut prüfen</button>}
+            onClick={() => { if (confirmBasisCountsForSource('devices')) void reviewDocumentWithQwen(); }}>Dokument erneut prüfen</button>}
           {documentIntakeBusy && <p role="status">{documentIntakeProgress} <button className="button secondary tiny" type="button"
             onClick={() => { documentRequestRef.current?.abort(); setDocumentIntakeError('Dokumentauswertung abgebrochen.'); }}>Abbrechen</button></p>}
           {documentIntakeError && <p className="notice error" role="alert">{documentIntakeError}</p>}
@@ -1347,6 +1347,39 @@ export function EngineeringAgentWizard({
             )}
             {currentDocumentProposal.interpretation.assumptions.length > 0 && <><h4>Annahmen zur Prüfung</h4><ul>{currentDocumentProposal.interpretation.assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul></>}
             {currentDocumentProposal.interpretation.open_questions.length > 0 && <><h4>Offene Angaben</h4><ul>{currentDocumentProposal.interpretation.open_questions.map((item, index) => <li key={index}>{item}</li>)}</ul></>}
+            {currentDocumentProposal.quantity_analysis && <section aria-label="Quellengebundene Gerätemengen">
+              <h4>Gerätemengen aus der Quelle</h4>
+              <table><thead><tr><th>Geräteart</th><th>Anzahl</th></tr></thead><tbody>
+                {Object.entries(currentDocumentProposal.quantity_analysis.roles).map(([role, state]) => <tr key={role}>
+                  <th>{documentQuantityRoleLabel(role)}</th><td>{state.state === 'KNOWN' ? state.quantity : state.state === 'CONFLICT' ? 'Widersprüchliche Angaben' : 'Offen'}</td>
+                </tr>)}
+              </tbody></table>
+              {currentDocumentProposal.quantity_analysis.questions.map(question => <fieldset key={question.id} className="agent-device-choice">
+                <legend>{documentQuantityRoleLabel(question.role)}: Mengenbelege prüfen</legend>
+                {question.kind === 'QUANTITY_SCOPE_UNKNOWN' ? <p role="alert">Der Bezug dieser Angaben bleibt offen. Systembereich oder Originalquelle klären und anschließend über den Quellenknopf erneut prüfen.</p>
+                  : <p>Alle Originalbelege bleiben erhalten. Wähle die maßgebliche Anzahl und bestätige betroffene Listenmitglieder ausdrücklich.</p>}
+                {question.evidence.map(row => <blockquote key={row.id}>{row.quantity} · {(row.source_context_full ?? row.source_context).join(' / ')}<br />{row.source_quote}</blockquote>)}
+                {question.kind === 'QUANTITY_CONFLICT' && <>
+                  <label>Maßgebliche Quellenangabe<select disabled={effectiveBusy}
+                    value={activeDocumentAnswers[`quantity-selected:${question.id}`] ?? ''}
+                    onChange={event => setDocumentAnswers({ source: documentSourceIdentity, project: projectId, values: { ...activeDocumentAnswers,
+                      [`quantity-selected:${question.id}`]: event.target.value, [`quantity-confirm:${question.id}`]: '' } })}>
+                    <option value="">Bitte auswählen</option>{question.choices.map((choice, index) => <option key={choice.id} value={choice.id}>
+                      {choice.quantity} · {choice.basis === 'COUNTED_MEMBERS' ? 'gezählte Listenmitglieder' : `Quellenangabe ${index + 1}`}
+                    </option>)}
+                  </select></label>
+                  {question.members.map(member => <label key={member.id}>{member.name}<select disabled={effectiveBusy}
+                    value={activeDocumentAnswers[`quantity-member:${question.id}:${member.id}`] ?? ''}
+                    onChange={event => setDocumentAnswers({ source: documentSourceIdentity, project: projectId, values: { ...activeDocumentAnswers,
+                      [`quantity-member:${question.id}:${member.id}`]: event.target.value, [`quantity-confirm:${question.id}`]: '' } })}>
+                    <option value="">Bitte entscheiden</option><option value="include">In dieser Menge enthalten</option><option value="exclude">Für diese Planung ausschließen</option>
+                  </select><small>{member.source_context.join(' / ')}</small><blockquote>{member.source_quote}</blockquote></label>)}
+                  <label><input type="checkbox" disabled={effectiveBusy} checked={activeDocumentAnswers[`quantity-confirm:${question.id}`] === 'confirmed'}
+                    onChange={event => setDocumentAnswers({ source: documentSourceIdentity, project: projectId, values: { ...activeDocumentAnswers,
+                      [`quantity-confirm:${question.id}`]: event.target.checked ? 'confirmed' : '' } })} />Diese quellengebundene Mengenentscheidung ausdrücklich bestätigen</label>
+                </>}
+              </fieldset>)}
+            </section>}
             {currentDocumentProposal.technology_conflicts?.map(conflict => <fieldset key={conflict.id} className="agent-device-choice">
               <legend>{conflict.kind === 'QUANTITY_SCOPE_UNKNOWN' ? 'Ungeklärter Quellenbereich' : 'Konflikt in der Quellenmenge'}: {conflict.technology_id}</legend>
               <p role={conflict.kind === 'QUANTITY_SCOPE_UNKNOWN' ? 'alert' : undefined}>{conflict.kind === 'QUANTITY_SCOPE_UNKNOWN'
@@ -1395,6 +1428,16 @@ export function EngineeringAgentWizard({
         {item.source_context?.length ? <p>Kontext: {item.source_context.join(' / ')}</p> : null}
         <blockquote>{item.source_quote}</blockquote>
       </li>)}</ul></details>
+      {!!activeDocumentEquipment.quantity_questions?.length && <details><summary>Übernommene Geräte-Mengenentscheidungen</summary>
+        {activeDocumentEquipment.quantity_questions.map(question => {
+          const answer = activeDocumentEquipment.quantity_answers?.find(row => row.question_id === question.id);
+          const choice = question.choices.find(row => row.id === answer?.selected_evidence_id);
+          return <section key={question.id}><h4>{documentQuantityRoleLabel(question.role)}: {choice?.quantity ?? 'Offen'}</h4>
+            {question.evidence.map(row => <blockquote key={row.id}>{row.source_quote}</blockquote>)}
+            {question.members.map(member => <p key={member.id}>{member.name}: {answer?.included_member_ids.includes(member.id) ? 'einbezogen' : 'für diese Planung ausgeschlossen'}</p>)}
+          </section>;
+        })}
+      </details>}
       {!!activeDocumentEquipment.technology_conflicts?.length && <details><summary>Übernommene Technologie-Mengenentscheidungen</summary>
         {activeDocumentEquipment.technology_conflicts.map(conflict => {
           const answer = activeDocumentEquipment.technology_answers?.find(item => item.question_id === conflict.id);
@@ -2265,53 +2308,53 @@ export function EngineeringAgentWizard({
     recognized: row.recognized,
     count: Number(row.value),
   }));
-  function confirmBasisCountsForSource() {
+  function confirmBasisCountsForSource(scope: 'all' | 'devices' | 'communication' = 'all') {
     const present = (values: Record<string, string>) => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== ''));
     const deviceValues = present(equipmentEdits.values);
     const networkIds = new Set(communicationSystemRows.map(row => row.id));
-    if (basisCommunicationRows.some(row => row.conflict || (row.unresolved && row.explicit && row.value !== ''))) {
+    if (scope !== 'devices' && basisCommunicationRows.some(row => row.conflict || (row.unresolved && row.explicit && row.value !== ''))) {
       setDocumentIntakeError('Widersprüchliche oder nicht zugeordnete Kommunikationsmengen bitte in der betreffenden Zeile klären.');
       return false;
     }
     const networkValues = present({ ...communicationSystemEdits.values, ...Object.fromEntries(basisCommunicationRows.filter(row => networkIds.has(row.id) && row.explicit).map(row => [row.id, row.value])) });
-    if (![...Object.values(deviceValues), ...Object.values(networkValues)].every(value => /^\d+$/.test(value) && Number(value) <= 1000)) {
+    if (![...(scope === 'communication' ? [] : Object.values(deviceValues)), ...(scope === 'devices' ? [] : Object.values(networkValues))].every(value => /^\d+$/.test(value) && Number(value) <= 1000)) {
       setDocumentIntakeError('Basisangaben müssen ganze Anzahlen zwischen 0 und 1000 sein. Leere Felder bleiben offen.');
       return false;
     }
-    setEquipmentEdits({ source: equipmentReviewSource, values: deviceValues });
-    setCommunicationSystemEdits({ source: communicationSystemSource, values: networkValues });
+    if (scope !== 'communication') setEquipmentEdits({ source: equipmentReviewSource, values: deviceValues });
+    if (scope !== 'devices') setCommunicationSystemEdits({ source: communicationSystemSource, values: networkValues });
     return true;
   }
 
   function renderEquipmentCountInputs(basis = false) {
     return <>
-          {!basis && (unboundEquipmentBasis || unboundCommunicationBasis) && <p role="status">Vorhandene Basisangaben sind noch nicht an diese Quelle gebunden. Bitte in Schritt 1 die Quelle übernehmen.</p>}
-          <table className="agent-equipment-table">
-            <thead><tr><th>Gerätetyp</th><th>Anzahl</th></tr></thead>
-            <tbody>{EQUIPMENT_CATEGORIES.map(({ key, label }) => (
-              <tr key={key}>
-                <th scope="row">{label}</th>
-                <td>
-                  <div className="agent-count-stack">
-                    {!basis && <span><small>Konkrete Geräte</small><b>{identifiedCounts[key]}</b></span>}
-                    {!basis && recognizedEquipment.targetCounts[key] !== identifiedCounts[key] && <span><small>Soll laut Text</small><b>{recognizedEquipment.targetCounts[key]}</b></span>}
-                    <label>
-                      <small>{basis ? "Optionale Vorgabe" : "Verbindlich"}</small>
+      {!basis && unboundEquipmentBasis && <p role="status">Vorhandene Basisangaben sind noch nicht an diese Quelle gebunden. Bitte in Schritt 1 die Quelle übernehmen.</p>}
+      <div className="agent-basis-grid" aria-label="Gerätezahlen">
+        {EQUIPMENT_CATEGORIES.map(({ key, label }) => <section key={key} className="agent-basis-card">
+          <h4>{label}</h4>
+          {!basis && <dl><div><dt>Erkannt</dt><dd>{identifiedCounts[key]}</dd></div>
+            {recognizedEquipment.targetCounts[key] !== identifiedCounts[key] && <div><dt>Laut Text</dt><dd>{recognizedEquipment.targetCounts[key]}</dd></div>}
+          </dl>}
+          <label><span>{basis ? 'Anzahl' : 'Verbindliche Anzahl'}</span>
                       <input aria-label={`${label}: ${basis ? "Basisanzahl" : "verbindliche Anzahl"}`} type="number" min="0" max="1000" step="1"
-                        value={basis || unboundEquipmentBasis ? (equipmentEdits.values[key] ?? (basis && Number(equipmentValues[key]) > 0 ? equipmentValues[key] : "")) : equipmentValues[key]} disabled={effectiveBusy}
+                        value={basis || unboundEquipmentBasis ? (equipmentEdits.values[key] ?? (basis && currentDocumentProposal?.quantity_analysis?.roles[key]?.state === "KNOWN" ? String(currentDocumentProposal.quantity_analysis.roles[key].quantity) : basis && Number(equipmentValues[key]) > 0 ? equipmentValues[key] : "")) : equipmentValues[key]} disabled={effectiveBusy}
                         readOnly={!basis && unboundEquipmentBasis}
                         onChange={(event) => setEquipmentEdits({
                           source: Object.keys(equipmentEdits.values).length > 0 && equipmentEdits.source !== equipmentReviewSource
                             ? equipmentEdits.source : equipmentReviewSource,
                           values: { ...(basis || unboundEquipmentBasis ? equipmentEdits.values : equipmentValues), [key]: event.target.value },
                         })} />
-                    </label>
-                  </div>
-                </td>
-              </tr>
-            ))}</tbody>
-          </table>
-          <table className="agent-equipment-table" aria-label={basis ? "Kommunikationssysteme als Basisangabe" : "Kommunikationssysteme prüfen"}>
+
+          </label>
+        </section>)}
+      </div>
+      {!basis && renderCommunicationCountInputs()}
+    </>;
+  }
+
+  function renderCommunicationCountInputs(basis = false) {
+    return <>
+          <table className="agent-equipment-table" aria-label={basis ? "Kommunikationssysteme festlegen" : "Kommunikationssysteme prüfen"}>
             <thead><tr><th>Kommunikationssystem</th><th>Anzahl</th></tr></thead>
             <tbody>{(basis || unboundCommunicationBasis ? basisCommunicationRows : communicationSystemRows).map((row) => (
               <tr key={row.id} data-communication-system-id={row.id}>
@@ -2325,7 +2368,7 @@ export function EngineeringAgentWizard({
                   <div className="agent-count-stack">
                     {!basis && <span><small>Erkannt</small><b>{row.recognized}</b></span>}
                     <label>
-                      <small>{basis ? "Optionale Vorgabe" : "Verbindlich"}</small>
+                      <small>{basis ? "Anzahl" : "Verbindlich"}</small>
                       <input aria-label={`${row.label}: ${basis ? "Basisanzahl" : "verbindliche Anzahl"}`} type="number" min="0" max="1000" step="1"
                         value={row.conflict ? "" : basis || unboundCommunicationBasis ? (row.explicit ? row.value : (basis && row.recognized > 0 ? String(row.recognized) : "")) : row.value} disabled={effectiveBusy}
                         readOnly={!basis && unboundCommunicationBasis}
@@ -2628,7 +2671,7 @@ export function EngineeringAgentWizard({
     void recordEquipmentAssignmentLearning({ domain: previewDomain, source, records }, projectId).then(() => {
       setAssignmentLearningRevision(current => current + 1);
     }).catch((error) => {
-      setStatusError('Die Controller-Zuordnung bleibt im Entwurf erhalten. Nur das optionale Zuordnungslernen konnte nicht gespeichert werden; eine erneute Zuordnung ist nicht erforderlich.');
+      setStatusError('Die Controller-Zuordnung bleibt im Entwurf erhalten. Nur das Lernen der Zuordnung konnte nicht gespeichert werden; eine erneute Zuordnung ist nicht erforderlich.');
       void writeWizardDiagnostic("error", {
         projectId,
         runId,
@@ -2683,7 +2726,7 @@ export function EngineeringAgentWizard({
 
   async function referenceAction(accept = false, mode: 'REAL_PROJECT' | 'EXAMPLE_PROJECT' = currentReference?.request.mode ?? 'EXAMPLE_PROJECT') {
     if (unboundEquipmentBasis || unboundCommunicationBasis || !communicationSystemReady) {
-      setReferenceError('Bitte Basisangaben in Schritt 1 mit der Quelle übernehmen und offene Kommunikationszuordnungen klären.');
+      setReferenceError('Bitte Basisangaben in Schritt 1 und Kommunikationsmengen in Schritt 2 bestätigen; offene Zuordnungen klären.');
       return;
     }
     if (effectiveBusy || !activeDocumentEquipment || (mode === 'EXAMPLE_PROJECT' && !referenceExample)) return;
@@ -2762,12 +2805,12 @@ export function EngineeringAgentWizard({
             </details>}
             <h4>Teilnehmer und Umfang</h4><ul>{currentReference.proposal.devices.map(row => <li key={row.id}>{row.quantity} × {row.name} · {row.kind}: {row.rationale}</li>)}</ul>
             <h4>Funktionszuordnung</h4><ul>{currentReference.proposal.functions.map(row => <li key={row.source_fact_id}>{row.source_fact_id} · {row.realization} · {row.executor_device_ids.join(', ') || row.realized_by_fact_ids.join(', ')}: {row.rationale}</li>)}</ul>
-            <h4>Anschlüsse und technische Parameter</h4><ul>{currentReference.proposal.ports.map(row => <li key={row.id}>{row.device_id} · {row.technology} · {row.network_scope}: {JSON.stringify(row.parameters)} · {row.rationale}</li>)}</ul>
+            <h4>Anschlüsse und technische Parameter</h4><ul>{currentReference.proposal.ports.map(row => <li key={row.id}>{row.device_id} · {row.technology} · {row.network_scope}: <EngineeringValueDetails title="Anschlussparameter" value={row.parameters} /> · {row.rationale}</li>)}</ul>
             <h4>Messgrößen und Stellbefehle</h4><ul>{currentReference.proposal.measurements.map((row, index) => <li key={'m' + index}>{row.device_id}: {row.measurement_id} · {row.rationale}</li>)}
-              {currentReference.proposal.commands.map((row, index) => <li key={'c' + index}>{row.device_id}: {JSON.stringify(row.definition)} · {row.rationale}</li>)}</ul>
-            <h4>Daten und Empfänger</h4><ul>{currentReference.proposal.communication.map(row => <li key={row.id}>{row.producer_device_id} → {row.consumer_device_ids.join(', ')} · {row.signal_name}: {JSON.stringify(row.encoding)} · {row.rationale}</li>)}</ul>
+              {currentReference.proposal.commands.map((row, index) => <li key={'c' + index}>{row.device_id}: <EngineeringValueDetails title="Stellbefehl" value={row.definition} /> · {row.rationale}</li>)}</ul>
+            <h4>Daten und Empfänger</h4><ul>{currentReference.proposal.communication.map(row => <li key={row.id}>{row.producer_device_id} → {row.consumer_device_ids.join(', ')} · {row.signal_name}: <EngineeringValueDetails title="Signalkodierung" value={row.encoding} /> · {row.rationale}</li>)}</ul>
             <h4>Logische Daten innerhalb eines Controllers</h4><ul>{currentReference.proposal.functional_dependencies.map(row => <li key={row.id}>{row.producer_fact_id} → {row.consumer_fact_ids.join(', ')} · {row.signal_name} · {row.rationale}</li>)}</ul>
-            <details><summary>Vollständiger Entwurf und Herkunft aller Felder</summary><pre>{JSON.stringify(currentReference, null, 2)}</pre></details>
+            <EngineeringValueDetails title="Vollständiger Entwurf und Herkunft aller Felder" value={currentReference} />
           </details>
           {currentReference.proposal.unresolved.length > 0 && <ul role="alert">{currentReference.proposal.unresolved.map((row, index) => <li key={index}>{row.message}</li>)}</ul>}
           {currentReference.status === 'REVIEW_REQUIRED' && <button type="button" className="button secondary" disabled={effectiveBusy || currentReference.proposal.unresolved.length > 0}
@@ -2777,8 +2820,8 @@ export function EngineeringAgentWizard({
   }
 
   function referenceReview() {
-    return <section className="agent-cluster-review agent-reference-review" aria-label="Optionale Ergänzungen zur Quelle">
-      <h3>Optionale Ergänzungen zur Quelle</h3>
+    return <section className="agent-cluster-review agent-reference-review" aria-label="Ergänzungen zur Quelle">
+      <h3>Ergänzungen zur Quelle</h3>
       <label><input type="checkbox" disabled={effectiveBusy} checked={referenceExample} onChange={event => setReferenceExample(event.target.checked)} />
         <span>Fehlende Angaben als prüfbare Referenzannahmen ergänzen lassen</span></label>
       {referenceExample && <>
@@ -3298,7 +3341,7 @@ export function EngineeringAgentWizard({
       setStatusError(error instanceof Error ? error.message : "Antwortprotokoll konnte nicht geschrieben werden.");
     });
     try {
-      if (!await sendWizardOperation('CONTINUE', answer.type === 'SKIP_QUESTION' ? 'Optionale Rückfrage überspringen.' : 'Auswahl zur Agentenrückfrage übernehmen.', answer)) return;
+      if (!await sendWizardOperation('CONTINUE', answer.type === 'SKIP_QUESTION' ? 'Rückfrage überspringen.' : 'Auswahl zur Agentenrückfrage übernehmen.', answer)) return;
       const conversation = await readConversation(projectId, undefined, undefined, { fresh: true });
       setWizardConversation(conversation.data);
       if (conversation.data.questions[answer.question_id]?.status !== 'OPEN') setAnsweredQuestionKey(answer.question_id);
@@ -3922,17 +3965,16 @@ export function EngineeringAgentWizard({
               }} />
             <small>Die Beschreibung bleibt lesbar. Bestätigte Geräteanschlüsse, Messgrößen und Stellbefehle werden getrennt gespeichert und bei Korrekturen beibehalten.</small>
           </label>
-          <section className="agent-cluster-review" aria-label="Optionale Basisangaben zum Umfang">
-            <h3>Basisangaben zum Umfang · optional</h3>
-            <p>Hier kannst du Geräte- und Kommunikationsmengen vorgeben. Leere Felder bleiben offen. Zahlen allein erzeugen keine Geräte oder Cluster; die Quellen- und Geräteprüfung bleibt erforderlich.</p>
+          <section className="agent-cluster-review" aria-label="Basisangaben">
+            <h3>Basisangaben</h3>
+            <p>Lege die Anzahl je Geräteart fest. Die Gerätetypen werden aus der Projektbeschreibung ermittelt; ihre Details kannst du anschließend im Cluster prüfen und anpassen.</p>
             {renderEquipmentCountInputs(true)}
-            {(equipmentEdits.source !== equipmentReviewSource && Object.keys(equipmentEdits.values).length > 0
-              || communicationSystemEdits.source !== communicationSystemSource && Object.keys(communicationSystemEdits.values).length > 0)
+            {(equipmentEdits.source !== equipmentReviewSource && Object.keys(equipmentEdits.values).length > 0)
               && <p role="status">Die Quelle wurde geändert. Die angezeigten Mengen werden erst mit der ausdrücklichen Quellenübernahme an diese Quelle gebunden.</p>}
-            {currentDocumentProposal && (unboundEquipmentBasis || unboundCommunicationBasis)
+            {currentDocumentProposal && unboundEquipmentBasis
               && <button type="button" className="button secondary" disabled={effectiveBusy}
-                onClick={() => { confirmBasisCountsForSource(); }}>Basisangaben für diese Quelle bestätigen</button>}
-            {!communicationSystemRows.length && <p>Kommunikationstechniken lassen sich im nächsten Schritt auswählen oder in der Quelle angeben.</p>}
+                onClick={() => { confirmBasisCountsForSource('devices'); }}>Basisangaben für diese Quelle bestätigen</button>}
+            <p>Kommunikationssysteme legst du in Schritt 2 fest.</p>
           </section>
           <label className="agent-questionnaire-note">
             <span>Weitere Hinweise</span>
@@ -3940,7 +3982,7 @@ export function EngineeringAgentWizard({
               aria-label="Weitere Hinweise"
               disabled={effectiveBusy}
               onChange={(event) => setNotes(event.target.value)}
-              placeholder="Optional: besondere Protokolle, Safety, Timing oder Herstellerlogik ..."
+              placeholder="Besondere Protokolle, Safety, Timing oder Herstellerlogik …"
               rows={2}
               value={notes}
             />
@@ -4026,7 +4068,13 @@ export function EngineeringAgentWizard({
               );
             })}
           </div>
-
+          {activeGroup.id === 'technologies' && <section className="agent-cluster-review" aria-label="Kommunikationsmengen">
+            <h3>Anzahl der Kommunikationssysteme</h3>
+            {renderCommunicationCountInputs(true)}
+            {unboundCommunicationBasis && <p role="status">Die angezeigten Mengen gehören noch zur vorherigen Auswahl oder Quelle.</p>}
+            <button type="button" className="button secondary" disabled={effectiveBusy}
+              onClick={() => { confirmBasisCountsForSource('communication'); }}>Kommunikationsmengen bestätigen</button>
+          </section>}
         </fieldset>
       )}
       {activeStepId === "parameters" && (
@@ -4545,7 +4593,7 @@ export function EngineeringAgentWizard({
                 <strong>{signal.name}</strong> · {signal.hardware} · {signal.local ? 'lokaler Datenaustausch ohne Busnachricht' : 'Transportdaten'}
                 {' · '}{{ SOURCE: 'erkannt · Auslegung offen', PROPOSED: 'Entwurf', REVIEWED: 'übernommen' }[signal.state]}
                 <p>Nachricht: {signal.local ? 'nicht erforderlich' : (signal.messageId && plannedDraftIndex.messages.get(signal.messageId)?.name) || 'offen'}</p>
-                {signal.encoding ? <details><summary>Kodierung aus dem aktuellen Entwurf</summary><pre>{JSON.stringify(signal.encoding, null, 2)}</pre></details>
+                {signal.encoding ? <EngineeringValueDetails title="Kodierung aus dem aktuellen Entwurf" value={signal.encoding} />
                   : <p>Kodierung und Datenvertrag noch offen.</p>}
                 {signal.source && <blockquote>{signal.source}</blockquote>}
               </li>)}</ul> : <p>Noch keine Signale im aktuellen Entwurf verfügbar.</p>}
@@ -5322,7 +5370,7 @@ function AgentFeedbackControls({
           <input
             aria-label="Korrektur für den Agenten"
             onChange={(event) => setCorrection(event.target.value)}
-            placeholder="Korrektur (optional)"
+            placeholder="Korrektur"
             value={correction}
           />
           <button className="button secondary tiny" disabled={busy} onClick={() => void save("incorrect")} type="button">Speichern</button>
@@ -5761,17 +5809,8 @@ function cleanAgentLabel(value: string) {
   return value.replace(/\*\*/g, "").trim();
 }
 
-function AgentStructuredLine({ label, raw, value }: { label: string; raw: string; value: unknown }) {
-  const summary = summarizeStructuredAgentValue(value);
-  return (
-    <details className="eng-agent-structured-line">
-      <summary>
-        <span>{label}</span>
-        <code>{summary}</code>
-      </summary>
-      <pre>{raw}</pre>
-    </details>
-  );
+function AgentStructuredLine({ label, value }: { label: string; raw: string; value: unknown }) {
+  return <EngineeringValueDetails title={`${label} · ${summarizeStructuredAgentValue(value)}`} value={value} />;
 }
 
 function summarizeStructuredAgentValue(value: unknown) {

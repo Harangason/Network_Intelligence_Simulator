@@ -31,6 +31,39 @@ Gilt für Auftragsdialog, Chattransport, Python-Agent, MCP-Fachdienste,
 Vorschläge, Projektzustand und Releaseprüfungen. Die Fachverträge für
 Kommunikation, räumliche Zuordnung und Netzbenennung gelten zusätzlich.
 
+## Quellengebundene Gerätemengen und Basisangaben (01.12.2026)
+
+Schritt 1 zeigt Basisangaben als Gerätezahlen; Gerätetypen werden weiterhin aus
+der Originalquelle ermittelt und im Cluster geprüft oder angepasst. Die Auswahl
+der Kommunikationstechniken und ihre erste Mengeneingabe gehören in Schritt 2.
+Leere Eingaben bleiben offen; eine belegte Null ist ein bekannter Wert. Schreiben,
+Navigation und Wiederaufnahme starten keine Quellenanalyse. Der Quellenknopf
+bestätigt die Eingabe ausdrücklich; spätere Entscheidungen bleiben davon getrennt.
+
+Der gemeinsame Quellenparser erhält Originalzeichen, Fundstellen und Systemkontexte.
+Er unterscheidet installierte Einzelaufzählungen von Typen, Beispielen, Alternativen
+und Anforderungen. Eine kleine LLM darf für einen belegten Listeneintrag eine
+Geräteinstanz mit Anzahl eins vorschlagen oder seine Art/Menge offenlassen; der
+normale Reviewweg bleibt maßgeblich. Eine Wortliste allein beweist keine Fähigkeit.
+
+Mengenbefunde tragen Quellenhash und Parserrevision. Widersprüche werden nach
+Gerätefamilie und Quellenbereich geklärt, nicht durch Maximalwerte oder globale
+Summen verdeckt. Die aktuelle serverautorisierte Projektidentität, sämtliche
+ursprünglichen Belege und ausdrücklich gewählte Listenmitglieder werden gebunden.
+Unklare Bereichsüberschneidungen bleiben UNKNOWN; offene Kategorien verwenden die
+bestehenden Geräterückfragen. Legacybefunde erhalten keine neue ungebundene
+Gesamtmengenautorität. Rohbefunde bleiben erhalten; nur die abgeleitete Planungsmenge
+verwendet bestätigte Entscheidungen. Gesamtsollwerte werden auf das Gesamtinventar
+geprüft, nicht als Gleichheitsbedingung auf jedes einzelne Generierungsprofil.
+
+Entwürfe und Entscheidungen nutzen bestehende Conversation-/Intake-Persistenz,
+Revisionskontrolle, Projektrechte und Audit. Es entsteht keine zweite Fachablage.
+Quellenänderungen invalidieren die gebundenen Entscheidungen. Gerätezahl, Funktion,
+physischer Ort und Kommunikationsanschluss bleiben unabhängige Fachangaben; die
+bestehenden Cluster-, Freigabe-, Preflight- und Simulationsgates bleiben erhalten.
+Technische Prüfdetails werden als beschriftete Angaben und Tabellen dargestellt,
+große Sammlungen vollständig durchblätterbar. JSON bleibt internes Transportformat.
+
 ## Auftrag und Steuerung
 
 1. Ein bestätigter Auftrag besitzt Projekt-ID, Lauf-ID, vollständige Eingabe,

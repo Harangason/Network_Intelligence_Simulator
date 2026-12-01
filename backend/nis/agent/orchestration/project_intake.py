@@ -97,7 +97,7 @@ def compose_document_proposal(parts: list[dict]):
         if instance_count == len(instances):
             task.append(f'Die {instance_count} konkret benannten Geräte als Instanzen übernehmen und ihre Anschlüsse sowie Funktionszuordnungen bestätigen.')
         else:
-            task.append(f'Die {instance_count} durch {len(instances)} Quellenangaben belegten Geräteinstanzen anhand der Stückzahlen planen; einzelne Identitäten, Anschlüsse und Funktionszuordnungen bestätigen.')
+            task.append(f'Die {len(instances)} Geräteangaben mit Stückzahlen gemeinsam prüfen; Überschneidungen und Widersprüche klären, bevor einzelne Identitäten, Anschlüsse und Funktionszuordnungen geplant werden.')
         names = '; '.join(item['name'] for item in instances)
         task.append('Benannte Geräte: ' + names + '.' if len(names) <= 3500
                     else 'Die vollständige Liste benannter Geräte steht in den Quellenbefunden unter INSTANCE.')
@@ -124,7 +124,7 @@ def compose_document_proposal(parts: list[dict]):
     if instances or categories:
         questions.append('Welche Anschlüsse und Funktionspartner sind für die Geräte und Gruppen vorgesehen? Welche Kommunikationsvarianten gehören zu den noch ungeklärten Schnittstellen?')
     return {
-        'summary': f'Die vollständige Quelle wurde in {len(parts)} lokalen KI-Abschnitten ausgewertet: {instance_count} belegte Geräteinstanzen, {len(categories)} unquantifizierte Gerätegruppen. Der Prüfauftrag wird aus den zusammengeführten Quellenbefunden aufgebaut.',
+        'summary': f'Die vollständige Quelle wurde in {len(parts)} lokalen KI-Abschnitten ausgewertet: {len(instances)} Geräteangaben mit Stückzahlen, {len(categories)} unquantifizierte Gerätegruppen. Der Prüfauftrag wird aus den zusammengeführten Quellenbefunden aufgebaut.',
         'components': components, 'technologies': technologies,
         'proposed_task': '\n'.join(task), 'assumptions': [], 'open_questions': questions,
     }
@@ -221,7 +221,7 @@ def resolve_document_references(value: dict, rows: list, *, model_schema=None, s
                 seen_components.add(reference)
                 lines = component_units[reference]['text'].splitlines()
                 display = next((line for line in lines if line.strip() and not re.match(r'^\s*(?:\d+(?:\.\d+)*[.)]?\s+)?(?:Aufgaben|Responsibilities|Funktionsbeschreibung|Functional description|Funktionen|Functions)\s*:?\s*$', line, re.I)), lines[0])
-                label = re.sub(r'^(?:\d+(?:\.\d+)*[.)]?\s+|#{1,6}\s+|[-*]\s+)', '', display)
+                label = re.sub(r'^(?:\d+(?:\.\d+)*[.)]?\s+|#{1,6}\s+|[-*]\s*)', '', display)
                 literal_label = label.strip().rstrip(':.')
                 label = re.sub(r'^(?:Funktion|Function|Sensor|Aktor|Actuator|Controller|Gateway)\s*:\s*', '', label, flags=re.I)
                 item['name'] = (label.strip().rstrip('.') or literal_label)[:120]
@@ -294,7 +294,7 @@ def document_component_policy(text: str):
         role = 'ACTUATOR'  # Integrated feedback does not change the actuator's hardware role.
     elif re.search(r'[\w-]*sensor(?:en|s)?\b|sensorik|\b(?:LiDAR|Radar|Kameras?|IMU|Encoder|Scanner|Waagen?|Messtaster)\b', text, re.I):
         role = 'SENSOR'
-    elif re.search(r'aktor|actuator|aktuator|[\w-]*motor(?:en|s)?\b|reaktionsräder|pumpenmechanik|greifer', text, re.I):
+    elif re.search(r'aktor|actuator|aktuator|[\w-]*motor(?:en|s)?\b|reaktionsräder|pumpenmechanik|greifer', text, re.I) or quantities(text).get('actuators', 0):
         role = 'ACTUATOR'
     if role is None:
         if re.search(r'[\w-]*(?:modul|mechanik|panel|wandler|akku|batterie|gehäuse|speicher|netzteil)\b|(?<![\w-])(?:chassis|räder)(?![\w-])', text, re.I):
@@ -317,6 +317,9 @@ def _document_context_heading(text: str) -> bool:
     if not re.match(r'^\d+(?:\.\d+)*[.)]?\s+.+', text):
         return False
     if re.match(r'^\d+\s+', text):
+        from backend.nis.agent.tools.inventory_quantities import explicit_zero_quantity
+        if explicit_zero_quantity(text):
+            return False
         policy = document_component_policy(text)
         if policy and policy['kind'] == 'INSTANCE':
             return False
@@ -334,10 +337,24 @@ def document_source_contexts(source: str):
     """Bind Markdown and numeric headings to their original character offsets."""
     offsets, contexts, markdown_path, numbered_path = [0], [[]], [], []
     offset = 0
+    inventory_caption = None
     for line in source.splitlines(keepends=True):
         text = line.strip()
         markdown = re.match(r'^(#{1,6})\s+(.+?)(?:\s+#+)?$', text)
         heading = re.match(r'^(\d+(?:\.\d+)*)[.)]?\s+(.+)', text)
+        plain_inventory = (not markdown and not heading and text and
+                           document_chapter_kind(text) == 'inventory' and
+                           _document_inventory_caption_role(text) is not None)
+        if plain_inventory:
+            inventory_caption = text
+            offsets.append(offset + len(line))
+            contexts.append([entry[1] for entry in [*markdown_path, *numbered_path]] + [text])
+            offset += len(line)
+            continue
+        if inventory_caption is not None and text and not re.match(r'^[-*]\s*\S', text):
+            inventory_caption = None
+            offsets.append(offset)
+            contexts.append([entry[1] for entry in [*markdown_path, *numbered_path]])
         if markdown:
             level = len(markdown[1])
             markdown_path = [entry for entry in markdown_path if entry[0] < level]
@@ -366,11 +383,61 @@ def document_chapter_kind(caption: str) -> str | None:
                  if re.fullmatch(pattern, title, re.I)), None)
 
 
+
+def _document_inventory_caption_role(caption: str) -> str | None:
+    from backend.nis.agent.tools.inventory_quantities import canonical_quantity_line
+    value = canonical_quantity_line(caption.rstrip(':').strip())
+    for key, role in (('sensors', 'SENSOR'), ('actuators', 'ACTUATOR')):
+        rule = VOCABULARY['roles'][key]
+        if re.fullmatch(rule['nouns'], value) and re.fullmatch(rule['generic'], value):
+            return role
+    return None
+
+
+def _document_inventory_member_role(text: str, context: list[str]) -> str | None:
+    """Role-bound source option, not a confirmed device or qualification."""
+    if not context:
+        return None
+    role = _document_inventory_caption_role(context[-1])
+    if not role or any(document_chapter_kind(item) in {'architecture', 'interfaces', 'requirements', 'illustration', 'functions', 'assurance'} for item in context[:-1]):
+        return None
+    match = re.fullmatch(r'\s*[-*]\s*([^\W\d][\w-]*)\s*', text, re.UNICODE)
+    if not match:
+        return None
+    value = match[1]
+    if re.fullmatch(r'v(?:ersion)?[-_]?\d+', value, re.I):
+        return None
+    if re.search(r'(?:sensoren|aktoren|aktuatoren|actuators|sensors)$', value, re.I):
+        return None
+    if re.search(r'\b(?:optional|beispiel|example|alternativ|alternative|oder|or|typ|type|muss|must|shall)\b', value, re.I):
+        return None
+    from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY
+    try:
+        DEFAULT_TECHNOLOGY_REGISTRY.profile(value, fields=('id',))
+    except (KeyError, ValueError):
+        pass
+    else:
+        return None
+    return role
+
+
+def _document_inventory_member_policy(text: str, context: list[str]):
+    role = _document_inventory_member_role(text, context)
+    if not role:
+        return None
+    base = document_component_policy(text)
+    # Known single devices can be bound deterministically; unknown words are
+    # offered as a role-bound model proposal, never silently accepted here.
+    if not base or base.get('role') != role or base.get('kind') not in {'INSTANCE', 'CATEGORY'}:
+        return None
+    return {'kind': 'INSTANCE', 'role': role, 'quantity': 1}
+
+
 def document_source_scope(context: list[str]) -> list[str]:
     """Remove only a semantic section caption, retaining named device scopes."""
     if not context:
         return []
-    if document_chapter_kind(context[-1]) in {'architecture', 'functions', 'requirements', 'interfaces', 'overview'}:
+    if document_chapter_kind(context[-1]) in {'architecture', 'functions', 'requirements', 'interfaces', 'overview', 'inventory'}:
         return context[:-1]
     return context[:]
 
@@ -407,12 +474,19 @@ def document_component_sources(rows: list, *, scope_prefix=''):
     heading_sequence = 0
     function_table = False
     declared_scope_quantities = {}
+    from bisect import bisect_right
+    full_source = scope_prefix + ''.join(item['text'] for item in rows)
+    source_offsets, source_contexts = document_source_contexts(full_source)
+    source_cursor = 0
     context_rows = [{**row, 'source_ref': 'CTX-' + row['source_ref']} for row in document_source_references(scope_prefix)]
     for row in [*context_rows, *rows]:
+        row_offset = source_cursor + len(row['text']) - len(row['text'].lstrip())
+        source_cursor += len(row['text'])
+        source_context = source_contexts[bisect_right(source_offsets, row_offset) - 1]
         text = row['text'].strip()
         if re.match(r'^(?:#{1,6}\s+)?(?:PROJEKT|PROJECT)\s+\d{1,3}\b', text, re.I):
             continue  # Project metadata stays in the full source, never hardware.
-        row_policy = document_component_policy(text)
+        row_policy = _document_inventory_member_policy(text, source_context) or document_component_policy(text)
         normative_row = row_policy and row_policy['kind'] == 'REQUIREMENT'
         literal_requirement_header = normative_row and text.endswith(':')
         pure_technology_declaration = not normative_row and re.match(
@@ -475,6 +549,9 @@ def document_component_sources(rows: list, *, scope_prefix=''):
             illustration_section = None
         if (illustration_section is not None and function_section is None
                 and (row_policy is None or row_policy['kind'] == 'CATEGORY')):
+            row_policy = {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
+            normative_row = True
+        if any(document_chapter_kind(item) == 'illustration' for item in source_context):
             row_policy = {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
             normative_row = True
         assurance_header = chapter in {'assurance', 'engineering_process'}
@@ -546,11 +623,24 @@ def document_component_sources(rows: list, *, scope_prefix=''):
         if (re.fullmatch(r'(?:[-*_]\s*){3,}', text) or re.fullmatch(r'(?:`{3,}|~{3,})[^`~]*', text)
                 or re.match(r'^(?:Musterprojekt|Sample project)\b', text, re.I)):
             continue  # Document decoration is not executable hardware or a duty.
-        if function_header:
-            continue  # A structural function caption is not an executable duty.
+        inventory_caption = _document_inventory_caption_role(text) is not None and document_chapter_kind(text) == 'inventory'
+        inventory_has_members = False
+        if inventory_caption:
+            prospective_context = [*source_context, text]
+            for next_line in full_source[source_cursor:].splitlines():
+                item = next_line.strip()
+                if not item:
+                    continue
+                if not re.match(r'^[-*]\s*\S', item):
+                    break
+                if _document_inventory_member_role(item, prospective_context):
+                    inventory_has_members = True
+                    break
+        if function_header or (inventory_caption and inventory_has_members):
+            continue  # Listed members cover this caption; an empty category stays open.
         # Markdown headings and two-column numbered index rows navigate the
         # document; they do not declare additional installed hardware.
-        if markdown or re.match(r'^\|\s*\d+\s*\|[^|]+\|\s*$', text):
+        if (markdown and not (inventory_caption and not inventory_has_members)) or re.match(r'^\|\s*\d+\s*\|[^|]+\|\s*$', text):
             continue
         if platform_section is not None and not normative_row:
             continue  # Platform metadata stays literal source context, not an executable function.
@@ -578,7 +668,9 @@ def document_component_sources(rows: list, *, scope_prefix=''):
                 continue  # "CAN-Bus für Motoren" declares communication, not another motor.
         if requirement_header or re.match(r'^- (?:Aufgaben-Anlage|Architektur-Evidence):', text):
             continue
-        if markdown_path and row_policy is None and architecture_section is None and function_section is None:
+        if (markdown_path and row_policy is None and architecture_section is None and function_section is None
+                and not (source_context and _document_inventory_caption_role(source_context[-1])
+                         and re.match(r'^[-*]\s*\S', text))):
             continue  # Unclassified document prose is not a component declaration.
         if heading and not normative_row and function_section is None and (document_component_policy(text) is None or re.search(r'(?:design|architecture|architektur|übersicht|overview)\s*$', structural, re.I)):
             continue
@@ -610,7 +702,10 @@ def document_component_sources(rows: list, *, scope_prefix=''):
             elif depth == 0 and (char in ',;' or (architecture_section is not None and char == '/' and index > 0 and index + 1 < len(body) and body[index - 1] != '-' and body[index + 1] != '-')):
                 clauses.append(body[start:index].strip().rstrip('.'))
                 start = index + 1
-            elif depth == 0 and (architecture_section is not None or prefix) and not body[:index].rstrip().endswith('-') and re.match(r' (?:und|and) ', body[index:]):
+            elif (depth == 0 and not body[:index].rstrip().endswith('-') and re.match(r' (?:und|and) ', body[index:])
+                  and (architecture_section is not None or prefix
+                       or (document_component_policy(body[start:index].strip()) is not None
+                           and any(quantities(body[index + len(re.match(r' (?:und|and) ', body[index:])[0]):]).values())))):
                 delimiter = re.match(r' (?:und|and) ', body[index:])[0]
                 clauses.append(body[start:index].strip().rstrip('.'))
                 start = index + len(delimiter)
@@ -632,12 +727,14 @@ def document_component_sources(rows: list, *, scope_prefix=''):
             clauses = [clause for clause in clauses if clause and clause not in {'-', '*'}]
         policies = [document_component_policy(clause) for clause in clauses]
         mixed_hardware = len({p['role'] for p in policies if p and p['kind'] in {'CATEGORY', 'INSTANCE'}}) > 1
-        split = len(clauses) > 1 and not normative_row and not function_table and (function_list or prefix or architecture_section is not None or (mixed_hardware and not re.search(r'Funktion|Function|Anforderung|REQ|Testf', text, re.I)))
+        counted_hardware_list = (len(policies) > 1 and all(p and p['kind'] in {'CATEGORY', 'INSTANCE'} for p in policies)
+                                 and sum(p['kind'] == 'INSTANCE' for p in policies) > 1)
+        split = len(clauses) > 1 and not normative_row and not function_table and (function_list or prefix or architecture_section is not None or ((mixed_hardware or counted_hardware_list) and not re.search(r'Funktion|Function|Anforderung|REQ|Testf', text, re.I)))
         for index, clause in enumerate(clauses if split else [text]):
-            policy = row_policy if normative_row or function_table else document_component_policy(clause)
+            policy = row_policy if normative_row or function_table else (_document_inventory_member_policy(clause, source_context) or document_component_policy(clause))
             if function_section is not None and not (policy and policy['kind'] == 'REQUIREMENT'):
                 policy = {'kind': 'FUNCTION', 'role': 'OTHER', 'quantity': None}
-            required = bool(function_table or architecture_section is not None or split or in_functions or required_body or re.match(r'^(?:Funktionen?|Functions?)\s*:', text, re.I)
+            required = bool(_document_inventory_member_role(clause, source_context) or function_table or architecture_section is not None or split or in_functions or required_body or re.match(r'^(?:Funktionen?|Functions?)\s*:', text, re.I)
                             or (policy and policy['kind'] in {'CATEGORY', 'INSTANCE', 'FUNCTION', 'REQUIREMENT'})
                             or (policy and policy['kind'] == 'FUNCTION' and re.search(_DOCUMENT_ACTION, clause, re.I)))
             if function_section is not None and not function_header:
@@ -653,7 +750,9 @@ def document_component_sources(rows: list, *, scope_prefix=''):
                     required = False  # A transport implementation is not a project device declaration.
             result.append({'source_ref': row['source_ref'] + (f'.F{index + 1:02d}' if function_list else f'.C{index + 1:02d}' if split else ''),
                            'text': clause, **({'source_quote': text} if function_list else {}), 'policy': policy, 'required': required,
-                           'source_context': [entry[1] for entry in [*markdown_path, *numbered_path]],
+                           'source_context': source_context,
+                           'inventory_role': _document_inventory_member_role(text, source_context),
+                           'source_intent': ('ILLUSTRATION' if illustration_section is not None or any(document_chapter_kind(item) == 'illustration' for item in source_context) else 'REQUIREMENT' if requirement_section is not None or requirement_lead or assurance_section is not None else 'INVENTORY' if _document_inventory_member_role(text, source_context) else 'OTHER'),
                            'function_scope': function_section is not None,
                            'function_heading': bool(function_section is not None and (heading or function_header))})
     # Adjacent normative rows form a bounded literal citation, rather than
@@ -941,7 +1040,11 @@ def document_model_output_schema(schema: dict, rows: list, *, scope_prefix=''):
         refs = claim['properties'].pop('source_ref')['enum']
         claim['required'] = [name for name in claim['required'] if name != 'source_ref']
         for reference in refs:
-            properties[reference] = claim
+            if reference in properties:
+                current = properties[reference]
+                properties[reference] = {'anyOf': [*(current.get('anyOf', [current])), claim]}
+            else:
+                properties[reference] = claim
     result['properties']['components'] = {'type': 'object', 'additionalProperties': False,
         'properties': properties, 'required': document_component_grounding(rows, scope_prefix=scope_prefix)['required_components'], 'maxProperties': 24}
     technologies = {}
@@ -1001,7 +1104,16 @@ def document_output_schema(source: str, base_schema: dict, *, context_aliases=No
     import json
     policies = {}
     for unit in units:
-        policies.setdefault(json.dumps(unit['policy'], sort_keys=True), []).append(unit['source_ref'])
+        role = unit.get('inventory_role')
+        if role and unit['policy'] is None:
+            # Both choices retain this exact source reference and caption role;
+            # selecting INSTANCE does not confer hardware qualification.
+            options = ({'kind': 'INSTANCE', 'role': role, 'quantity': 1},
+                       {'kind': 'CATEGORY', 'role': role, 'quantity': None})
+        else:
+            options = (unit['policy'],)
+        for policy in options:
+            policies.setdefault(json.dumps(policy, sort_keys=True), []).append(unit['source_ref'])
     for encoded, selected in policies.items():
         policy = json.loads(encoded)
         branch = deepcopy(component_base)
@@ -1400,7 +1512,15 @@ def validate_document_interpretation(value, source: str, *, context_aliases=None
             semantic_errors.append(f'{component.name}: Abschnittskontext fehlt oder ist veraltet.')
         if component.kind in {'INSTANCE', 'CATEGORY'} and component.source_quote not in eligible_source:
             semantic_errors.append(f'{component.name}: Test-/Indexzitat belegt keine installierte Hardware.')
-        policy = document_component_policy(component.source_quote)
+        inventory_role = _document_inventory_member_role(component.source_quote, component.source_context)
+        policy = _document_inventory_member_policy(component.source_quote, component.source_context) or document_component_policy(component.source_quote)
+        if inventory_role and policy is None:
+            if component.kind not in {'INSTANCE', 'CATEGORY'} or component.role != inventory_role:
+                raise ValueError(f'{component.name}: Listenmitglied benötigt die belegte Rolle {inventory_role} und eine offene Typentscheidung.')
+            if component.kind == 'INSTANCE' and component.quantity != 1:
+                raise ValueError(f'{component.name}: Einzelnes Listenmitglied belegt genau eine vorgeschlagene Instanz.')
+            # CATEGORY remains an allowed unconfirmed alternative.
+            policy = {'kind': component.kind, 'role': inventory_role, 'quantity': component.quantity}
         if component.kind in {'INSTANCE', 'CATEGORY'}:
             transport_label = re.sub(r'^\s*[-*]\s+', '', component.source_quote).strip().strip('*`')
             try:
@@ -1706,6 +1826,249 @@ def document_fact_identity(fact: dict) -> str:
                       ensure_ascii=False, separators=(',', ':'))
 
 
+DOCUMENT_QUANTITY_PARSER_VERSION = 'inventory-source-v1'
+
+_DOCUMENT_QUANTITY_ROLES = {'sensors':'SENSOR','actuators':'ACTUATOR','ecus':'CONTROLLER','gateways':'GATEWAY'}
+
+def _quantity_roles_with_unquantified_category(components, evidence):
+    """Categories need their existing review unless a same-scope total covers them."""
+    roles=set()
+    for fact in components:
+        if fact.get('kind') != 'CATEGORY' or fact.get('quantity') is not None:
+            continue
+        role=next((key for key,value in _DOCUMENT_QUANTITY_ROLES.items() if value==fact.get('role')),None)
+        if role is None:
+            continue
+        scope=document_system_scope(fact.get('source_context',[]))
+        rule=VOCABULARY['roles'][role]
+        has_total=any(row['role']==role and row.get('basis')=='EXPLICIT_QUANTITY'
+            and row.get('source_context')==scope and re.fullmatch(rule['generic'],row['family'])
+            and not (role=='ecus' and re.search(r'\becus?\b',row['family'])) for row in evidence)
+        if not has_total:
+            roles.add(role)
+    return roles
+
+def _mark_category_unknown(resolved, components, evidence):
+    for role in _quantity_roles_with_unquantified_category(components,evidence):
+        # Do not suppress a prior real conflict or a distinct scope ambiguity.
+        state=resolved['roles'][role]
+        if state['state']=='KNOWN' or (state['state']=='UNKNOWN' and not state['evidence_ids']):
+            state.update(state='UNKNOWN',quantity=None,unknown_reason='UNQUANTIFIED_CATEGORY')
+
+def document_quantity_analysis(source: str, components=()):
+    """Project current source policy and typed proposals through one resolver."""
+    import hashlib
+    import json
+    from bisect import bisect_right
+    from backend.nis.agent.tools.inventory_quantities import (
+        quantity_evidence_candidates, resolve_quantity_evidence, explicit_zero_quantity,
+    )
+    digest=hashlib.sha256(source.encode('utf8')).hexdigest()
+    offsets,contexts=document_source_contexts(source)
+    scopes=[document_system_scope(context) for context in contexts]
+    rows=document_source_references(source)
+    units=document_component_sources(rows)
+    row_starts=[]
+    position=0
+    for row in rows:
+        row_starts.append(position)
+        position+=len(row['text'])
+    policy_by_ref={}
+    for unit in units:
+        refs=unit.get('source_rows') or [unit['source_ref'].split('.')[0]]
+        for ref in refs:
+            policy_by_ref.setdefault(ref,[]).append(unit)
+    facts={document_fact_identity(fact):fact for fact in components}
+    evidence=[]
+    for row in quantity_evidence_candidates(source,contexts=(offsets,scopes)):
+        index=bisect_right(row_starts,row['source_span'][0])-1
+        if index<0:
+            continue
+        policies=policy_by_ref.get(rows[index]['source_ref'],[])
+        if not policies or all(unit.get('source_intent') in {'ILLUSTRATION','TYPE','OPTIONAL'} for unit in policies):
+            continue
+        base=document_component_policy(row['source_quote'].strip())
+        zero=row['quantity']==0 and explicit_zero_quantity(row['source_quote'])
+        matching_units=[unit for unit in policies if unit.get('policy')
+                        and unit['policy'].get('kind')=='INSTANCE'
+                        and unit['policy'].get('role')==_DOCUMENT_QUANTITY_ROLES[row['role']]
+                        and unit['policy'].get('quantity')==row['quantity']]
+        if not zero and not matching_units and not (base and base['kind']=='INSTANCE' and base['role']==_DOCUMENT_QUANTITY_ROLES[row['role']]):
+            continue
+        full_context=contexts[bisect_right(offsets,row['source_span'][0])-1]
+        fact_ids=[key for key,fact in facts.items() if fact['kind']=='INSTANCE'
+                  and fact['role']==_DOCUMENT_QUANTITY_ROLES[row['role']]
+                  and fact['quantity']==row['quantity']
+                  and (row['source_quote'].strip() in fact['source_quote'] or any(
+                      unit.get('source_quote',unit['text']).strip() == fact['source_quote'].strip()
+                      and unit['text'].strip() in row['source_quote'] for unit in matching_units))
+                  and document_system_scope(fact.get('source_context',[]))==row['source_context']]
+        row={**row,'system_scope':list(row['source_context']),'source_context_full':list(full_context),
+             'fact_ids':fact_ids,'basis':'EXPLICIT_QUANTITY'}
+        row['id']=hashlib.sha256(json.dumps([digest,DOCUMENT_QUANTITY_PARSER_VERSION,row],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+        evidence.append(row)
+    counted_facts={key for row in evidence for key in row['fact_ids']}
+    members=[]
+    ambiguous_roles=set()
+    for fact_id,fact in facts.items():
+        if fact['kind']!='INSTANCE' or fact['quantity']!=1 or fact_id in counted_facts:
+            continue
+        matching=[unit for unit in units if unit.get('inventory_role')==fact['role']
+                  and unit.get('source_intent')=='INVENTORY'
+                  and unit.get('source_quote',unit['text']).strip()==fact['source_quote'].strip()
+                  and unit['source_context']==fact.get('source_context',[])]
+        if not matching:
+            continue
+        role=next((key for key,value in _DOCUMENT_QUANTITY_ROLES.items() if value==fact['role']),None)
+        if role is None:
+            continue
+        if len(matching)>1:
+            ambiguous_roles.add(role)
+        member_id=hashlib.sha256((digest+':member:'+fact_id).encode()).hexdigest()
+        scope=document_system_scope(fact.get('source_context',[]))
+        member={'id':member_id,'role':role,'family':'@member:'+member_id,'quantity':1,
+                'source_quote':fact['source_quote'],'source_context':scope,'system_scope':scope,
+                'source_context_full':fact.get('source_context',[]),'source_span':None,
+                'fact_ids':[fact_id],'basis':'REVIEWABLE_INVENTORY_MEMBER','name':fact['name']}
+        evidence.append(member)
+        members.append(member)
+    resolved=resolve_quantity_evidence(evidence)
+    for role in ambiguous_roles:
+        resolved['roles'][role].update(state='UNKNOWN',quantity=None)
+    # A type total and an individual member can overlap. Their distinct labels
+    # alone do not prove an additive inventory population.
+    for role,rule in VOCABULARY['roles'].items():
+        own=[row for row in evidence if row['role']==role]
+        scoped={}
+        for row in own:
+            scoped.setdefault(tuple(row['source_context']),[]).append(row)
+        for rows_in_scope in scoped.values():
+            has_total=any(row['basis']=='EXPLICIT_QUANTITY' and re.fullmatch(rule['generic'],row['family'])
+                          and not (role=='ecus' and re.search(r'\becus?\b',row['family'])) for row in rows_in_scope)
+            if (not has_total and any(row['basis']=='REVIEWABLE_INVENTORY_MEMBER' for row in rows_in_scope)
+                    and any(row['basis']=='EXPLICIT_QUANTITY' for row in rows_in_scope)):
+                resolved['roles'][role].update(state='UNKNOWN',quantity=None)
+    _mark_category_unknown(resolved,components,evidence)
+    questions=[]
+    groups=[group for group in resolved['conflicts'] if resolved['roles'][group['role']]['state']=='CONFLICT']
+    # UNKNOWN never offers a made-up resolution; it remains a blocking question.
+    for role,state in resolved['roles'].items():
+        if state['state']=='UNKNOWN' and state['evidence_ids'] and state.get('unknown_reason')!='UNQUANTIFIED_CATEGORY':
+            groups.append({'role':role,'family':'unknown','scope':None,
+                           'evidence_ids':state['evidence_ids']})
+    for group in groups:
+        role=group['role']
+        involved=[row for row in evidence if row['id'] in group['evidence_ids']]
+        question_id=hashlib.sha256(json.dumps([digest,DOCUMENT_QUANTITY_PARSER_VERSION,role,
+            group['scope'],group['family'],sorted(group['evidence_ids'])],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+        own_members=[row for row in involved if row['basis']=='REVIEWABLE_INVENTORY_MEMBER']
+        choices=[]
+        if group['family']!='unknown':
+            for row in involved:
+                if row['basis']!='EXPLICIT_QUANTITY':
+                    continue
+                superseded=sorted({fid for other in involved if other['basis']=='EXPLICIT_QUANTITY' and other['quantity']!=row['quantity'] for fid in other['fact_ids']})
+                choices.append({**row,'superseded_fact_ids':superseded})
+            if own_members and group['family']=='scope_total_vs_families':
+                superseded=sorted({fid for other in involved if other['basis']=='EXPLICIT_QUANTITY' for fid in other['fact_ids']})
+                choices.append({'id':hashlib.sha256((question_id+':members').encode()).hexdigest(),
+                    'role':role,'quantity':len(own_members),'basis':'COUNTED_MEMBERS',
+                    'source_quotes':[row['source_quote'] for row in own_members],
+                    'fact_ids':[key for row in own_members for key in row['fact_ids']],
+                    'superseded_fact_ids':superseded})
+        questions.append({'id':question_id,'role':role,'scope':group['scope'],'family':group['family'],
+            'kind':'QUANTITY_SCOPE_UNKNOWN' if group['family']=='unknown' else 'QUANTITY_CONFLICT',
+            'evidence_ids':group['evidence_ids'],'evidence':involved,'choices':choices,
+            'members':[{'id':row['id'],'name':row['name'],'source_quote':row['source_quote'],
+                        'source_context':row['source_context_full'],'fact_ids':row['fact_ids']} for row in own_members]})
+    return {'parser_version':DOCUMENT_QUANTITY_PARSER_VERSION,'source_sha256':digest,
+            'roles':resolved['roles'],'evidence':evidence,'questions':questions}
+
+def validate_document_quantity_answers(source: str, components: list[dict], questions, answers,
+                                       *, project_id=None, expected_project_id=None):
+    """Re-derive source authority; selections never grant model approval."""
+    from copy import deepcopy
+    from backend.nis.engineering.projects.project_context import normalize_context_project_id
+    from backend.nis.agent.tools.inventory_quantities import resolve_quantity_evidence
+    analysis=document_quantity_analysis(source,components)
+    required=analysis['questions']
+    if not isinstance(questions,list) or questions!=required:
+        raise ValueError('Mengenfragen für Geräte gehören nicht zur aktuellen unveränderten Quelle.')
+    if not isinstance(answers,list):
+        raise ValueError('Gerätemengenentscheidungen fehlen.')
+    if required and (not project_id or not expected_project_id or
+                     normalize_context_project_id(project_id)!=normalize_context_project_id(expected_project_id)):
+        raise ValueError('Gerätemengenentscheidungen sind nicht an das aktuell autorisierte Projekt gebunden.')
+    by_id={answer.get('question_id'):answer for answer in answers if isinstance(answer,dict)}
+    if len(by_id)!=len(answers) or set(by_id)!={question['id'] for question in required}:
+        raise ValueError('Widersprüchliche Gerätemengen müssen vollständig und ausdrücklich geklärt werden.')
+    dropped_evidence=set()
+    dropped_facts=set()
+    retained_facts=set()
+    decisions=[]
+    for question in required:
+        if question['kind']=='QUANTITY_SCOPE_UNKNOWN':
+            raise ValueError('Bezug der Gerätemengen bleibt UNKNOWN; Geräte- und Systemzuordnung vor der Übernahme klären.')
+        answer=by_id[question['id']]
+        if set(answer)-{'question_id','selected_evidence_id','override_confirmed','included_member_ids'} or answer.get('override_confirmed') is not True:
+            raise ValueError('Abweichende Gerätemengen brauchen eine ausdrückliche quellengebundene Entscheidung.')
+        chosen=next((row for row in question['choices'] if row['id']==answer.get('selected_evidence_id')),None)
+        if chosen is None:
+            raise ValueError('Gewählte Gerätemenge ist in der aktuellen Quelle nicht belegt.')
+        included=answer.get('included_member_ids',[])
+        known_members={row['id']:row for row in question['members']}
+        if (not isinstance(included,list) or len(included)!=len(set(included))
+                or any(member_id not in known_members for member_id in included)):
+            raise ValueError('Nicht belegte Auswahl von Listenmitgliedern.')
+        if known_members and len(included)!=chosen['quantity']:
+            raise ValueError('Gewählte Gerätemenge und bestätigte Listenmitglieder widersprechen sich.')
+        for row in question['evidence']:
+            if row['basis']=='REVIEWABLE_INVENTORY_MEMBER':
+                if row['id'] not in included:
+                    dropped_evidence.add(row['id']);dropped_facts.update(row['fact_ids'])
+                else:
+                    retained_facts.update(row['fact_ids'])
+            elif chosen['basis']=='COUNTED_MEMBERS' or row['quantity']!=chosen['quantity']:
+                dropped_evidence.add(row['id']);dropped_facts.update(row['fact_ids'])
+            else:
+                retained_facts.update(row['fact_ids'])
+        retained_facts.update(chosen.get('fact_ids',[]))
+        decisions.append({'question_id':question['id'],'selected_evidence_id':chosen['id'],
+                          'role':question['role'],'quantity':chosen['quantity'],
+                          'included_member_ids':included,'override_confirmed':True,
+                          'basis':chosen['basis'],'family':question['family'],
+                          'source_context':question['scope'],
+                          'selected_fact_ids':sorted(set(chosen.get('fact_ids',[])) | {
+                              fid for row in question['evidence']
+                              if (row['id'] in included if row['basis']=='REVIEWABLE_INVENTORY_MEMBER'
+                                  else chosen['basis']!='COUNTED_MEMBERS' and row['quantity']==chosen['quantity'])
+                              for fid in row['fact_ids']})})
+    dropped_facts-=retained_facts
+    effective=[deepcopy(fact) for fact in components if document_fact_identity(fact) not in dropped_facts]
+    retained_evidence=[row for row in analysis['evidence'] if row['id'] not in dropped_evidence]
+    resolved=resolve_quantity_evidence(retained_evidence)
+    _mark_category_unknown(resolved,effective,retained_evidence)
+    if resolved['conflicts'] or any(state['state'] != 'KNOWN' and state['evidence_ids'] and state.get('unknown_reason')!='UNQUANTIFIED_CATEGORY' for state in resolved['roles'].values()):
+        raise ValueError('Die gewählten Gerätemengen lassen weiterhin einen Quellenkonflikt oder UNKNOWN offen.')
+    return {'quantity_analysis':{**analysis,'roles':resolved['roles']},'quantity_decisions':decisions,
+            'effective_components':effective,'superseded_quantity_fact_ids':sorted(dropped_facts)}
+
+def _validate_source_device_quantities(devices: dict, evidence: dict, *, complete: bool):
+    """Apply reviewed source counts to whole inventory, not each generation profile."""
+    findings=[]
+    states=(evidence.get('quantity_analysis') or {}).get('roles',{})
+    for role,kind in _DOCUMENT_QUANTITY_ROLES.items():
+        state=states.get(role,{})
+        if state.get('state')!='KNOWN':
+            continue
+        expected=state['quantity']
+        observed=sum(row['quantity'] for row in devices.values() if row['kind']==kind)
+        if observed>expected or (complete and observed!=expected):
+            findings.append({'code':'SOURCE_DEVICE_QUANTITY_CONFLICT','target_ref':role,
+                             'message':f'Quellengebundene Gerätemenge {kind}: {expected} bestätigt, {observed} geplant. Mengenentscheidung und ursprüngliche Gerätebelege gemeinsam erhalten.'})
+    return findings
+
+
 def reviewed_document_evidence(prompt: str, *, include_source: bool = False, expected_project_id: str | None = None):
     """Validate the reviewed source snapshot before ordinary model proposal use.
 
@@ -1744,7 +2107,13 @@ def reviewed_document_evidence(prompt: str, *, include_source: bool = False, exp
     technology_questions = value.get('technology_conflicts', [])
     technology_answers = value.get('technology_answers', [])
     derived_questions = document_technology_quantity_conflicts(interpretation['technologies'], digest, source)
-    from backend.nis.engineering.projects.project_context import normalize_context_project_id
+    from backend.nis.engineering.projects.project_context import normalize_context_project_id, current_project_id
+    current_quantity_review = 'quantity_questions' in value or 'quantity_answers' in value
+    if current_quantity_review:
+        expected_project_id = expected_project_id or current_project_id()
+        if (not value.get('project_id') or
+                normalize_context_project_id(value['project_id']) != normalize_context_project_id(expected_project_id)):
+            raise ValueError('Gerätemengenentscheidungen gehören nicht zum aktuell autorisierten Projekt.')
     if derived_questions and (not expected_project_id or not value.get('project_id')
             or normalize_context_project_id(value.get('project_id')) != normalize_context_project_id(expected_project_id)):
         raise ValueError('Technologieentscheidungen sind nicht an das aktuell autorisierte Projekt gebunden.')
@@ -1752,6 +2121,17 @@ def reviewed_document_evidence(prompt: str, *, include_source: bool = False, exp
         raise ValueError('Dokumententscheidungen gehören zu einem anderen Projekt.')
     technology_decisions = validate_document_technology_answers(
         interpretation['technologies'], technology_questions, technology_answers, digest, source)
+    quantity_review = validate_document_quantity_answers(
+        source, interpretation['components'], value.get('quantity_questions', []),
+        value.get('quantity_answers', []), project_id=value.get('project_id'),
+        expected_project_id=expected_project_id)
+    if not current_quantity_review:
+        # Legacy facts retain their ordinary source/instance validation, but
+        # cannot silently acquire the newly introduced total-count authority.
+        quantity_review['quantity_analysis']['roles'] = {
+            role: {**state, 'state': 'UNKNOWN', 'quantity': None,
+                   'unknown_reason': 'LEGACY_QUANTITY_REVIEW_REQUIRED'}
+            for role, state in quantity_review['quantity_analysis']['roles'].items()}
     assignments = value.get('function_assignments', {})
     function_ids = {document_fact_identity(fact) for fact in interpretation['components'] if fact['kind'] == 'FUNCTION'}
     if (not isinstance(assignments, dict) or any(key not in function_ids or not isinstance(host, str)
@@ -1764,6 +2144,9 @@ def reviewed_document_evidence(prompt: str, *, include_source: bool = False, exp
             'questions': value.get('questions', []), 'answers': value.get('answers', []),
             'technology_conflicts': derived_questions, 'technology_answers': technology_answers,
             'technology_decisions': technology_decisions,
+            **quantity_review,
+            'quantity_questions': quantity_review['quantity_analysis']['questions'],
+            'quantity_answers': value.get('quantity_answers', []),
             'excluded_questions': value.get('excluded_questions', []), 'function_assignments': assignments,
             'canonical_writes': False, 'approval_required': True}
 
@@ -1981,11 +2364,12 @@ def prepare_reference_design(arguments: dict) -> dict:
         if len(set(source.allowed_fields)) != len(source.allowed_fields):
             raise ValueError(f'Referenzquelle {source.id}: doppelte Feldfreigabe.')
         references[source.id] = source.model_dump(mode='json')
+    planning_components = evidence.get('effective_components', evidence['components'])
     fact_id_map = {'F' + hashlib.sha256(document_fact_identity(fact).encode('utf-8')).hexdigest()[:12]:
-                   document_fact_identity(fact) for fact in evidence['components']}
+                   document_fact_identity(fact) for fact in planning_components}
     facts = {'F' + hashlib.sha256(document_fact_identity(fact).encode('utf-8')).hexdigest()[:12]:
-             fact for fact in evidence['components']}
-    if len(facts) != len(evidence['components']):
+             fact for fact in planning_components}
+    if len(facts) != len(planning_components):
         raise ValueError('Die ursprünglichen Quellenbefunde besitzen doppelte Identitäten.')
     payload = request.model_dump(mode='json')
     catalog = reference_design_catalog(request.prompt)
@@ -1994,6 +2378,7 @@ def prepare_reference_design(arguments: dict) -> dict:
     _reference_unique(catalog['measurements'], 'id', 'Messgrößenkatalog')
     catalog.update(DEFAULT_TECHNOLOGY_REGISTRY.catalog_binding())
     catalog['source_technology_decisions'] = deepcopy(evidence['technology_decisions'])
+    catalog['source_quantity_decisions'] = deepcopy(evidence['quantity_decisions'])
     catalog_digest = _reference_digest(catalog)
     return {'request': payload, 'project_id': project_id,
             'request_sha256': _reference_digest({'project_id': project_id, 'request': payload, 'catalog': catalog_digest}),
@@ -2572,6 +2957,8 @@ def _validate_reference_design(result: dict, prepared: dict, *, profile=None, in
         if any(answer.get('role') and devices[device_id]['kind'] != answer['role'] for device_id in represented):
             raise ValueError('Vorher bestätigte Geräteart darf nicht ersetzt werden.')
 
+    findings.extend(_validate_source_device_quantities(devices, current['source_evidence'],
+        complete=profile is None and not partial_inventory))
     if inventory_only:
         return findings
 

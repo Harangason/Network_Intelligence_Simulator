@@ -36,9 +36,9 @@ test(`raw sample ${sourceName} retains the complete review UI without inventing 
   await expect(dialog.getByRole('spinbutton', { name: 'Sensoren: verbindliche Anzahl', exact: true })).toHaveValue('100');
   await expect(dialog.getByRole('table', { name: 'Kommunikationssysteme prüfen' })).toBeVisible();
   await expect(dialog.getByRole('region', { name: 'Intelligente Systemcluster' })).toContainText('Noch keine konkreten Teilnehmer');
-  await expect(dialog.getByRole('region', { name: 'Optionale Ergänzungen zur Quelle' })).toHaveCount(0);
+  await expect(dialog.getByRole('region', { name: 'Ergänzungen zur Quelle' })).toHaveCount(0);
   await dialog.getByRole('button', { name: '1', exact: true }).click();
-  const reference = dialog.getByRole('region', { name: 'Optionale Ergänzungen zur Quelle' });
+  const reference = dialog.getByRole('region', { name: 'Ergänzungen zur Quelle' });
   await expect(reference).toBeVisible();
   await expect(reference.getByRole('checkbox')).not.toBeChecked();
   const geometry = await reference.evaluate(element => {
@@ -363,8 +363,14 @@ test('source totals reach a reviewable plan through explicit actions and retain 
   const dialog = page.getByRole('dialog', {name:'Engineering-Auftrag erstellen'});
   await dialog.locator('#engineering-project-name').fill('Quellenplan-Cluster');
   await dialog.getByPlaceholder('Was soll dieses Projekt leisten?').fill(source);
-  const sensorBasis = dialog.getByRole('region', {name:'Optionale Basisangaben zum Umfang',exact:true})
+  const sensorBasis = dialog.getByRole('region', {name:'Basisangaben',exact:true})
     .getByRole('spinbutton',{name:'Sensoren: Basisanzahl',exact:true});
+  const basis = dialog.getByRole('region', {name:'Basisangaben',exact:true});
+  await expect(basis.getByRole('spinbutton')).toHaveCount(4);
+  await expect(basis.locator('.agent-basis-card')).toHaveCount(4);
+  await expect(basis).not.toContainText(/optional/i);
+  await expect(basis.getByRole('table')).toHaveCount(0);
+  await expect(basis.getByRole('combobox')).toHaveCount(0);
   // The parsed source already proposes 2; cause an actual human edit before saving.
   await sensorBasis.fill('3');
   await sensorBasis.fill('2');
@@ -381,9 +387,18 @@ test('source totals reach a reviewable plan through explicit actions and retain 
   }, {timeout: 15000, message: 'Explicit source-bound sensor basis is saved before analysis'}).toEqual({
     sensors: '2', source: source.trim(), taskText: source,
   });
+  const beforeSourceConfirmation = await page.request.get('/api/engineering/agent/wizard-intake?mode=full', {headers:{'X-Project-ID':basisProject!}});
+  expect(beforeSourceConfirmation.ok()).toBe(true);
+  const unchangedNetworkBasis = (await beforeSourceConfirmation.json()).data.state.communicationSystemEdits;
   await dialog.getByRole('button', { name: 'Quelle übernehmen und analysieren', exact: true }).click();
   await dialog.getByRole('button', {name:'4',exact:true}).click();
   await expect(dialog.getByText('Geprüfte Mengen und Funktionen', {exact:true})).toBeVisible();
+  await expect.poll(async()=>{
+    const response=await page.request.get('/api/engineering/agent/wizard-intake?mode=full',{headers:{'X-Project-ID':basisProject!}});
+    if(!response.ok())return null;
+    const state=(await response.json()).data?.state;
+    return state?.documentIntake?.proposal ? state.communicationSystemEdits : null;
+  },{timeout:15000,message:'Step 1 source confirmation does not rebind unseen step 2 network choices'}).toEqual(unchangedNetworkBasis);
   expect(analyses).toBe(1);
   expect(plans).toBe(0);
   await dialog.getByRole('button', {name:'Geprüfte Dokumentangaben übernehmen',exact:true}).click();

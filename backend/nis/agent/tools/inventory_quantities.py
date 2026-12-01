@@ -7,7 +7,9 @@ VOCABULARY = json.loads((Path(__file__).resolve().parents[2] /
     'domain/inventory-vocabulary.json').read_text(encoding='utf8'))
 WORDS = {'ein': 1, 'eine': 1, 'einen': 1, 'einem': 1, 'einer': 1, 'eins': 1,
          'zwei': 2, 'drei': 3, 'vier': 4, 'fuenf': 5, 'funf': 5, 'sechs': 6,
-         'sieben': 7, 'acht': 8, 'neun': 9, 'zehn': 10}
+         'sieben': 7, 'acht': 8, 'neun': 9, 'zehn': 10,
+         'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
+         'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10}
 NUMBER = r'(\d+|' + '|'.join(WORDS) + ')'
 
 
@@ -38,34 +40,169 @@ def explicit_zero_quantity(text):
 
 
 def quantities(text):
-    result = {}
+    """Legacy numeric presentation only; never authorizes a source decision."""
+    return quantity_analysis(text)['_legacy_numeric']
+
+
+def quantity_analysis(text, *, contexts=None):
+    """Return source-bound quantity evidence and conservative role states.
+
+    contexts is (offsets, system_scopes), already projected by the canonical
+    caller. Without it, differing claims cannot be presumed in the same scope.
+    """
+    candidates = quantity_evidence_candidates(text, contexts=contexts)
+    return resolve_quantity_evidence(candidates)
+
+
+def resolve_quantity_evidence(candidates):
+    """One aggregation path for lexical, policy-admitted and reviewed evidence.
+
+    Callers retain source policy and current project authority. This pure
+    projection does not instantiate hardware or approve a source decision.
+    """
+    candidates = list(candidates)
+    results = {}
+    conflicts = []
+    legacy = {}
     for role, rule in VOCABULARY['roles'].items():
-        pattern = re.compile(r'\b' + NUMBER + r'\s+((?:(?:' + VOCABULARY['modifiers'] +
-                             r')\s+){0,3}(?:' + rule['nouns'] + r'))\b')
-        groups, declared = {}, 0
-        for raw in text.splitlines():
-            line = canonical_quantity_line(raw)
-            for match in pattern.finditer(line):
-                prefix = line[:match.start()].split()[-3:]
-                if any(word in {'kein', 'keine', 'nicht', 'ohne', 'no', 'not'} for word in prefix):
+        rows = [item for item in candidates if item['role'] == role]
+        # Preserve the old numeric map as a non-authoritative compatibility view.
+        generic_counts, groups, additional = [], {}, {}
+        for row in rows:
+            label, count = row['family'], row['quantity']
+            if rule.get('additional_compute') and re.fullmatch(rule['additional_compute'], label):
+                additional[label] = max(additional.get(label, 0), count)
+            elif re.search(rule['generic'], label):
+                generic_counts.append(count)
+            else:
+                groups[label] = max(groups.get(label, 0), count)
+        legacy[role] = max([sum(groups.values()), *generic_counts], default=0) + sum(additional.values())
+        if not rows:
+            results[role] = {'state': 'UNKNOWN', 'quantity': None, 'evidence_ids': []}
+            continue
+        # When source context is absent, different totals cannot safely be
+        # called either a conflict or a single scope-wide known quantity.
+        scopes = {}
+        for row in rows:
+            key = tuple(row['source_context']) if row['source_context'] is not None else None
+            scopes.setdefault(key, []).append(row)
+        scope_values = []
+        bound_scopes = [key for key in scopes if key is not None]
+        unknown = any(len(a) < len(b) and b[:len(a)] == a for a in bound_scopes for b in bound_scopes)
+        role_conflicts = []
+        for scope, scoped in scopes.items():
+            totals, families = [], {}
+            for row in scoped:
+                label = row['family']
+                is_total = bool(re.fullmatch(rule['generic'], label))
+                if role == 'ecus' and re.search(r'\becus?\b', label):
+                    is_total = False
+                (totals if is_total else families.setdefault(label, [])).append(row)
+            distinct_totals = {item['quantity'] for item in totals}
+            family_conflicts = [(family, members) for family, members in families.items()
+                                if len({item['quantity'] for item in members}) > 1]
+            family_labels = list(families)
+            if any(a != b and re.sub(r'\s+', '', a) == re.sub(r'\s+', '', b)
+                   for a in family_labels for b in family_labels):
+                unknown = True
+            family_sum = sum(next(iter({item['quantity'] for item in members}))
+                             for members in families.values()
+                             if len({item['quantity'] for item in members}) == 1)
+            # Overlapping conflicts cannot be independently selected safely.
+            if family_conflicts and totals:
+                unknown = True
+                continue
+            if len(distinct_totals) > 1 and families and min(distinct_totals) < family_sum:
+                unknown = True
+                continue
+            if len(distinct_totals) == 1 and family_sum > next(iter(distinct_totals)):
+                all_families = [item for members in families.values() for item in members]
+                # A total versus several independently named families cannot be
+                # decided by silently discarding an unrelated family. Only a
+                # complete, explicitly selectable member set can be offered.
+                if len(families) > 1 and not all(item.get('basis') == 'REVIEWABLE_INVENTORY_MEMBER' for item in all_families):
+                    unknown = True
                     continue
-                count = int(match[1]) if match[1].isdigit() else WORDS[match[1]]
-                if count > 1000:
-                    raise ValueError('Maximal 1000 Geräte pro Geräteart.')
-                label = match[2]
-                if re.search(rule['generic'], label):
-                    declared = max(declared, count)
+            groups = []
+            if len(distinct_totals) > 1:
+                groups.append(('scope_total', totals))
+            groups.extend(('family:' + family, members) for family, members in family_conflicts)
+            if len(distinct_totals) == 1 and not family_conflicts and family_sum > next(iter(distinct_totals)):
+                groups.append(('scope_total_vs_families', totals + [item for members in families.values() for item in members]))
+            if groups:
+                if scope is None:
+                    unknown = True
                 else:
-                    groups[label] = max(groups.get(label, 0), count)
-        result[role] = max(declared, sum(groups.values()))
-        if rule.get('additional_compute'):
-            source = '\n'.join(canonical_quantity_line(raw) for raw in text.splitlines())
-            additional = {}
-            for match in re.finditer(r'\b' + NUMBER + r'\s+(' + rule['additional_compute'] + r')\b', source):
-                if re.search(r'\b(?:kein\w*|nicht|ohne)\s*$', source[:match.start()]): continue
-                number = int(match[1]) if match[1].isdigit() else WORDS[match[1]]
-                if number > 1000:
-                    raise ValueError('Maximal 1000 Geräte pro Geräteart.')
-                additional[match[2]] = max(additional.get(match[2], 0), number)
-            result[role] += sum(additional.values())
-    return result
+                    for family, involved in groups:
+                        ids = list(dict.fromkeys(item['id'] for item in involved))
+                        role_conflicts.append({'role': role, 'scope': list(scope), 'family': family, 'evidence_ids': ids})
+                continue
+            scope_values.append(next(iter(distinct_totals)) if distinct_totals else family_sum)
+        # An unresolved containment or overlapping group must not become an
+        # actionable conflict merely because another disjoint group exists.
+        if unknown:
+            role_conflicts = []
+        conflicts.extend(role_conflicts)
+        state = 'UNKNOWN' if unknown else 'CONFLICT' if role_conflicts else 'KNOWN'
+        results[role] = {'state': state, 'quantity': sum(scope_values) if state == 'KNOWN' else None,
+                         'evidence_ids': [item['id'] for item in rows]}
+    return {'roles': results, 'evidence': candidates, 'conflicts': conflicts, '_legacy_numeric': legacy}
+
+
+def mask_invalid_quantity_tokens(text):
+    """Mask invalid numeric tokens without moving original source positions."""
+    def blank(match):
+        return ' ' * len(match.group())
+    masked = re.sub(r'(?<!\d)\d+(?:[ \t]*[.,/][ \t]*\d+)+', blank, text)
+    return re.sub(r'(?<![\w])[-−]\d+', blank, masked)
+
+
+def quantity_evidence_candidates(text, *, contexts=None):
+    """PARTIAL: extract literal line evidence, with caller-owned source contexts.
+
+    A caller must supply the canonical document scope projection and decide
+    whether surrounding text asserts installed inventory before admission.
+    """
+    import hashlib
+    from bisect import bisect_right
+
+    if contexts is not None:
+        offsets, scopes = contexts
+        if len(offsets) != len(scopes) or any(a > b for a, b in zip(offsets, offsets[1:])):
+            raise ValueError('Ungültige kanonische Quellenkontexte.')
+    candidates = []
+    position = 0
+    for raw in text.splitlines(keepends=True):
+        quote = raw.rstrip('\r\n')
+        start = position
+        position += len(raw)
+        # Mask only the invalid numeric token, preserving other declarations.
+        # A list bullet '- 1 Sensor' remains valid, while '-1 Sensor' is not 1.
+        safe = mask_invalid_quantity_tokens(quote)
+        scope = None
+        if contexts is not None:
+            index = bisect_right(offsets, start) - 1
+            if index < 0:
+                raise ValueError('Quellenkontext für Mengenbeleg fehlt.')
+            scope = list(scopes[index])
+        clauses = re.split(r'[,;.!?]|\b(?:und|and|sondern|but|instead|aber)\b', safe, flags=re.I)
+        for clause_index, clause in enumerate(clauses):
+            normalized = canonical_quantity_line(clause)
+            for role, rule in VOCABULARY['roles'].items():
+                nouns = rule['nouns']
+                if rule.get('additional_compute'):
+                    nouns += '|' + rule['additional_compute']
+                pattern = re.compile(r'\b' + NUMBER + r'\s+((?:(?:' + VOCABULARY['modifiers'] + r')\s+){0,3}(?:' + nouns + r'))\b')
+                for match in pattern.finditer(normalized):
+                    prefix = normalized[:match.start()].split()[-3:]
+                    if any(word in {'kein', 'keine', 'nicht', 'ohne', 'no', 'not'} for word in prefix):
+                        continue
+                    count = int(match[1]) if match[1].isdigit() else WORDS[match[1]]
+                    if count > 1000:
+                        raise ValueError('Maximal 1000 Geräte pro Geräteart.')
+                    label = match[2]
+                    identity = hashlib.sha256(f'{start}:{position}:{clause_index}:{role}:{match.start()}:{match.end()}:{quote}'.encode()).hexdigest()
+                    candidates.append({'id': identity, 'role': role, 'family': label,
+                        'quantity': count, 'source_quote': quote, 'source_span': [start, start + len(quote)],
+                        'source_context': scope})
+    return candidates

@@ -264,12 +264,17 @@ test('analysis, planning and acceptance function bodies reach their real transpo
 });
 
 
-test('optional basis counts retain explicit zero, leave blanks unknown and bind only current registered rows', () => {
+function compileBasisConfirmation(component) {
+  const ast=ts.createSourceFile('agent-chat-core.tsx',component,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+  const functions=[];
+  const visit=node=>{if(ts.isFunctionDeclaration(node)&&node.name?.text==='confirmBasisCountsForSource')functions.push(node);ts.forEachChild(node,visit);};
+  visit(ast);assert.equal(functions.length,1,'one actual confirmation implementation');
+  return ts.transpileModule(functions[0].getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+}
+
+test('basis counts retain explicit zero, leave blanks unknown and bind only current registered rows', () => {
   const component=readFileSync(new URL('../ui/agent-chat-core.tsx',import.meta.url),'utf8');
-  const start=component.indexOf('  function confirmBasisCountsForSource()');
-  const end=component.indexOf('  function renderEquipmentCountInputs',start);
-  assert.ok(start>0&&end>start);
-  const compiled=ts.transpileModule(component.slice(start,end),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+  const compiled=compileBasisConfirmation(component);
   for(const invalid of [null,'-1','1.5','1001']) {
     const writes=[],errors=[];
     const values=invalid===null ? {gateways:'0',sensors:'3',actuators:''} : {sensors:invalid};
@@ -294,9 +299,7 @@ test('optional basis counts retain explicit zero, leave blanks unknown and bind 
 
 test('basis confirmation preserves unresolved and contradictory stored quantities until explicit correction', () => {
   const component=readFileSync(new URL('../ui/agent-chat-core.tsx',import.meta.url),'utf8');
-  const start=component.indexOf('  function confirmBasisCountsForSource()');
-  const end=component.indexOf('  function renderEquipmentCountInputs',start);
-  const compiled=ts.transpileModule(component.slice(start,end),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+  const compiled=compileBasisConfirmation(component);
   for (const conflict of [false,true]) {
     const values=conflict ? {registered:'2','detected:registered':'4'} : {registered:'2',not_current:'4'};
     const original=JSON.stringify(values),writes=[],errors=[];
@@ -348,4 +351,24 @@ test('quantity source binding uses the original source while accepted plan metad
   assert.match(bind(source, {}), /literal source data/, 'metadata-like original attachment lines remain source data');
   const changed = documentRequestSource(description + '; Sensor: Druck', attachments);
   assert.notEqual(bind(changed, {}), bind(source, {}), 'a real source edit still invalidates the quantity binding');
+});
+
+test('confirmation of one wizard step cannot rebind the other step values', () => {
+  const component=readFileSync(new URL('../ui/agent-chat-core.tsx',import.meta.url),'utf8');
+  const compiled=compileBasisConfirmation(component);
+  for (const scope of ['devices','communication']) {
+    const writes=[],errors=[];
+    const context={equipmentEdits:{source:'old devices',values:{gateways:'0',sensors:scope==='communication'?'-1':'2'}},
+      communicationSystemEdits:{source:'old networks',values:{registered:'3',foreign:scope==='devices'?'4':''}},
+      communicationSystemRows:[{id:'registered'}],basisCommunicationRows:[{id:'registered',value:'3',explicit:true,conflict:false,unresolved:false},
+        {id:'foreign',value:scope==='devices'?'4':'',explicit:true,conflict:false,unresolved:true}],
+      equipmentReviewSource:'new devices',communicationSystemSource:'new networks',
+      setEquipmentEdits:value=>writes.push(['devices',JSON.parse(JSON.stringify(value))]),
+      setCommunicationSystemEdits:value=>writes.push(['networks',JSON.parse(JSON.stringify(value))]),setDocumentIntakeError:value=>errors.push(value)};
+    const beforeDevices=JSON.stringify(context.equipmentEdits),beforeNetworks=JSON.stringify(context.communicationSystemEdits);
+    assert.equal(vm.runInNewContext(compiled+`;confirmBasisCountsForSource('${scope}')`,context),true);
+    assert.deepEqual(errors,[]);assert.equal(writes.length,1);assert.equal(writes[0][0],scope==='devices'?'devices':'networks');
+    assert.equal(JSON.stringify(context.equipmentEdits),beforeDevices);assert.equal(JSON.stringify(context.communicationSystemEdits),beforeNetworks);
+    assert.deepEqual(writes[0][1],scope==='devices'?{source:'new devices',values:{gateways:'0',sensors:'2'}}:{source:'new networks',values:{registered:'3'}});
+  }
 });

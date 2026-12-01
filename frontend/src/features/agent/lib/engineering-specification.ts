@@ -739,9 +739,10 @@ const COUNT_WORDS: Record<string, number> = {
   acht: 8,
   neun: 9,
   zehn: 10,
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
 };
 
-const COUNT_TOKEN = "(\\d+|ein|eine|einem|einen|einer|eins|zwei|drei|vier|fuenf|funf|sechs|sieben|acht|neun|zehn)";
+const COUNT_TOKEN = "(\\d+|" + Object.keys(COUNT_WORDS).join("|") + ")";
 
 export function extractNetworkArchitectureMode(text: string): NetworkArchitectureMode {
   const explicit = text.match(/Netzarchitektur-ID:\s*(sensor_ecu_actuator|eva|ecu_gateway|gateway_segments_hybrid_ai|gateway_ecu_segments|gateway_direct|hybrid_ai)\b/i)?.[1]
@@ -797,6 +798,12 @@ function specificationBody(text: string) {
   return end >= 0 ? body.slice(0, end) : body;
 }
 
+/** Invalid numeric forms cannot become positive counts through punctuation normalization. */
+function quantitySourceLine(raw: string) {
+  return raw.replace(/(?<!\d)\d+\s*[.,/]\s*\d+/gu, value => ' '.repeat(value.length))
+    .replace(/(?<![\p{L}\d_])[-−]\d+/gu, value => ' '.repeat(value.length));
+}
+
 function requestedCount(text: string, nounPattern: string, modifierPattern = "") {
   const modifiers = modifierPattern ? `(?:(?:${modifierPattern})\\s+){0,2}` : "";
   const countBeforePattern = new RegExp(`\\b${COUNT_TOKEN}\\s+${modifiers}${nounPattern}\\b`, "g");
@@ -804,7 +811,7 @@ function requestedCount(text: string, nounPattern: string, modifierPattern = "")
   const countAfterBareLinePattern = new RegExp(`^${modifiers}${nounPattern}\\s+${COUNT_TOKEN}$`, "g");
   // Numbered UI choices and adjacent lines are not hardware quantity statements.
   return text.split(/\r?\n/).reduce((maximum, line) => {
-    const source = normalized(line
+    const source = normalized(quantitySourceLine(line)
       .replace(/^\s*#{1,6}\s+/, "")
       .replace(/^\s*\d+[.)]\s+/, "")
       .replace(/[:=]|(?:^|\s)-(?:\s*)(?=\d|ein\b|eine\b|zwei\b|drei\b|vier\b|fuenf\b|funf\b|sechs\b|sieben\b|acht\b|neun\b|zehn\b)/gi, " countsep ")
@@ -823,7 +830,7 @@ function inventoryCount(text: string, nouns: string, modifiers: string, generic:
   const after = new RegExp("^((?:(?:" + modifiers + ")\\s+){0,3}(?:" + nouns + "))\\s+countsep\\s+" + COUNT_TOKEN + "$", "g");
   let declared = 0;
   for (const line of text.split(/\r?\n/)) {
-    const source = normalized(line.replace(/^\s*\d+[.)]\s+/, "").replace(/\bVariante\s+\d+/gi, "Variante")
+    const source = normalized(quantitySourceLine(line).replace(/^\s*\d+[.)]\s+/, "").replace(/\bVariante\s+\d+/gi, "Variante")
       .replace(/([a-zäöü]+)-\/([a-zäöü]+)/gi, "$1$2").replace(/[:=]/g, " countsep "));
     const claims = [...source.matchAll(before)].map(match => ({ label: match[2], count: countValue(match[1]) }));
     claims.push(...[...source.matchAll(after)].map(match => ({ label: match[1], count: countValue(match[2]) })));
@@ -1884,7 +1891,7 @@ export function extractCommunicationSystemCounts(text: string): Record<string, n
   const qualifiedEthernetSegments = new RegExp(`\\b${COUNT_TOKEN}\\s+(industrial\\s+ethernet|ethernet\\s+backbone)\\s+segmente?\\b`, "gi");
 
   specificationBody(text).split(/\r?\n/).forEach((line) => {
-    const source = normalized(line.replace(/^\s*#{1,6}\s+/, "")
+    const source = normalized(quantitySourceLine(line).replace(/^\s*#{1,6}\s+/, "")
       .replace(/^\s*\d+(?:\.\d+)*[.)]\s+|^\s*\d+\.\d+(?:\.\d+)*\s+/, "")
       .replace(/^\s*REQ[^:]*:\s*/i, ''));
     for (const match of source.matchAll(qualifiedEthernetSegments)) {

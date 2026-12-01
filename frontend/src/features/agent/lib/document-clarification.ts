@@ -1,6 +1,6 @@
 import { compact } from '../../communication/lib/technology-catalog-selection.ts';
 import inventoryVocabulary from './inventory-vocabulary.json' with { type: 'json' };
-import type { DocumentIntakeProposal } from './engineering-agent.ts';
+import type { DocumentIntakeProposal, DocumentQuantityQuestion } from './engineering-agent.ts';
 
 type DeviceRole = 'CONTROLLER' | 'GATEWAY' | 'SENSOR' | 'ACTUATOR';
 type DocumentFact = DocumentIntakeProposal['interpretation']['components'][number];
@@ -18,11 +18,44 @@ export type ReviewedDocumentEquipment = {
   technologies?: DocumentIntakeProposal['interpretation']['technologies'];
   technology_conflicts?: DocumentTechnologyConflict[];
   technology_answers?: { question_id: string; selected_evidence_id: string; scope_confirmation?: 'SAME_PROJECT_TOTAL'; quantity_meaning_confirmation?: 'NETWORK_COUNT' }[];
+  quantity_questions?: DocumentQuantityQuestion[];
+  quantity_answers?: DocumentQuantityAnswer[];
   questions: DocumentDeviceQuestion[];
   excluded_questions?: string[];
   devices: { name: string; role: DeviceRole; quantity: number; source_quote: string; source_context?: string[]; minimum: boolean }[];
   answers: (DocumentDeviceQuestion & { role: DeviceRole; quantity: number; minimum: boolean; role_confirmed?: boolean; coverage_confirmed?: boolean })[];
 };
+
+export type DocumentQuantityAnswer = {
+  question_id: string; selected_evidence_id: string; override_confirmed: true; included_member_ids: string[];
+};
+export const documentQuantityRoleLabel = (role: string) => ({ sensors: 'Sensoren', actuators: 'Aktoren', ecus: 'Controller', gateways: 'Gateways' })[role] ?? role;
+
+/** Review metadata shares the existing source/project-bound persisted answers. */
+export function documentQuantityReview(questions: DocumentQuantityQuestion[], values: Record<string, string>, projectId: string) {
+  if (!Array.isArray(questions) || new Set(questions.map(q => q.id)).size !== questions.length) throw new Error('Ungültige Mengenfragen.');
+  if (questions.length && !projectId.trim()) throw new Error('Mengenentscheidung muss zum aktuellen Projekt gehören.');
+  const excluded = new Set<string>();
+  const retained = new Set<string>();
+  const answers: DocumentQuantityAnswer[] = questions.map(question => {
+    if (question.kind !== 'QUANTITY_CONFLICT') throw new Error('Der Bezug der Gerätemengen bleibt offen. Originalquelle oder Systemzuordnung klären und ausdrücklich erneut prüfen.');
+    const choice = question.choices.find(row => row.id === values[`quantity-selected:${question.id}`]);
+    if (!choice || values[`quantity-confirm:${question.id}`] !== 'confirmed') throw new Error(`Mengenentscheidung für ${documentQuantityRoleLabel(question.role)} ausdrücklich bestätigen.`);
+    if (!Number.isSafeInteger(choice.quantity) || choice.quantity < 0 || choice.quantity > 1000 || !Array.isArray(choice.superseded_fact_ids)) throw new Error('Mengenentscheidung hat keine vollständige Quellenbindung. Quelle erneut prüfen.');
+    const members = question.members.filter(member => values[`quantity-member:${question.id}:${member.id}`] === 'include');
+    if (question.members.length > 0 && members.length !== choice.quantity) throw new Error('Gewählte Anzahl und bestätigte Listenmitglieder widersprechen sich.');
+    if (question.members.some(member => !['include', 'exclude'].includes(values[`quantity-member:${question.id}:${member.id}`]))) throw new Error('Jedes betroffene Listenmitglied ausdrücklich einbeziehen oder ausschließen.');
+    choice.superseded_fact_ids.forEach(id => excluded.add(id));
+    choice.fact_ids?.forEach(id => retained.add(id));
+    for (const member of question.members) {
+      for (const id of member.fact_ids) (members.includes(member) ? retained : excluded).add(id);
+    }
+    return { question_id: question.id, selected_evidence_id: choice.id, override_confirmed: true,
+      included_member_ids: members.map(member => member.id) };
+  });
+  retained.forEach(id => excluded.delete(id));
+  return { answers, excludedFactIds: excluded };
+}
 
 const roles = new Set(['CONTROLLER', 'GATEWAY', 'SENSOR', 'ACTUATOR']);
 const questionRoles = new Set([...roles, 'OTHER']);
@@ -141,7 +174,10 @@ export function reviewDocumentEquipment(source: string, proposal: DocumentIntake
     if (!role || !roles.has(role)) throw new Error(`Geräteart für ${question.label} festlegen.`);
     return [{ ...question, role: role as DeviceRole, quantity: Number(value), minimum, ...(question.role === 'OTHER' ? { role_confirmed: true } : {}) }];
   });
+  const quantityQuestions = structuredClone(proposal?.quantity_analysis?.questions ?? []);
+  const quantityReview = documentQuantityReview(quantityQuestions, values, projectId);
   const devices = (proposal?.interpretation.components ?? []).flatMap(item => {
+    if (quantityReview.excludedFactIds.has(documentFactIdentity(item))) return [];
     if (item.kind !== 'INSTANCE' || !roles.has(item.role)) return [];
     if (!source.includes(item.source_quote) || !Number.isSafeInteger(item.quantity) || !item.quantity || item.quantity > 1000) {
       throw new Error('Der Gerätebefund hat keine belegte Identität oder Anzahl.');
@@ -179,6 +215,7 @@ export function reviewDocumentEquipment(source: string, proposal: DocumentIntake
     excluded_questions: documentDeviceQuestions(source, proposal).filter(question => question.role === 'OTHER' && values[question.id] === '0').map(question => question.id),
     ...(proposal ? { source_text: source, source_name: proposal.source_name, source_chars: proposal.source_chars,
       project_id: projectId, technology_conflicts: technologyConflicts, technology_answers: technologyAnswers,
+      quantity_questions: quantityQuestions, quantity_answers: quantityReview.answers,
       function_assignments: Object.fromEntries(proposal.interpretation.components.filter(fact => fact.kind === 'FUNCTION')
         .map(fact => [documentFactIdentity(fact), functionAnswers[documentFactIdentity(fact)]?.trim() ?? '']).filter(([, host]) => host)),
       facts: structuredClone(proposal.interpretation.components), technologies: structuredClone(proposal.interpretation.technologies ?? []) } : {}) }; 
@@ -241,6 +278,24 @@ export function readReviewedDocumentEquipment(source: string): ReviewedDocumentE
       }
     }
     if (decisions.some(answer => !conflicts.some(conflict => conflict.id === answer.question_id))) throw new Error('Veraltete Technologieentscheidung.');
+    const quantityQuestions = equipment.quantity_questions ?? [];
+    const quantityAnswers = equipment.quantity_answers ?? [];
+    if (!Array.isArray(quantityQuestions) || !Array.isArray(quantityAnswers) || quantityQuestions.length !== quantityAnswers.length
+        || new Set(quantityAnswers.map(answer => answer.question_id)).size !== quantityAnswers.length) throw new Error('Unvollständige Mengenentscheidungen.');
+    const quantityValues: Record<string, string> = {};
+    for (const question of quantityQuestions) {
+      if (!Array.isArray(question.evidence) || !Array.isArray(question.choices) || !Array.isArray(question.members)
+          || question.evidence.some(row => typeof row.source_quote !== 'string' || !row.source_quote || !equipment.source_text?.includes(row.source_quote))
+          || question.members.some(row => !equipment.source_text?.includes(row.source_quote))) throw new Error('Mengenfrage gehört nicht zu den Originalbelegen.');
+      const answer = quantityAnswers.find(row => row.question_id === question.id);
+      if (!answer || answer.override_confirmed !== true || !Array.isArray(answer.included_member_ids)
+          || new Set(answer.included_member_ids).size !== answer.included_member_ids.length
+          || answer.included_member_ids.some(id => !question.members.some(member => member.id === id))) throw new Error('Ungültige Mengenentscheidung.');
+      quantityValues[`quantity-selected:${question.id}`] = answer.selected_evidence_id;
+      quantityValues[`quantity-confirm:${question.id}`] = 'confirmed';
+      for (const member of question.members) quantityValues[`quantity-member:${question.id}:${member.id}`] = answer.included_member_ids.includes(member.id) ? 'include' : 'exclude';
+    }
+    documentQuantityReview(quantityQuestions, quantityValues, equipment.project_id ?? '');
   }
   for (const question of equipment.questions) {
     if (!questionRoles.has(question.role) || typeof question.source_quote !== 'string' || !question.source_quote

@@ -2505,7 +2505,7 @@ class LocalEngineeringReasoner:
         from backend.nis.agent.orchestration.project_intake import compose_document_proposal
         from backend.nis.agent.orchestration.project_intake import document_component_grounding
         from backend.nis.agent.orchestration.project_intake import document_model_output_schema, document_response_json
-        from backend.nis.agent.orchestration.project_intake import document_technology_quantity_conflicts
+        from backend.nis.agent.orchestration.project_intake import document_technology_quantity_conflicts, document_quantity_analysis
         import hashlib
         from datetime import datetime, timezone
         DocumentIntakeRequest(source=source, source_name=source_name)
@@ -2655,8 +2655,13 @@ class LocalEngineeringReasoner:
                         progress({'type': 'PROGRESS', 'text': f'Lokale KI korrigiert die Quellenprüfung von Abschnitt {index + 1}.'})
         interpretation = compose_document_proposal(interpretations)
         interpretation = validate_document_interpretation(interpretation, source, aggregate=True)
+        quantities = document_quantity_analysis(source, interpretation['components'])
+        # Original facts and every conflict quote remain on wire; avoid another
+        # full copy of known numeric source rows inside the persisted proposal.
+        quantities.pop('evidence', None)
         return {'proposal_type': 'DOCUMENT_INTERPRETATION', 'status': 'REVIEW_REQUIRED',
                 'interpretation': interpretation, 'source_name': source_name, 'source_sha256': source_hash,
+                'quantity_analysis': quantities,
                 'technology_conflicts': document_technology_quantity_conflicts(interpretation['technologies'], source_hash, source),
                 'technology_evidence_expansion': 'DETERMINISTIC_SOURCE_GROUNDING',
                 'source_chars': len(source), 'source_complete': True, 'model': self.model,
@@ -2803,7 +2808,7 @@ class LocalEngineeringReasoner:
             content = {'original_source': profile_text, 'original_facts': visible_facts,
                        'source_profile': list(profile), 'reserved_project_device_names': [row['name'] for row in combined['devices']], 'reference_sources': prepared['reference_sources'],
                        'registered_catalogs': catalog,
-                       'protected_review_decisions': {key: prepared['source_evidence'].get(key) for key in ('answers', 'technology_conflicts', 'technology_answers', 'technology_decisions', 'function_assignments', 'excluded_questions')}}
+                       'protected_review_decisions': {key: prepared['source_evidence'].get(key) for key in ('answers', 'technology_conflicts', 'technology_answers', 'technology_decisions', 'quantity_decisions', 'function_assignments', 'excluded_questions')}}
             def check_inventory(devices):
                 pending = _validate_reference_inventory({'devices': devices}, prepared, profile, partial=True)
                 blocking = [finding for finding in pending if finding['code'] not in {

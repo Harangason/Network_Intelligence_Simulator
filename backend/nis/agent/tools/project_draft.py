@@ -103,24 +103,31 @@ def migrate_draft(value):
 
 def parse_requirement(requirement: str, industry: str | None = None) -> dict:
     """Extract only explicit inventory. Missing facts become actionable gaps."""
+    from backend.nis.agent.orchestration.project_intake import document_quantity_analysis
+    from backend.nis.agent.tools.inventory_quantities import mask_invalid_quantity_tokens
+    source_quantities = document_quantity_analysis(requirement)
+    counting_text = mask_invalid_quantity_tokens(requirement)
     devices = {}
+    count_derived = set()
     counts = {}
     issues = []
     pi = any(not _negated(requirement, match) for match in re.finditer(
         r'\b(?:raspberry|rasberry|rasperry|respary)[\s-]*pi\b|\braspi\b', requirement, re.I))
 
-    def add(name, role, source, *, known_kind=True):
+    def add(name, role, source, *, known_kind=True, count_derived_slot=False):
         key = name.casefold()
         existing = devices.get(key)
         if existing and existing['role'] != role:
             issues.append({'code': 'DEVICE_ROLE_CONFLICT', 'device': name,
                            'message': f'{name}: widersprüchliche Gerätearten.', 'action': 'CORRECT_REQUIREMENT'})
             return
+        if count_derived_slot:
+            count_derived.add(key)
         devices[key] = {'id': hashlib.sha256((role + ':' + key).encode()).hexdigest()[:20],
                         'name': name, 'role': role, 'source': source,
                         'known_kind': known_kind, 'source_known_kind': known_kind, 'technology': None, 'owner_id': None}
 
-    if pi:
+    if pi and not any(row['quantity'] == 0 and re.search(r'raspberry', row['family'], re.I) for row in source_quantities['evidence']):
         add('RaspberryPi', 'CONTROLLER', 'Raspberry Pi in der Nutzeranforderung')
     for match in re.finditer(r'\b(Controller|ECU|SPS|PLC|Sensor|Aktor|Gateway)\s*(?:namens|named|:)\s*["„\']([^"“\'\n]+)["“\']', requirement, re.I):
         if _negated(requirement, match):
@@ -137,7 +144,7 @@ def parse_requirement(requirement: str, industry: str | None = None) -> dict:
         ('SENSOR', r'sensor(?:en|s)?', 'Sensor', False),
         ('ACTUATOR', r'aktor(?:en)?|actuators?', 'Aktor', False),
     ]:
-        matches = [match for match in re.finditer(r'\b' + _NUMBER + r'\s+(?:' + pattern + r')\b', requirement, re.I)
+        matches = [match for match in re.finditer(r'\b' + _NUMBER + r'\s+(?:' + pattern + r')\b', counting_text, re.I)
                    if not _negated(requirement, match)]
         if not matches or (not known and any(d['role'] == role for d in devices.values())):
             continue
@@ -147,15 +154,17 @@ def parse_requirement(requirement: str, industry: str | None = None) -> dict:
             raise ValueError('Maximal 1000 Geräte pro Geräteart.')
         counts[role] = counts.get(role, 0) + number
         for i in range(number):
-            add(f'{stem}{i + 1}', role, match[0], known_kind=known)
+            add(f'{stem}{i + 1}', role, requirement[match.start():match.end()], known_kind=known, count_derived_slot=True)
     if re.search(r'\b(?:ventile(?:n)?|valves|aktoren|actuators)\b', requirement, re.I) and 'ACTUATOR' not in counts and not any(d['role'] == 'ACTUATOR' for d in devices.values()):
         issues.append({'code': 'ACTUATOR_COUNT_REQUIRED', 'message': 'Wie viele Ventile bzw. Aktoren sollen gesteuert werden?', 'action': 'SPECIFY_COUNT'})
     # Preserve the entire requested inventory, including qualified/compound
     # roles. Unspecified identities are draft slots, never confirmed hardware
     # capabilities, connections or canonical model objects.
-    from backend.nis.agent.tools.inventory_quantities import quantities
     from backend.nis.agent.tools.inventory_details import details
-    explicit_groups = details(requirement)
+    explicit_groups = details(counting_text)
+    original_rows = dict(zip(counting_text.splitlines(), requirement.splitlines()))
+    for group in explicit_groups:
+        group['source'] = '\n'.join(original_rows.get(line, line) for line in group['source'].splitlines())
     for role in {g['role'] for g in explicit_groups}:
         # Prefer explicit typed lines to the earlier prose fallback for this
         # role. Keep user-named objects when there is no matching line group.
@@ -166,25 +175,42 @@ def parse_requirement(requirement: str, industry: str | None = None) -> dict:
             if re.search(r'raspberry', stem, re.I): stem = 'RaspberryPi'
             for index in range(group['count']):
                 name = stem if group['count'] == 1 and role in {'CONTROLLER', 'GATEWAY'} else f'{stem}{index + 1}'
-                add(name, role, group['source'], known_kind=group['known_kind'])
+                add(name, role, group['source'], known_kind=group['known_kind'], count_derived_slot=True)
                 devices[name.casefold()].update(technology=group['technology'],
                     connection_candidates=group['connection_candidates'], purpose=group['name'] if group['known_kind'] else None)
                 if group.get('technologies'):
                     devices[name.casefold()]['technologies'] = group['technologies']
-    scope = quantities(requirement)
     for key, role, stem in [('sensors', 'SENSOR', 'Sensor'), ('actuators', 'ACTUATOR', 'Aktor'),
                             ('ecus', 'CONTROLLER', 'Controller'), ('gateways', 'GATEWAY', 'Gateway')]:
+        state = source_quantities['roles'][key]
+        # A conflicting or ungrounded numeric parser result must not produce
+        # anonymous inventory. Explicit user-named identities remain visible.
+        if state['state'] != 'KNOWN':
+            for name in [name for name, device in devices.items() if device['role'] == role and name in count_derived]:
+                del devices[name]
+            counts.pop(role, None)
+            if state['evidence_ids']:
+                issues.append({'code': 'SOURCE_QUANTITY_REVIEW_REQUIRED', 'device': role,
+                    'message': f'{role}: Quellenmenge oder Systembezug bleibt offen; ursprüngliche Angaben ausdrücklich klären.',
+                    'action': 'CORRECT_REQUIREMENT'})
+        if state['state'] == 'KNOWN' and state['quantity'] == 0:
+            for name in [name for name, device in devices.items() if device['role'] == role and name in count_derived]:
+                del devices[name]
         current = sum(d['role'] == role for d in devices.values())
-        target = max(current, scope[key])
-        if target:
+        target = state['quantity'] if state['state'] == 'KNOWN' else current
+        if state['state'] == 'KNOWN':
             counts[role] = target
+        if current > target:
+            issues.append({'code': 'SOURCE_QUANTITY_REVIEW_REQUIRED', 'device': role,
+                'message': f'{role}: {target} laut Quelle, aber {current} benannte Geräte; Widerspruch vor Planung klären.',
+                'action': 'CORRECT_REQUIREMENT'})
         index = 0
         while current < target:
             index += 1
             name = f'{stem}{index}'
             if name.casefold() in devices:
                 continue
-            add(name, role, f'Aus ausdrücklich genanntem Geräteumfang ({scope[key]}), Typ/Funktion noch zu klären',
+            add(name, role, f'Aus ausdrücklich genanntem Geräteumfang ({target}), Typ/Funktion noch zu klären',
                 known_kind=False)
             current += 1
     controllers = [d for d in devices.values() if d['role'] in {'CONTROLLER', 'GATEWAY'}]
@@ -220,7 +246,7 @@ def parse_requirement(requirement: str, industry: str | None = None) -> dict:
         industry=resolved_industry,
         bus_types=bus_types,
     )
-    return {'devices': list(devices.values()), 'declared_counts': counts,
+    return {'devices': list(devices.values()), 'declared_counts': counts, 'quantity_analysis': source_quantities,
             'industry': resolved_industry, 'generation_policy': generation_policy,
             'issues': issues}
 

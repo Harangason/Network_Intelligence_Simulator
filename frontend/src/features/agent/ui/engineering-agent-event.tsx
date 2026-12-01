@@ -20,6 +20,7 @@ import { readConversation } from '@/features/agent/lib/conversation-client';
 import { applyReviewedProposal, approveAndApplyWizardProposal, hasCompleteProposal, proposalChangePage, proposalFindingGroups, refreshProposal, restoreWizardProposal } from '@/features/agent/lib/proposal-client';
 
 import { parameterReviewHref } from "@/features/communication/lib/technology-parameters";
+import { agentValueLabel } from "./agent-tool-result";
 
 function LazyDetails({ title, children }: { title: string; children: () => React.ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -53,10 +54,41 @@ const statusLabels: Record<string, string> = {
   APPLIED: "Übernommen", REJECTED: "Abgelehnt", OUTDATED: "Modellstand geändert · erneut prüfen",
 };
 
-function Value({ value, references = {} }: { value: unknown; references?: Record<string, string> }) {
-  if (Array.isArray(value)) return <ul>{value.map((item, index) => <li key={index}><Value value={item} references={references} /></li>)}</ul>;
-  if (value && typeof value === "object") return <dl>{Object.entries(value).map(([key, item]) => <div key={key}><dt>{key.replaceAll("_", " ")}</dt><dd><Value value={item} references={references} /></dd></div>)}</dl>;
-  return <span>{value == null ? "—" : (references[String(value)] ?? String(value))}</span>;
+function Value({ value, references = {}, label = "Angaben" }: { value: unknown; references?: Record<string, string>; label?: string }) {
+  const [page, setPage] = useState(0);
+  if (Array.isArray(value)) {
+    if (!value.length) return <p>Keine Einträge.</p>;
+    const size = 20;
+    const currentPage = Math.min(page, Math.ceil(value.length / size) - 1);
+    const first = currentPage * size;
+    return <>{value.length > size && <nav aria-label={`${label} durchblättern`}>
+      <button type="button" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>Zurück</button>
+      <span>{first + 1}–{Math.min(first + size, value.length)} von {value.length}</span>
+      <button type="button" disabled={first + size >= value.length} onClick={() => setPage(currentPage + 1)}>Weiter</button>
+    </nav>}<ol start={first + 1}>{value.slice(first, first + size).map((item, index) => <li key={first + index}>
+      <Value value={item} references={references} label={`${label}, Eintrag ${first + index + 1}`} />
+    </li>)}</ol></>;
+  }
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value);
+    if (!entries.length) return <p>Keine Angaben.</p>;
+    const size = 20;
+    const currentPage = Math.min(page, Math.ceil(entries.length / size) - 1);
+    const first = currentPage * size;
+    return <>{entries.length > size && <nav aria-label={`${label} durchblättern`}>
+      <button type="button" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}>Zurück</button>
+      <span>{first + 1}–{Math.min(first + size, entries.length)} von {entries.length}</span>
+      <button type="button" disabled={first + size >= entries.length} onClick={() => setPage(currentPage + 1)}>Weiter</button>
+    </nav>}<dl>{entries.slice(first, first + size).map(([key, item]) => <div key={key}>
+      <dt>{agentValueLabel(key)}</dt><dd><Value value={item} references={references} label={agentValueLabel(key)} /></dd>
+    </div>)}</dl></>;
+  }
+  return <span>{value == null ? "Nicht angegeben" : typeof value === "boolean" ? (value ? "Ja" : "Nein") : (references[String(value)] ?? String(value))}</span>;
+}
+
+/** Use the existing field renderer, loading complete paginated data on demand. */
+export function EngineeringValueDetails({ title, value, references = {} }: { title: string; value: unknown; references?: Record<string, string> }) {
+  return <LazyDetails title={title}>{() => <Value value={value} references={references} label={title} />}</LazyDetails>;
 }
 
 function ProposalReview({ initial, projectId, wizardReview = false, onProposalChange, onReviewBusyChange }: { initial: EngineeringProposal; projectId: string; wizardReview?: boolean; onProposalChange?: (proposal: EngineeringProposal) => void; onReviewBusyChange?: (busy: boolean) => void }) {
