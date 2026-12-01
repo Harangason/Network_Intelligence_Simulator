@@ -363,8 +363,24 @@ test('source totals reach a reviewable plan through explicit actions and retain 
   const dialog = page.getByRole('dialog', {name:'Engineering-Auftrag erstellen'});
   await dialog.locator('#engineering-project-name').fill('Quellenplan-Cluster');
   await dialog.getByPlaceholder('Was soll dieses Projekt leisten?').fill(source);
-  await dialog.getByRole('region', {name:'Optionale Basisangaben zum Umfang',exact:true})
-    .getByRole('spinbutton',{name:'Sensoren: Basisanzahl',exact:true}).fill('2');
+  const sensorBasis = dialog.getByRole('region', {name:'Optionale Basisangaben zum Umfang',exact:true})
+    .getByRole('spinbutton',{name:'Sensoren: Basisanzahl',exact:true});
+  // The parsed source already proposes 2; cause an actual human edit before saving.
+  await sensorBasis.fill('3');
+  await sensorBasis.fill('2');
+  const basisProject = new URL(page.url()).searchParams.get('project');
+  expect(basisProject).toBeTruthy();
+  await expect.poll(async () => {
+    const response = await page.request.get('/api/engineering/agent/wizard-intake?mode=full', {
+      headers: {'X-Project-ID': basisProject!},
+    });
+    if (!response.ok()) return null;
+    const draft = (await response.json()).data;
+    return { sensors: draft?.state?.equipmentEdits?.values?.sensors,
+      source: draft?.state?.equipmentEdits?.source, taskText: draft?.state?.taskText };
+  }, {timeout: 15000, message: 'Explicit source-bound sensor basis is saved before analysis'}).toEqual({
+    sensors: '2', source: source.trim(), taskText: source,
+  });
   await dialog.getByRole('button', { name: 'Quelle übernehmen und analysieren', exact: true }).click();
   await dialog.getByRole('button', {name:'4',exact:true}).click();
   await expect(dialog.getByText('Geprüfte Mengen und Funktionen', {exact:true})).toBeVisible();
@@ -944,6 +960,7 @@ Klima 1 s`;
   let armed = false;
   let allIntakePosts = 0;
   let realResponse: { status: number; bytes: number; sha256: string } | undefined;
+  let responseFailure: { success: boolean; status: string; error: string } | undefined;
   let browserResponseWaitError: string | undefined;
   const isHeld = () => received && !delivered && !routeError && Date.now() < deadline;
   const requireHeld = () => expect(isHeld()).toBe(true);
@@ -1010,6 +1027,14 @@ Klima 1 s`;
       const actual = await route.fetch({ maxRedirects: 0, timeout: 30_000 });
       const body = await actual.body();
       expect(actual.status()).toBe(200);
+      const events = body.toString('utf8').split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+      const results = events.filter(event => event.type === 'RESULT');
+      expect(results).toHaveLength(1);
+      expect(results[0].result).toMatchObject({ success: false, status: 'INTERNAL_ERROR' });
+      const result = results[0].result;
+      responseFailure = { success: result.success, status: result.status,
+        error: result.error ?? result.findings?.[0]?.message ?? 'Die vollständige lokale Dokumentauswertung ist fehlgeschlagen.' };
+      expect(responseFailure!.error).toBeTruthy();
       realResponse = { status: actual.status(), bytes: body.length, sha256: createHash('sha256').update(body).digest('hex') };
       received = true;
       deadline = Date.now() + 12_000;
@@ -1086,16 +1111,23 @@ Klima 1 s`;
   expect(browserResponseWaitError).toBeUndefined();
   expect(browserResponse).toBeDefined();
   expect(browserResponse!.status()).toBe(realResponse!.status);
+  expect(responseFailure).toMatchObject({ success: false, status: 'INTERNAL_ERROR' });
+  const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
+  await expect(dialog.getByRole('alert').filter({ hasText: responseFailure!.error })).toBeVisible();
+  await expect(dialog.getByRole('status').filter({ hasText: 'Lokale KI startet' })).toHaveCount(0);
+  await expectIntakeStartReady(dialog, false);
   await expect.poll(async () => await page.evaluate(() => {
     const probe = (window as any).__nisReviewSessionProbe;
     return probe.response ?? (probe.error ? { error: probe.error } : null);
-  }), { timeout: 30_000, message: 'Browser clone of the delivered real response is hashed' }).toEqual(realResponse);
+  }), { timeout: 30_000, message: 'Browser clone either completes or is aborted by the normal app error path' }).not.toBeNull();
   const browserFacts = await page.evaluate(() => (window as any).__nisReviewSessionProbe);
   expect(browserFacts.calls).toBe(1);
-  expect(browserFacts.error).toBeUndefined();
-  expect(browserFacts.response.status).toBe(realResponse!.status);
-  expect(browserFacts.response.bytes).toBe(realResponse!.bytes);
-  expect(browserFacts.response.sha256).toBe(realResponse!.sha256);
+  if (browserFacts.error) {
+    expect(browserFacts.error).toBe('AbortError');
+    expect(browserFacts.response).toBeUndefined();
+  } else {
+    expect(browserFacts.response).toEqual(realResponse);
+  }
   expect(delivered).toBe(true);
   expect(startRequests).toHaveLength(0);
 });

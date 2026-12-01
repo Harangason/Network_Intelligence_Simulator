@@ -1,6 +1,8 @@
 """Release delivery selection must never reuse unverified or stale candidates."""
 import importlib.util
 import json
+import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -17,6 +19,33 @@ deploy_spec.loader.exec_module(deploy)
 
 
 class CanonicalCheckoutGuardTests(unittest.TestCase):
+    def test_standalone_entrypoint_exposes_canonical_migration_schema(self):
+        # Isolated interpreter and outside CWD: pytest's sys.path cannot mask the CLI bootstrap.
+        code = r"""
+import json, pathlib, runpy, sys
+request = json.load(sys.stdin)
+root = pathlib.Path(request['root']).resolve()
+runpy.run_path(str(root / 'scripts/deploy-verified-release.py'), run_name='_nis_bootstrap_probe')
+import backend.nis.infrastructure.persistence.schema as schema
+actual = pathlib.Path(schema.__file__).resolve()
+assert actual == (root / 'backend/nis/infrastructure/persistence/schema.py').resolve()
+assert isinstance(schema.SCHEMA_VERSION, int)
+assert schema.MIGRATION_STATEMENTS and schema.KNOWLEDGE_MIGRATION
+"""
+        environment = dict(os.environ)
+        disabled = 'postgresql://nis_test:disabled@127.0.0.1:1/nis_test_disabled'
+        environment['DATABASE_URL'] = disabled
+        environment['ENGINEERING_TEST_DATABASE_URL'] = disabled
+        temp = Path(tempfile.mkdtemp(prefix='nis-bootstrap-import-'))
+        completed = subprocess.run([sys.executable, '-I', '-c', code], cwd=temp,
+                                   input=json.dumps({'root': str(ROOT)}), text=True, capture_output=True,
+                                   env=environment, timeout=30, check=False)
+        (temp / 'stdout.log').write_text(completed.stdout, encoding='utf8')
+        (temp / 'stderr.log').write_text(completed.stderr, encoding='utf8')
+        if completed.returncode:
+            kind = 'ModuleNotFoundError: backend' if "No module named 'backend'" in completed.stderr else 'ChildProcessError'
+            self.fail(f'Bootstrap child exit {completed.returncode}; {kind}; local diagnostics: {temp}')
+
     def test_direct_deployment_requires_exact_canonical_source_tests_and_commit(self):
         receipt = {
             'initial_source_sha256': 'a' * 64,
@@ -97,15 +126,33 @@ class DeliverySelectionTests(unittest.TestCase):
         path = Path('existing/receipt.json')
         receipt = {'image_id': 'sha256:' + 'a' * 64,
                    'release': {'source_sha256': 'b' * 64}}
-        with (patch.object(sys, 'argv', ['release-and-deploy.py']),
-              patch.object(delivery, 'current_identity', return_value=('b' * 64, 'c' * 40, 'd' * 64)),
-              patch.object(delivery, 'matching_receipt', return_value=(path, receipt)),
-              patch.object(delivery.subprocess, 'run') as run,
-              patch.object(delivery, 'verify_live', return_value={'image_id': receipt['image_id'], 'ready': {}}),
-              patch('builtins.print')):
-            delivery.main()
-        self.assertEqual(run.call_count, 1)
-        self.assertNotIn('run-release-gate.py', ' '.join(map(str, run.call_args.args[0])))
+        for platform in ('nt', 'posix'):
+            with (self.subTest(platform=platform),
+                  patch.object(sys, 'argv', ['release-and-deploy.py']),
+                  patch.object(delivery.os, 'name', platform),
+                  patch.dict(delivery.os.environ, {'PYTHONHOME': 'incompatible-launcher-home',
+                      'NIS_TEST_DOCKER': 'unit-docker', 'NIS_STARTUP_SENTINEL': 'unchanged'}),
+                  patch.object(delivery, 'current_identity', return_value=('b' * 64, 'c' * 40, 'd' * 64)),
+                  patch.object(delivery, 'matching_receipt', return_value=(path, receipt)),
+                  patch.object(delivery.subprocess, 'run') as run,
+                  patch.object(delivery, 'verify_live', return_value={'image_id': receipt['image_id'], 'ready': {}}),
+                  patch('builtins.print')):
+                original_environment = dict(delivery.os.environ)
+                delivery.main()
+                self.assertEqual(run.call_count, 1)
+                self.assertNotIn('run-release-gate.py', ' '.join(map(str, run.call_args.args[0])))
+                startup_environment = run.call_args.kwargs.get('env')
+                if platform == 'nt':
+                    self.assertIsNotNone(startup_environment)
+                    self.assertNotIn('PYTHONHOME', startup_environment)
+                    expected = {key: value for key, value in original_environment.items() if key != 'PYTHONHOME'}
+                    self.assertEqual(set(startup_environment), set(expected))
+                    self.assertTrue(all(startup_environment[key] == expected[key] for key in expected),
+                                    'Unrelated startup environment values changed')
+                else:
+                    self.assertIsNone(startup_environment)
+                self.assertTrue(dict(delivery.os.environ) == original_environment,
+                                'Parent environment must stay unchanged')
 
 
 if __name__ == '__main__':

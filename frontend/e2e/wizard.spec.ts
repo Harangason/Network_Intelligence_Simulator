@@ -582,7 +582,11 @@ async function completeThroughWizard(page: Page, project: string, restart: boole
       if (restoredResume) restoredExecution = undefined;
       continue;
     }
-    const candidate = await readProject(page, project, `/api/engineering/agent/proposals/${proposalId}`);
+    // Only the first explicitly named hardware review consumes change rows.
+    // Other checkpoints need the authoritative type/status, not the full model.
+    const includeChanges = reviewCount === 0 && expectedHardware.length > 0;
+    const candidate = await readProject(page, project,
+      `/api/engineering/agent/proposals/${proposalId}${includeChanges ? "" : "?view=status"}`);
     if (candidate.data.proposal_type === 'WIZARD_ENGINEERING_MODEL' && reviewCount === 0 && expectedHardware.length) {
       const hardware = candidate.data.changes
         .filter((change: { object_type: string }) => change.object_type === 'HardwareNode')

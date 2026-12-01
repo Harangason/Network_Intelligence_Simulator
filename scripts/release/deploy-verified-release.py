@@ -2,6 +2,7 @@
 
 import sys as _entry_sys
 from pathlib import Path as _EntryPath
+_entry_sys.path.insert(0, str(_EntryPath(__file__).resolve().parents[2]))
 _entry_sys.path.insert(0, str(_EntryPath(__file__).resolve().parents[1]))
 import argparse
 import importlib.util

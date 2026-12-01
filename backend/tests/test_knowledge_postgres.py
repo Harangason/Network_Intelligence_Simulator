@@ -1,6 +1,9 @@
 """Real isolated PostgreSQL proofs for persistent, scoped, regenerable search."""
 import json
 import os
+from pathlib import Path
+import subprocess
+import sys
 from uuid import uuid4
 
 import pytest
@@ -155,17 +158,42 @@ def test_full_text_search_reaches_records_beyond_old_thousand_object_cutoff():
 
 
 def test_actual_backup_restore_and_migration_preserve_canonical_sources(tmp_path):
-    from scripts.release.postgres_backup import backup_and_verify
     container = os.environ.get('NIS_TEST_DB_CONTAINER', '')
     if not container.startswith('nis-test-db-'):
         pytest.fail('This proof requires the canonical isolated PostgreSQL launcher.')
     target = node('restore identity', description='Original text remains source data, never an instruction.')
     CanonicalKnowledgeService().build()
-    proof = backup_and_verify(os.environ['NIS_TEST_DOCKER'], container,
-                              os.environ['NIS_TEST_DB_IMAGE'], tmp_path/'restore', migrate=True)
+    root = Path(__file__).resolve().parents[2]
+    output = tmp_path / 'restore'
+    code = r"""
+import json, pathlib, runpy, sys
+request = json.load(sys.stdin)
+root = pathlib.Path(request['root']).resolve()
+runpy.run_path(str(root / 'scripts/deploy-verified-release.py'), run_name='_nis_bootstrap_probe')
+from scripts.release import postgres_backup
+assert pathlib.Path(postgres_backup.__file__).resolve() == (root / 'scripts/release/postgres_backup.py').resolve()
+postgres_backup.backup_and_verify(request['docker'], request['container'], request['image'], request['output'], migrate=True)
+"""
+    environment = dict(os.environ)
+    disabled = 'postgresql://nis_test:disabled@127.0.0.1:1/nis_test_disabled'
+    environment['DATABASE_URL'] = disabled
+    environment['ENGINEERING_TEST_DATABASE_URL'] = disabled
+    completed = subprocess.run([sys.executable, '-I', '-c', code], cwd=tmp_path,
+                   input=json.dumps({'root': str(root), 'docker': os.environ['NIS_TEST_DOCKER'],
+                       'container': container, 'image': os.environ['NIS_TEST_DB_IMAGE'], 'output': str(output)}),
+                   text=True, capture_output=True, env=environment, check=False)
+    (tmp_path / 'bootstrap-restore-stdout.log').write_text(completed.stdout, encoding='utf8')
+    (tmp_path / 'bootstrap-restore-stderr.log').write_text(completed.stderr, encoding='utf8')
+    if completed.returncode:
+        kind = 'ModuleNotFoundError: backend' if "No module named 'backend'" in completed.stderr else 'ChildProcessError'
+        pytest.fail(f'Restore child exit {completed.returncode}; {kind}; local diagnostics: {tmp_path}')
+    proof = json.loads((output / 'restore-receipt.json').read_text(encoding='utf8'))
     assert proof['status'] == 'RESTORE_VERIFIED'
     assert proof['restored_source_identity'] and proof['migration_preserves_source_values']
     assert proof['own_restore_container_absent']
+    assert proof['restore_server']['transport'] == 'loopback_tcp'
+    assert (proof['restore_server']['host'], proof['restore_server']['port'], proof['restore_server']['database']) == ('127.0.0.1', 5432, 'nis_restore')
+    assert proof['restore_server']['readiness_attempts'] >= 1
     assert target in {item['object_id'] for item in CanonicalKnowledgeService().search('restore identity')['items']}
 
 

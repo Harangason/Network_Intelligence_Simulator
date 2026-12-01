@@ -277,16 +277,19 @@ def backup_and_verify(docker, source_container, database_image, output, *, migra
                         '-e', 'POSTGRES_PASSWORD', database_image], env=environment,
                        stdout=subprocess.DEVNULL, check=True)
         started = True
-        for _ in range(120):
-            if subprocess.run([docker, 'exec', name, 'pg_isready', '-U', 'nis_restore'],
+        for readiness_attempt in range(120):
+            if subprocess.run([docker, 'exec', name, 'pg_isready', '-h', '127.0.0.1',
+                               '-p', '5432', '-U', 'nis_restore', '-d', 'nis_restore'],
                               capture_output=True).returncode == 0:
+                proof['restore_server'] = {'transport': 'loopback_tcp', 'host': '127.0.0.1',
+                    'port': 5432, 'database': 'nis_restore', 'readiness_attempts': readiness_attempt + 1}
                 break
             time.sleep(.5)
         else:
             raise RuntimeError('Isolated PostgreSQL restore server did not become ready.')
         with archive.open('rb') as stream:
             subprocess.run([docker, 'exec', '-i', name, 'sh', '-c',
-                'exec pg_restore --no-owner --no-acl --exit-on-error -U "$POSTGRES_USER" -d "$POSTGRES_DB"'],
+                'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_restore -h 127.0.0.1 -p 5432 --no-owner --no-acl --exit-on-error -U "$POSTGRES_USER" -d "$POSTGRES_DB"'],
                 stdin=stream, check=True)
         projection = {table: item['columns'] for table, item in before.items()}
         restored = database_fingerprints(docker, name, projection=projection)

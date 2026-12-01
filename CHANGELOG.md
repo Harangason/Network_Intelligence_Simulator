@@ -2,6 +2,10 @@
 
 ## 1.2.0 – 2026-11-30
 
+- Der eigenständige Bereitstellungsaufruf findet das kanonische Datenbankschema für die Migrationsprüfung.
+
+- Die Bereitstellung trennt die Python-Umgebungen des Prüf- und Hostprozesses. Datenbank-Wiederherstellungen warten auf den erreichbaren Prüfserver und behalten Quellenvergleich sowie Wiederherstellungsnachweis bei.
+
 - Gespeicherte Kommunikationsmengen bleiben beim Laden der Katalogidentität erhalten. Nicht zugeordnete oder widersprüchliche Basiswerte bleiben sichtbar und sperren ihre Übernahme.
 - Der NIS-Starter prüft sowohl den bisherigen Windows-Adapter als auch das bestehende ai-core-Gateway anhand ihres jeweiligen Statusvertrags.
 - Die Quellenanalyse im Wizard startet erst nach ausdrücklicher Übernahme. Optionale Geräte- und Kommunikationsmengen lassen sich schon in Schritt 1 eingeben und im Projekt wiederaufnehmen.

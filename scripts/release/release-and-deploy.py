@@ -300,7 +300,11 @@ def main():
     command = (["powershell", "-NoProfile", "-File", str(ROOT / 'start-networkis.ps1'),
                 "-ReleaseReceipt", str(path)] if os.name == 'nt' else
                [sys.executable, str(ROOT / 'scripts/deploy-verified-release.py'), str(path)])
-    subprocess.run(command, cwd=ROOT, check=True)
+    # The Windows starter selects its own backend interpreter. A launcher-specific
+    # PYTHONHOME must not force this deployment interpreter's stdlib onto it.
+    startup_environment = ({key: value for key, value in os.environ.items() if key != 'PYTHONHOME'}
+                           if os.name == 'nt' else None)
+    subprocess.run(command, cwd=ROOT, check=True, env=startup_environment)
     live = verify_live(receipt)
     print(json.dumps({'status': 'DEPLOYED', 'receipt': str(path), **live}), flush=True)
 
