@@ -2,6 +2,7 @@
 
 ## 1.2.2 – 2026-12-02
 
+- Die doppelte Erkennung einer einzeln genannten Sensor- oder Aktorrolle wurde korrigiert. Getrennte Geräte, Rollen und Mengen bleiben erhalten.
 - Große Projekte lesen für Metadaten nur benötigte registrierte Profilfelder. Einmalig intern erzeugte Projektexporte werden beim Schreiben nicht zusätzlich komplett kopiert; öffentliche Snapshotaufrufe und gespeicherte Inhalte bleiben unverändert.
 - Der Wizard speichert auch bearbeitete Herkunftsentscheidungen als Entwurf. Speichern und Navigation bleiben getrennt von der serverseitigen Freigabe.
 - Kollisionen bei zusätzlichen Nachrichtenschlüsseln erhalten bereits im frühen Prüfpfad konkrete Korrekturhinweise. Die bisherige Planung wird dabei nicht verändert.

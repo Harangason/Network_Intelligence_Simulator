@@ -59,7 +59,7 @@ test('original-source planning is cancellable on its initiating wizard step @doc
     await dialog.getByRole('button', { name: 'Geräteplan aus Quelle erstellen', exact: true }).click();
     await expect.poll(() => plans).toBe(1);
     await expect(dialog.getByRole('button', { name: '1', exact: true })).toHaveClass(/active/);
-    const optional = dialog.getByRole('region', { name: 'Optionale Ergänzungen zur Quelle' });
+    const optional = dialog.getByRole('region', { name: 'Ergänzungen zur Quelle', exact: true });
     await expect(optional.getByRole('checkbox')).not.toBeChecked();
     const cancel = optional.getByRole('button', { name: 'Abbrechen', exact: true });
     await expect(cancel).toBeVisible();

@@ -2011,3 +2011,47 @@ test('compound gateway families use the neutral shared inventory vocabulary', ()
     assert.equal(extractEngineeringTargetCounts('0 '+name).gateways, 0);
   }
 });
+
+
+test('one literal role and its counted purpose describe one device without a second generated alias', () => {
+  for (const [source, role, literal] of [
+    ['ein sensor temperatur mess , eine ECU, ein Aktor Ventil schließen', 'ActuatorController', 'Ventil'],
+    ['Ein Sensor Temperatur messen.', 'SensorController', 'Temperatur'],
+    ['Ölstand – 🛠 Ein Aktor Ventil schließen', 'ActuatorController', 'Ventil'],
+    ['🧪 Für Prüfung: ein Sensor Temperatur messen.', 'SensorController', 'Temperatur'],
+    ['Eine ECU nutzt einen Aktor Ventil schließen.', 'ActuatorController', 'Ventil'],
+  ]) {
+    const spec = extractEngineeringSpecification(source, {}, 'custom', false, {preview:true,sourceOnly:true});
+    const devices = [...new Map(spec.chains.filter(chain => chain.device_type === role).map(chain=>[chain.hardware_name,chain])).values()];
+    assert.equal(devices.length, 1, source);
+    assert.deepEqual(devices.map(chain=>chain.hardware_name), [literal], source);
+  }
+});
+
+test('alias reconciliation preserves separate literal mentions, declared names and counted instances', () => {
+  for (const [source, role, count] of [
+    ['Ein Sensor Temperatur messen und ein Temperatursensor.', 'SensorController', 2],
+    ['Ein Sensor Temperatur messen und ein Sensor Temperatur messen.', 'SensorController', 2],
+    ['Ein Aktor ValveDriveA und ein Aktor ValveDriveB schließen Ventile.', 'ActuatorController', 2],
+    ['Ein Aktor ValveDriveA und ein Ventil.', 'ActuatorController', 2],
+    ['Zwei Ventilaktoren.', 'ActuatorController', 2],
+    ['Drei Sensoren für Temperaturen.', 'SensorController', 3],
+    ['Ein Sensor Temp_A misst Temperatur.', 'SensorController', 1],
+  ]) {
+    const spec = extractEngineeringSpecification(source, {}, 'custom', false, {preview:true,sourceOnly:true});
+    assert.equal(new Set(spec.chains.filter(chain=>chain.device_type===role).map(chain=>chain.hardware_name)).size, count, source);
+  }
+});
+
+test('a different participant or role is never equated through a shared functional word', () => {
+  const source = 'Ein Aktor ValveDriveA steuert ein Ventil.';
+  const spec = extractEngineeringSpecification(source, {}, 'custom', false, {preview:true,sourceOnly:true});
+  // This sentence does not prove that the separately named drive and its functional object
+  // are the same participant. Preserve the separately counted drive and valve findings;
+  // their unproven physical equivalence must not become an automatic merge or count clamp.
+  assert.equal(new Set(spec.chains.filter(chain=>chain.device_type==='ActuatorController').map(chain=>chain.hardware_name)).size, 2);
+  assert.equal(spec.targetCounts.actuators, 2);
+  const differentRoles = extractEngineeringSpecification('Ein Sensor Temperatur messen und ein Aktor Temperatur.', {}, 'custom', false, {preview:true,sourceOnly:true});
+  assert.equal(new Set(differentRoles.chains.filter(chain=>chain.device_type==='SensorController').map(chain=>chain.hardware_name)).size, 1);
+  assert.equal(new Set(differentRoles.chains.filter(chain=>chain.device_type==='ActuatorController').map(chain=>chain.hardware_name)).size, 1);
+});

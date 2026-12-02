@@ -356,7 +356,7 @@ test('source totals reach a reviewable plan through explicit actions and retain 
   });
   await page.route('**/api/engineering/agent/document-reference-design/accept', async route => {
     accepts++;
-    expect(route.request().postDataJSON()).toEqual({design_id:record.design_id,revision:record.revision,request_sha256:record.request_sha256});
+    expect(route.request().postDataJSON()).toEqual({design_id:record.design_id,revision:record.revision,request_sha256:record.request_sha256, value_origin_decisions:[],value_origin_sources:[]});
     await route.fulfill({json:{success:true,data:{...record,status:'ACCEPTED'}}});
   });
   await page.goto(`/studio/engineering?assistant=project&project=nis-e2e-source-clusters-${randomUUID()}`);
@@ -918,7 +918,7 @@ test('catalog readiness does not move the equipment step under an in-flight clic
     await page.mouse.up();
 
     await expect(equipment).toHaveClass(/active/);
-    const sensorCountCard = dialog.locator('.agent-basis-card').filter({ has: dialog.getByRole('heading', { name: 'Sensoren', exact: true }) });
+    const sensorCountCard = dialog.locator('.agent-basis-card').filter({ has: page.getByRole('heading', { name: 'Sensoren', exact: true }) });
   await expect(sensorCountCard).toContainText('Erkannt');
   await expect(sensorCountCard.locator('dd')).toHaveText('3');
   await expect(sensorCountCard.getByRole('spinbutton', { name: 'Sensoren: verbindliche Anzahl', exact: true })).toHaveValue('3');

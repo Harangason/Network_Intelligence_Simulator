@@ -785,6 +785,32 @@ function normalized(value: string) {
     .trim();
 }
 
+
+type ImpliedHardwareBinding = { start: number; end: number; quantity: number; ambiguous?: boolean };
+/** Preserve raw offsets while producing exactly the existing ASCII-normalized text. */
+function normalizedHardwareSource(value: string) {
+  let text = '', offset = 0;
+  const spans: Array<{ start: number; end: number }> = [];
+  let pending: { start: number; end: number } | undefined;
+  for (const raw of value) {
+    const span = { start: offset, end: offset + raw.length };
+    offset += raw.length;
+    const folded = raw.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
+    for (const character of folded) {
+      if (!/[a-z0-9]/.test(character)) {
+        if (text) pending = { start: pending?.start ?? span.start, end: span.end };
+        continue;
+      }
+      if (pending) { text += ' '; spans.push(pending); pending = undefined; }
+      text += character; spans.push(span);
+    }
+  }
+  return { text, span(match: RegExpMatchArray) {
+    const start = match.index ?? -1, end = start + match[0].length - 1;
+    return start >= 0 && spans[start] && spans[end] ? { start: spans[start].start, end: spans[end].end } : undefined;
+  } };
+}
+
 function countValue(value: string) {
   const numericValue = Number(value);
   return Number.isFinite(numericValue) ? numericValue : COUNT_WORDS[value] ?? 0;
@@ -1490,13 +1516,14 @@ function singularControllerHardwareNames(line: string): Array<{ name: string; de
 }
 
 /** Explicit role-first declarations keep identifiers that have no role suffix. */
-function declaredHardwareNames(line: string): Array<{ name: string; declaredType: string }> {
+type DeclaredHardwareName = { name: string; declaredType: string; sourceStart: number; sourceEnd: number; quantity?: number };
+function declaredHardwareNames(line: string): DeclaredHardwareName[] {
   // Requirements reference capabilities, rather than declaring new hardware.
   if (requirementOnlyLine(line)) return [];
   const roles = /\b(gateways?|ecus?|controllers?|sensor(?:en|s)?|aktor(?:en)?|aktuator(?:en)?|actuators?|plcs?|sps|steuerger(?:ä|ae)te?)\b\s*(?::\s*|\s+)(?:namens\s+|named\s+)?/giu;
   const name = /^(?:"([^"\r\n]+)"|„([^“\r\n]+)“|'([^'\r\n]+)'|([\p{L}][\p{L}\d_-]*))/u;
   const prose = /^(?:mit|und|and|oder|or|von|vom|zu|zum|zur|fuer|für|auf|an|aus|im|in|der|die|das|den|dem|des|ein(?:e|er|em|en|es)?|einem|einen|with|for|to|is|are|wird|werden|soll|sollen|ist|sind|als|je|pro|insgesamt|jeweils|plus|ueber|über|anzahl|erfassen|messen|misst|steuern|steuert|regeln|regelt|schließen|schliessen|schließt|schliesst|überwachen|ueberwachen|überwacht|ueberwacht|measure|capture|control|can|can_fd|can-fd|lin|ethernet|sensor(?:en|s)?|aktor(?:en)?|aktuator(?:en)?|actuators?|ecus?|gateways?|plcs?)$/iu;
-  const result: Array<{ name: string; declaredType: string }> = [];
+  const result: DeclaredHardwareName[] = [];
   for (const match of line.matchAll(roles)) {
     const prefix = line.slice(0, match.index);
     const remainingName = line.slice(match.index! + match[0].length);
@@ -1518,7 +1545,11 @@ function declaredHardwareNames(line: string): Array<{ name: string; declaredType
       if (!candidate) break;
       const label = (candidate[1] ?? candidate[2] ?? candidate[3] ?? candidate[4]).trim();
       if (!label || prose.test(label) || /^zentrale[rsnm]?$/i.test(label) || isCountedHardwareGroup(label)) break;
-      result.push({ name: label, declaredType });
+      const countToken = prefix.match(/([\p{L}\d]+)\s*$/u)?.[1];
+      const countKey = countToken ? normalized(countToken) : '';
+      const quantity = /^\d+$/.test(countKey) || Object.hasOwn(COUNT_WORDS, countKey) ? countValue(countKey) : undefined;
+      result.push({ name: label, declaredType, sourceStart: match.index!,
+        sourceEnd: line.length - remaining.length + candidate[0].length, quantity });
       remaining = remaining.slice(candidate[0].length);
       const separator = remaining.match(/^\s*(?:,\s*(?:(?:und|and)\s+)?|(?:und|and|&)\s+)/iu);
       if (!separator) break;
@@ -1641,8 +1672,17 @@ function sourceScopedOwner(name: string, deviceType: string,
   return owners.length === 1 ? owners[0] : undefined;
 }
 
-function impliedHardwareNames(line: string, confirmedActuators?: number, specification = line) {
-  const key = normalized(line);
+function impliedHardwareNames(line: string, confirmedActuators?: number, specification = line,
+  bindings?: Map<string, ImpliedHardwareBinding>) {
+  const mapped = bindings ? normalizedHardwareSource(line) : undefined;
+  const key = mapped?.text ?? normalized(line);
+  function bind(name: string, match: RegExpMatchArray, quantity: number) {
+    const span = mapped?.span(match);
+    if (!bindings || !span) return;
+    const previous = bindings.get(name);
+    bindings.set(name, { ...span, quantity, ambiguous: Boolean(previous &&
+      (previous.start !== span.start || previous.end !== span.end || previous.quantity !== quantity)) });
+  }
   const names: string[] = [];
   if (/\b(?:raspberry|rasberry|rasperry|respary)\s*pi\b|\braspi\b/.test(key)) names.push('RaspberryPi');
   // A singular ECU is a stated participant even when it has no model name.
@@ -1694,7 +1734,8 @@ function impliedHardwareNames(line: string, confirmedActuators?: number, specifi
   // Preserve a counted physical quantity instead of filling the count from unrelated templates.
   const temperatureCount = key.match(new RegExp(`\\b${COUNT_TOKEN}\\s+(?:temperatur(?:mess)?sensor(?:en|s)?|temperature sensors?|sensor(?:en|s)?\\s+(?:(?:fuer|zur messung von)\\s+temperatur(?:en)?|(?:die\\s+)?temperatur(?:en)?\\s+messen|for\\s+temperatures?))\\b`));
   if (temperatureCount) {
-    for (let i = 1; i <= Math.min(1000, countValue(temperatureCount[1])); i++) names.push(`Temperatursensor${i}`);
+    const quantity = Math.min(1000, countValue(temperatureCount[1]));
+    for (let i = 1; i <= quantity; i++) { const name = `Temperatursensor${i}`; names.push(name); bind(name, temperatureCount, quantity); }
   }
   const positionSensorCount = key.match(new RegExp(`\\b${COUNT_TOKEN}\\s+positionssensor(?:en|s)?\\b`));
   if (positionSensorCount) {
@@ -1717,11 +1758,12 @@ function impliedHardwareNames(line: string, confirmedActuators?: number, specifi
     for (let i = 1; i <= Math.min(1000, countValue(safetyActuatorCount[1])); i++) names.push(`SafetyAktor${i}`);
   }
   const valveCount = key.match(new RegExp(`\\b${COUNT_TOKEN}\\s+(?:(?:pwm|proportional)[-\\s]*)?(?:ventilaktor(?:en)?|ventil(?:e|en)?|valves?)\\b`));
-  const singularValveActuator = /\b(?:1|ein(?:e|en|em|er|es)?)\s+(?:aktor|aktuator|actuator)\b[^.!?]{0,100}\bventil(?:s)?\b/.test(key);
+  const singularValveActuator = key.match(/\b(?:1|ein(?:e|en|em|er|es)?)\s+(?:aktor|aktuator|actuator)\b[^.!?]{0,100}\bventil(?:s)?\b/);
   if (valveCount) {
-    for (let i = 1; i <= Math.min(1000, countValue(valveCount[1])); i++) names.push(`Ventilaktor${i}`);
+    const quantity = Math.min(1000, countValue(valveCount[1]));
+    for (let i = 1; i <= quantity; i++) { const name = `Ventilaktor${i}`; names.push(name); bind(name, valveCount, quantity); }
   } else if (singularValveActuator) {
-    names.push('Ventilaktor1');
+    names.push('Ventilaktor1'); bind('Ventilaktor1', singularValveActuator, 1);
   } else if (/\b(?:ventile(?:n)?|valves)\b/.test(key)
       && Number.isSafeInteger(confirmedActuators) && confirmedActuators! > 0) {
     for (let i = 1; i <= Math.min(1000, confirmedActuators!); i++) names.push(`Ventilaktor${i}`);
@@ -2209,8 +2251,30 @@ export function extractEngineeringSpecification(
     if (groupedLineIndexes.has(index)) return [];
     if (/^\s*[-*]?\s*(?:gemischte|mixed)\s+(?:PLC|SPS)[-–,]/i.test(line)) return [];
     const singularControllers = singularControllerHardwareNames(line);
-    const names = singularControllers.length ? [] : [hardwareName(headingLabel(line)), ...inlineHardwareNames(line), ...naturalLanguageHardwareNames(line), ...impliedHardwareNames(line, confirmedCounts.actuators, text)].filter(Boolean);
-    const candidates = [...names.map(name => ({ index, name })), ...declaredHardwareNames(line).map(item => ({ index, ...item })), ...singularControllers.map(item => ({ index, ...item }))];
+    const declarations = declaredHardwareNames(line);
+    const literalNames = singularControllers.length ? [] : [hardwareName(headingLabel(line)), ...inlineHardwareNames(line), ...naturalLanguageHardwareNames(line)].filter(Boolean);
+    const bindings = new Map<string, ImpliedHardwareBinding>();
+    const implied = impliedHardwareNames(line, confirmedCounts.actuators, text, bindings).filter(name => {
+      const binding = bindings.get(name);
+      if (!binding || binding.ambiguous || binding.quantity !== 1) return true;
+      const stem = normalized(normalizeHardwareName(name.replace(/\d+$/, '')));
+      // Another literal detection may represent a separate participant with the same base.
+      // Its source position is unavailable here, so preserve it instead of guessing equivalence.
+      if (literalNames.some(literal => normalized(normalizeHardwareName(literal)) === stem)) return true;
+      if (declarations.some(item => item.declaredType !== deviceType(name)
+        && normalized(normalizeHardwareName(item.name)) === stem)) return true;
+      const aliases = declarations.filter(item => item.declaredType === deviceType(name)
+        && normalized(normalizeHardwareName(item.name)) === stem);
+      // Same literal alias, role, singular quantity AND raw source occurrence.
+      // Independent mentions/roles or functional objects with different names remain reviewable.
+      if (aliases.length !== 1 || aliases[0].quantity !== 1) return true;
+      const declaration = aliases[0];
+      if (declaration.sourceStart < binding.start || declaration.sourceEnd > binding.end) return true;
+      if (/[.!?;\r\n]/.test(line.slice(binding.start, binding.end))) return true;
+      return false;
+    });
+    const names = singularControllers.length ? [] : [...literalNames, ...implied];
+    const candidates = [...names.map(name => ({ index, name })), ...declarations.map(item => ({ index, ...item })), ...singularControllers.map(item => ({ index, ...item }))];
     return [...new Map(candidates.map(item => [normalized(normalizeHardwareName(item.name)), item])).values()];
   }), ...grouped].sort((left, right) => left.index - right.index);
   const occurrenceScopes = new Set(occurrences.map(item => JSON.stringify(sourceScopes[item.index])));

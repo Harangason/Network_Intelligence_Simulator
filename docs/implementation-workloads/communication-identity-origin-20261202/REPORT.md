@@ -203,3 +203,54 @@ Dieser lokale Stand ist weiterhin kein Browser-, Originalprojekt-,
 Release- oder Produktiv-PASS. Alle zwölf unveränderten Originalfälle
 einschließlich neu 9, gespeicherte erfolgreiche ALL-Simulation und aktuelle
 Results, exakte PASS-Image-Übernahme sowie Commit/Push bleiben verpflichtend.
+
+
+## Gebündelter Nachlauf zu den tatsächlichen Browserbefunden
+
+Das komplette Gate7e836143f38d auf Commit008a5b50 endete am02.12.2026 um19:31UTC
+negativ, bei unveränderten Quellen/Tests/Git. Backend23567PASS/3SKIP/97Subtests,
+Browser129PASS/9FAIL. Die kleine Neuanlage, gespeicherte Wizard-Wiederaufnahme,
+der große50/250/250-Fall mit Simulationsneustart(17,6min), alle drei großen
+Rücksprungprüfungen und AMEND-Fälle bestanden. Diese virtualisierten/teilweise
+kontrollierten Prüffälle sind keine native Abnahme der zwölf Originalquellen.
+
+Die neun Browser-Erstfehler betrafen veraltete Tabellen-/Feld-/Regionsselektoren,
+einen falsch verschachtelten Kartenlocator sowie zwei legitime leere Herkunftslisten
+im exakten Accept-Mockvertrag. Die angepassten Tests behalten konkrete Mengen,
+Requestinhalte, Anschluss-/Cluster-/Persistenzprüfungen, passive Quellenbearbeitung
+und Abbruchbedingungen bei. Nicht erreichte Folgeassertions bleiben neu auszuführen.
+
+Zusätzlich bestätigte die reale Oberfläche eine doppelte Aktor-Erkennung aus
+derselben Rollennennung. Eine reine Gegenprobe zeigte dasselbe Problem bei einem
+Sensor. Die lokale Extraktion bindet die implizite Erkennung nun an die ursprüngliche
+Textposition, dieselbe Rolle, eine belegte Einzelmenge und denselben literalbenannten
+Alias. Andere literale Erkennungswege, andere Rollen, wiederholte Nennungen,
+abweichende Mengen und Satzgrenzen verhindern eine unbelegte Zusammenführung.
+Umlaut- und UTF16-Offsets erhalten den Originaltext; der bestehende Normalizer
+und die branchenübergreifenden Quellen-/Raumkontexte bleiben erhalten.
+
+Es gibt keine neue Registry, Fachpersistenz, Migration, Modellrolle oder Freigabe.
+Bestätigte Referenzmodelle werden weiterhin vor dieser lokalen Heuristik über den
+bestehenden Pfad aufgelöst; kanonische bestehende Modelle werden nicht umgebaut.
+Rechte, Review, Audit und serverseitige Fachvalidatoren bleiben unverändert.
+Ein benannter Antrieb und ein getrennt genanntes Funktionsobjekt werden ohne
+Identitätsbeleg nicht verschmolzen. Die ursprüngliche zusätzliche Testannahme einer
+Gesamtmenge1 erwies sich dort bereits am unveränderten Ausgangsstand als unbelegt:
+Die Quelle zählt einen Antrieb und ein Ventil, der Parser meldet2. Die negative
+Gegenprobe bewahrt beide Befunde und diese Menge; Originale und Korrekturbegründung
+sind getrennt erhalten, die App wurde für dieses Testorakel nicht verändert.
+
+Der gezielte F-Nachweis nutzt die tatsächlichen reinen Frontendfunktionen und
+vorhandenen Abhängigkeiten: Original2PASS/1FAIL, Kandidat3PASS/0FAIL in drei
+Gruppen mit14Quellvarianten, einschließlich getrennter Teilnehmer/Rollen/Mengen
+und Umlaut/Emoji. Er ist kein Browser-, Modell-, Simulations- oder Release-PASS.
+Vor Produktivübernahme bleiben die kanonische lokale Regression, der vollständige
+Gate auf dem neuen gebündelten Commit und alle zwölf erfolgreichen nativen
+Originalsimulationen samt aktuellen Results und genauer Produktionsbindung Pflicht.
+
+Unveränderliche lokale Originale und genaue Folgebelege:
+`user-annotations-general-repair-20261201/communication-value-origin-repair-20261201/`
+unter dem Auftragsevidenzordner, insbesondere `fullgate-7e-terminal-evidence-20261202.json`,
+`occurrence-alias-candidate-20261202/attempt02-oracle-correction/` und
+`FINAL_GATE_7E_BROWSER_REPAIR_PLAN.md`. Dieser historische Vorabbericht ersetzt
+keinen späteren PASS-Beleg und keine bestätigte laufende Produktversion.

@@ -8,12 +8,12 @@ test('source editing and blur are passive until explicit analysis @wizard-explic
   await page.goto(`/studio/engineering?assistant=project&project=nis-explicit-${randomUUID()}`);
   const dialog=page.getByRole('dialog',{name:'Engineering-Auftrag erstellen'});
   await dialog.getByPlaceholder('Was soll dieses Projekt leisten?').fill('Funktion: Messung\nDie Quelle beschreibt eine vollständige Messanlage.');
-  await dialog.getByPlaceholder('Optional: besondere Protokolle, Safety, Timing oder Herstellerlogik ...').focus();
+  await dialog.getByRole('textbox', { name: 'Weitere Hinweise', exact: true }).focus();
   await page.waitForTimeout(1000); expect(calls).toEqual([]);
   await dialog.getByRole('button',{name:'Quelle übernehmen und analysieren',exact:true}).click();
   await expect.poll(()=>calls.length).toBe(1);
   await dialog.getByPlaceholder('Was soll dieses Projekt leisten?').fill('Funktion: Messung\nDie geänderte Quelle bleibt vollständig.');
-  await dialog.getByPlaceholder('Optional: besondere Protokolle, Safety, Timing oder Herstellerlogik ...').focus();
+  await dialog.getByRole('textbox', { name: 'Weitere Hinweise', exact: true }).focus();
   await page.waitForTimeout(1000); expect(calls).toHaveLength(1);
 });
 
