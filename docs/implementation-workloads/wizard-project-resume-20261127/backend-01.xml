@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="4" skipped="0" tests="50" time="60.983" timestamp="2026-11-27T11:47:03.073570+01:00" hostname="Haranga"><testcase classname="tests.test_wizard_intake" name="test_saved_input_survives_new_app_instance_without_creating_a_request_or_model" time="7.001"><failure message="TypeError: 'NoneType' object is not subscriptable">def test_saved_input_survives_new_app_instance_without_creating_a_request_or_model():
+        authority = ToolAuthority('intake-' + uuid4().hex)
+        state = full_state()
+        saved = action(authority, state)
+        assert saved.success, saved.findings
+        result = create_app().test_client().get('/api/engineering/agent/wizard-intake?mode=full',
+                                               headers={'X-Project-ID': authority.project_id})
+        assert result.status_code == 200
+        assert result.json['data']['state'] == state
+        assert result.json['data']['revision'] == 1
+        assert 'wizard_intake' not in conversation.snapshot(authority.project_id)
+        workflow = execute(authority, 'workflow', Permission.READ_MODEL, {},
+                           lambda _: WorkflowStatusService(authority.project_id).get(summary=True)).data
+        assert not workflow['context'].get('wizard_request')
+        assert workflow['artifact_checks']['engineering_model']['counts']['hardware_nodes'] == 0
+        listing = create_app().test_client().get('/api/engineering/projects').json
+&gt;       row = next(item for item in listing['items'] if item['project_id'] == authority.project_id)
+                                    ^^^^^^^^^^^^^^^^
+E       TypeError: 'NoneType' object is not subscriptable
+
+backend\tests\test_wizard_intake.py:51: TypeError</failure></testcase><testcase classname="tests.test_wizard_intake" name="test_duplicate_write_and_stale_tab_do_not_overwrite_the_project" time="0.177" /><testcase classname="tests.test_wizard_intake" name="test_scope_permissions_unknown_fields_and_invalid_steps_are_rejected" time="0.078" /><testcase classname="tests.test_wizard_intake" name="test_api_requires_the_existing_csrf_session_and_creates_an_empty_resumable_entry" time="0.224"><failure message="AssertionError: assert None == {'has_request': False, 'resume': {'phase': 'intake', 'mode': 'full', 'step': 0, 'status': 'NEW'}}">def test_api_requires_the_existing_csrf_session_and_creates_an_empty_resumable_entry():
+        client = create_app().test_client()
+        project = 'intake-api-' + uuid4().hex
+        payload = {'mode': 'full', 'revision': 0, 'operation_id': uuid4().hex,
+                   'state': {'taskText': '', 'taskFiles': [], 'step': 0}}
+        headers = {'X-Project-ID': project}
+        assert client.put('/api/engineering/agent/wizard-intake', json=payload, headers=headers).status_code == 403
+        session = client.get('/api/engineering/agent/review-session').json
+        headers.update({'X-Review-CSRF': session['csrf_token'], 'X-Human-Review': 'confirmed'})
+        saved = client.put('/api/engineering/agent/wizard-intake', json=payload, headers=headers)
+        assert saved.status_code == 200, saved.json
+        entry = client.get('/api/engineering/agent/wizard-intake?view=resume', headers=headers).json['data']
+&gt;       assert entry == {'has_request': False, 'resume': {'phase': 'intake', 'mode': 'full', 'step': 0, 'status': 'NEW'}}
+E       AssertionError: assert None == {'has_request': False, 'resume': {'phase': 'intake', 'mode': 'full', 'step': 0, 'status': 'NEW'}}
+
+backend\tests\test_wizard_intake.py:96: AssertionError</failure></testcase><testcase classname="tests.test_wizard_intake" name="test_started_request_blocks_late_autosave_but_explicit_revision_bound_edits_can_resume" time="0.164"><failure message="TypeError: 'NoneType' object is not subscriptable">def test_started_request_blocks_late_autosave_but_explicit_revision_bound_edits_can_resume():
+        authority = ToolAuthority('intake-run-' + uuid4().hex)
+        assert action(authority, full_state()).success
+    
+        def started(_):
+            state = conversation.read()
+            state['wizard_request'] = {'run_id': 'run-one', 'revision': 'revision-one'}
+            conversation.write(state)
+            WorkflowStatusService(authority.project_id).set_context({
+                'wizard_request': {'run_id': 'run-one', 'revision': 'revision-one'},
+                'agent_wizard_status': {'run_id': 'run-one', 'status': 'RUNNING', 'mode': 'full'},
+            }, summary=True)
+        assert execute(authority, 'start-fixture', Permission.GENERATE_PROPOSAL, {}, started).success
+        assert not action(authority, full_state(2), revision=1).success
+        saved = action(authority, full_state(2), revision=1, request_revision='revision-one')
+        assert saved.success, saved.findings
+        entry = execute(authority, 'resume', Permission.READ_MODEL, {}, wizard_intake.resume).data
+&gt;       assert entry['resume']['phase'] == 'intake'
+               ^^^^^^^^^^^^^^^
+E       TypeError: 'NoneType' object is not subscriptable
+
+backend\tests\test_wizard_intake.py:116: TypeError</failure></testcase><testcase classname="tests.test_wizard_intake" name="test_completed_execution_does_not_reopen_old_intake" time="0.001" /><testcase classname="tests.test_project_gallery" name="test_project_gallery_lists_saved_names_and_new_empty_projects" time="0.263"><failure message="TypeError: 'NoneType' object is not subscriptable">def test_project_gallery_lists_saved_names_and_new_empty_projects():
+        client = create_app().test_client()
+        project = 'gallery-' + uuid4().hex
+        headers = {'X-Project-ID': project}
+        payload = {'project_name': 'Temperaturregelung', 'project_description': 'Drei Sensoren und zwei Ventile',
+                   'engineering_wizard_settings': {'project_name': 'Temperaturregelung', 'model_type': 'custom'}}
+        first = client.patch('/api/engineering/workflow/context?view=summary', json=payload, headers=headers)
+        assert first.status_code == 200, first.json
+        retry = client.patch('/api/engineering/workflow/context?view=summary', json=payload, headers=headers)
+        assert retry.status_code == 200
+        listing = client.get('/api/engineering/projects').json
+&gt;       matches = [row for row in listing['items'] if row['project_id'] == project]
+                                  ^^^^^^^^^^^^^^^^
+E       TypeError: 'NoneType' object is not subscriptable
+
+backend\tests\test_project_gallery.py:17: TypeError</failure></testcase><testcase classname="tests.test_project_draft" name="test_explicit_gateway_lin_and_ethernet_ports_are_kept_as_two_connections" time="0.870" /><testcase classname="tests.test_project_draft" name="test_no_delta_model_confirmation_is_explicit_revision_bound_and_idempotent" time="2.267" /><testcase classname="tests.test_project_draft" name="test_real_project_does_not_invent_sensor_kinds_or_transports" time="0.789" /><testcase classname="tests.test_project_draft" name="test_inflected_valves_keep_exact_inventory_and_no_automotive" time="0.497" /><testcase classname="tests.test_project_draft" name="test_unknown_count_is_not_zero_or_a_guessed_quantity" time="0.504" /><testcase classname="tests.test_project_draft" name="test_draft_operation_revision_isolation_and_reload" time="2.480" /><testcase classname="tests.test_project_draft" name="test_confirmed_connections_survive_amendment_and_invalid_edit_is_atomic" time="3.300" /><testcase classname="tests.test_project_draft" name="test_project_creation_is_explicit_idempotent_and_preserves_origin" time="1.229" /><testcase classname="tests.test_project_draft" name="test_model_proposal_has_real_apply_and_stale_draft_cannot_be_approved" time="9.325" /><testcase classname="tests.test_wizard_commands" name="test_start_stores_request_conversation_and_execution_atomically" time="1.177" /><testcase classname="tests.test_wizard_commands" name="test_repeated_start_has_one_receipt_and_owner" time="1.092" /><testcase classname="tests.test_wizard_commands" name="test_continuation_uses_immutable_request_and_rejects_stale_revision" time="0.831" /><testcase classname="tests.test_wizard_commands" name="test_structured_question_answer_survives_wizard_navigation" time="1.119" /><testcase classname="tests.test_wizard_commands" name="test_restart_recovers_execution_and_unexpired_conversation_lease" time="0.684" /><testcase classname="tests.test_wizard_commands" name="test_restart_releases_lease_after_ready_checkpoint" time="0.807" /><testcase classname="tests.test_wizard_commands" name="test_expired_question_rejects_stale_answer_without_blocking_resume" time="1.075" /><testcase classname="tests.test_wizard_commands" name="test_amend_preserves_confirmed_answers_and_rejects_mixed_command_input" time="1.158" /><testcase classname="tests.test_wizard_commands" name="test_late_heartbeat_cannot_undo_terminal_outcome[COMPLETED-COMPLETED]" time="0.889" /><testcase classname="tests.test_wizard_commands" name="test_late_heartbeat_cannot_undo_terminal_outcome[INCOMPLETE-BLOCKED]" time="0.610" /><testcase classname="tests.test_wizard_commands" name="test_late_heartbeat_cannot_undo_terminal_outcome[READY_FOR_REVIEW-REVIEW_REQUIRED]" time="0.614" /><testcase classname="tests.test_wizard_commands" name="test_preflight_evidence_block_is_resumable_with_findings" time="0.793" /><testcase classname="tests.test_wizard_commands" name="test_old_worker_cannot_overwrite_resumed_owner" time="0.787" /><testcase classname="tests.test_wizard_commands" name="test_modern_control_state_is_not_browser_context" time="0.901" /><testcase classname="tests.test_wizard_commands" name="test_amendment_creates_revision_and_preserves_base_request" time="1.187" /><testcase classname="tests.test_wizard_commands" name="test_amendment_replaces_device_connections_and_specifications_in_effective_header" time="0.001" /><testcase classname="tests.test_wizard_commands" name="test_amendment_updates_confirmed_count_and_graph_status_without_rewriting_base" time="1.316" /><testcase classname="tests.test_wizard_commands" name="test_typed_target_has_no_dependency_on_continuation_sentence[Keine Steuerw\xf6rter erforderlich.]" time="0.009" /><testcase classname="tests.test_wizard_commands" name="test_typed_target_has_no_dependency_on_continuation_sentence[Zeige mir deine F\xe4higkeiten.]" time="0.002" /><testcase classname="tests.test_wizard_commands" name="test_typed_target_has_no_dependency_on_continuation_sentence[Verbinde Motorsteuerung mit HMI.]" time="0.002" /><testcase classname="tests.test_wizard_commands" name="test_zero_delta_amendment_asks_for_model_confirmation_without_a_phantom_proposal" time="0.002" /><testcase classname="tests.test_wizard_commands" name="test_model_confirmation_is_durable_and_bound_to_both_revisions[confirm_current_model]" time="0.830" /><testcase classname="tests.test_wizard_commands" name="test_model_confirmation_is_durable_and_bound_to_both_revisions[refine_requirement]" time="1.252" /><testcase classname="tests.test_wizard_commands" name="test_changed_model_cannot_consume_confirmation_of_older_model" time="0.766" /><testcase classname="tests.test_wizard_commands" name="test_refinement_decision_does_not_regenerate_or_implicitly_confirm_on_resume" time="0.003" /><testcase classname="tests.test_wizard_commands" name="test_superseded_approved_proposal_cannot_be_applied_or_reviewed" time="0.001" /><testcase classname="tests.test_wizard_commands" name="test_chat_command_receipt_is_persisted_and_duplicate_does_not_start_worker" time="2.571" /><testcase classname="tests.test_wizard_commands" name="test_migrated_legacy_request_preserves_applied_model" time="0.737" /><testcase classname="tests.test_wizard_commands" name="test_cancel_requires_current_typed_request_revision" time="1.274" /><testcase classname="tests.test_conversation_reads" name="test_get_returns_pending_and_running_committed_state_without_reconcile_or_model_hash" time="0.257" /><testcase classname="tests.test_conversation_reads" name="test_unknown_project_get_creates_no_conversation_workflow_or_audit" time="0.229" /><testcase classname="tests.test_conversation_reads" name="test_get_finishes_while_same_project_writer_holds_advisory_and_conversation_locks" time="0.233" /><testcase classname="tests.test_conversation_reads" name="test_snapshot_is_project_scoped_and_caller_edits_do_not_alias_persisted_state" time="0.260" /><testcase classname="tests.test_conversation_reads" name="test_command_still_rejects_a_stale_question_after_read_only_polling" time="0.324" /></testsuite></testsuites>
