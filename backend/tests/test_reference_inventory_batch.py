@@ -7,6 +7,7 @@ from jsonschema import Draft202012Validator, ValidationError
 from backend.nis.agent.orchestration import local_reasoner as r
 from backend.nis.agent.orchestration import project_intake as intake
 from backend.tests.test_reference_design import fixture_request, fixture_design
+from backend.tests.test_reference_reasoner import only_authored_feedback_requires_review
 
 
 def batch_case(count=3):
@@ -126,7 +127,7 @@ def test_normal_planner_batches_seventeen_confirmed_sensor_names_without_scope_l
     }
     assert len(result['proposal']['measurements']) == 17
     assert result['source_evidence'] == prepared['source_evidence']
-    assert result['proposal']['unresolved'] == []
+    assert only_authored_feedback_requires_review(result, expected_request_count=1)
     outputs = [event for event in events if event.get('metadata', {}).get('source') == 'document_reference_output'
                and (event['metadata'].get('inventory_target') or {}).get('fact_id') == targets[0]['fact_id']]
     assert outputs

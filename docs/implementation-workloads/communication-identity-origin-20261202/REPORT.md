@@ -42,3 +42,34 @@ Planer-/Anfragereferenzpfads. Diese Nachweise sind keine zwölf nativen Projekte
 und ersetzen weder erfolgreiche Simulation noch Releasegate.
 
 Kanonischer Nachlauf vor dem Sourcefreeze: 83 Backendtests und 873 Frontendtests bestanden; TypeScript beendet mit Exit0. Der gezielte echte lokale Modellnachtest bestand die gebundene Primärmess-/Identitäts-/Empfängerprüfung, lieferte jedoch nur eine partielle Seite mit einem weiterhin offenen Zusatzkanal. Das ist ausdrücklich kein erfolgreicher Gesamtprojekt- oder Simulationslauf. Die ursprüngliche Frontend-VM-Funktionsprüfung (872PASS/1FAIL) bleibt erhalten; nach Einbindung des tatsächlichen Herkunftsprüfers prüft sie zusätzlich den gesperrten unbestätigten Übernahmeweg.
+
+## Vollprüfung und gebündelter Nachlauf
+
+Die vollständige Backendprüfung des Commitstands 03fc2778 endete regulär mit
+23.494 PASS, 30 FAIL, drei ausdrücklich übersprungenen Fällen, einer bekannten
+Warnung und 97 bestandenen Subtests. Der große Routing-/Kapazitätstest mit 552
+Geräten wurde vollständig ausgeführt. Vor dem Fehlerende wurde kein Image
+gebaut. Originalreceipt und Protokolle unter
+F:/CodexOrdner/NIS-Archive/release-gates/60dfbc8cd9a6 bleiben unverändert.
+
+Die Befunde betreffen veraltete Test-Fehlereinspeisungen, konkrete offene
+Feedback-Herkunft, fehlende Strukturzuordnung neuer Dateien und den zu frühen
+Abbruch vor strukturierten Kollisionshinweisen. Es werden weder technische
+Validatoren gelockert noch pauschal offene Befunde entfernt. Tatsächliche
+Doppelschlüssel werden als rohe JSON-Duplikate eingespeist; über Seiten hinweg
+werden wirklich bereits belegte Zusatzidentitäten verwendet. Ein zusätzlicher
+unbelegter Rückmeldewert wird als eigener offener Wert erhalten, nicht als
+zweite automatisch bestätigte Primärmessung ausgegeben.
+
+Zusätzliche allgemeine Grenzgegenproben fanden den Unterschied zwischen
+privater Schlüssel- und öffentlicher ID-Länge sowie eine fälschliche Begrenzung
+auf 16 einzelne Quellenklärungen. Getrennte Reparaturkopien bestanden die
+zugehörigen drei beziehungsweise zwei RED/GREEN-Fälle; dazu bestanden sechs
+angepasste Negativmutatoren und acht präzise Herkunfts-/Befunderhaltungsfälle.
+Vier zusätzliche aktuelle Kollisionsgegenproben reproduzierten das fehlende
+strukturierte Retryfeedback. Die ursprünglichen Fehlnachweise bleiben erhalten.
+
+Diese Vorprüfungen sind keine übertragene Abnahme des jetzt gebündelten
+Quellstands. Kanonischer Nachlauf, vollständiges neues Releasegate, alle zwölf
+unveränderten Originalprojekte bis zur erfolgreichen Simulation und aktuellen
+Results sowie exakte Produktivübernahme und Push bleiben verpflichtend.

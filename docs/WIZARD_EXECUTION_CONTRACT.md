@@ -321,3 +321,22 @@ wird in der vorhandenen Message-/Signal-Konfiguration persistiert; es entsteht
 keine konkurrierende Datenhaltung. Ältere Entwürfe bleiben lesbar und können vor
 erneuter Verwendung eine Herkunftsprüfung benötigen. Die Anzeige allein ändert
 weder das bestehende Modell noch startet sie Quellenanalyse oder Planung.
+
+Die zulässige Länge zusätzlicher privater Schlüssel wird aus der bestehenden
+öffentlichen Nachrichten-ID-Grenze abzüglich des Codecpräfixes abgeleitet.
+Schema, Prompt, Decoder und Vorwärtsbezüge verwenden dieselbe Grenze; es findet
+keine Kürzung, Identitätsersetzung oder Erweiterung der öffentlichen ID statt.
+
+Der strikte JSON-Parser erhält den genauen Objektpfad eines verworfenen
+Doppelschlüssels. Nur direkte gültige Nachrichtenschlüssel und tatsächlich
+bereits belegte Zusatzidentitäten erhalten strukturierte Kollisionshinweise.
+Duplikate in anderen Datenfeldern bleiben entsprechende allgemeine
+Validierungsfehler. Keine abgewiesene Antwort wird übernommen oder als
+Checkpoint gespeichert; Quelle, Sender, Seite, Bestand und Wiederholungsgrenze
+bleiben unverändert.
+
+Die Anzahl einzelner Quellenklärungen zur Herkunft zusätzlicher Kanäle wird an
+der bestehenden öffentlichen Kommunikationskapazität begrenzt. Dies ändert nicht
+die Grenze für ursprüngliche Quelldokumente. Jede einzelne Erklärung behält
+ihren wörtlichen Text, ihre Identität und Prüfsumme; die gemeinsame Textgrenze
+sowie Projekt-, Quell-, Request-, Wire- und Revisionskontrollen gelten weiter.

@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import re
+from functools import lru_cache
 from urllib.parse import urlparse
 from uuid import uuid4
 import httpx
@@ -333,11 +334,19 @@ def _reference_communication_slot_ids(prepared, current, producer_ids, page, pri
     return {'primary':primary, 'all_primary':all_primary, 'occupied':occupied, 'additional':additional}
 
 
+@lru_cache(maxsize=1)
+def _reference_additional_communication_key_limit():
+    """Private keys must fit the unchanged public identity after encoding."""
+    from backend.nis.agent.orchestration.project_intake import ReferenceCommunication
+    return ReferenceCommunication.model_json_schema()['properties']['id']['maxLength'] - len('extra:')
+
+
 def _reference_additional_communication_id(key):
     """Encode a private native key, never rename an authored canonical message."""
-    import re
-    if not isinstance(key, str) or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,193}', key) is None:
-        raise ValueError('Zusatznachrichten benötigen einen eindeutigen technischen Schlüssel mit höchstens 194 Zeichen.')
+    limit = _reference_additional_communication_key_limit()
+    if (not isinstance(key, str) or not 1 <= len(key) <= limit
+            or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]*', key) is None):
+        raise ValueError(f'Zusatznachrichten benötigen einen eindeutigen technischen Schlüssel mit höchstens {limit} Zeichen.')
     return 'extra:' + key
 
 
@@ -733,16 +742,18 @@ def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=
             schema['$defs']['NisCommunicationPageItem'] = choice
             optional = {'anyOf':[{'$ref':'#/$defs/NisCommunicationPageItem'}, {'type':'null'}]} if variants else {'type':'null'}
             ids = communication_ids['additional']
+            key_limit = _reference_additional_communication_key_limit()
+            key_pattern = rf'[A-Za-z0-9][A-Za-z0-9_.:-]{{0,{key_limit - 1}}}'
             schema['properties']['communication_by_id'] = {'type':'object',
                 'additionalProperties':optional, 'maxProperties':len(ids),
                 'description':'Private Zusatzschlüssel; NIS erzeugt daraus die Nachrichten-ID extra:<Schlüssel>. Kein id-Feld vorgeben.',
-                'propertyNames':{'type':'string','minLength':1,'maxLength':194,
-                                 'pattern':r'^[A-Za-z0-9][A-Za-z0-9_.:-]{0,193}$'}}
+                'propertyNames':{'type':'string','minLength':1,'maxLength':key_limit,
+                                 'pattern':'^' + key_pattern + '$'}}
             known_ids = [row['id'] for row in (communication_state or {}).get('communication', [])]
             known_ids.extend(communication_ids['all_primary'].values())
             request_id = {'anyOf':[
                 *([{'type':'string','enum':list(dict.fromkeys(known_ids))}] if known_ids else []),
-                {'type':'string','pattern':r'^extra:[A-Za-z0-9][A-Za-z0-9_.:-]{0,193}$'}]}
+                {'type':'string','pattern':'^extra:' + key_pattern + '$'}]}
             all_variants = [*variants, *[variant
                 for entry in schema['properties'].get('primary_measurement_slots',{}).get('properties',{}).values()
                 for variant in entry['anyOf']]]
@@ -3173,7 +3184,7 @@ class LocalEngineeringReasoner:
                               + ('selected_owner_context zeigt nur die unveränderten ausgewählten offenen Geräte und vorhandene Controller/Gateways des aktuellen Profils samt ihren tatsächlichen Funktionen. Diese Lesesicht trifft keine Zuordnung. Für jede ausgewählte offene Sensor-/Aktor-ID owner_decisions explizit liefern. Bestehende bestätigte Zuordnungen sind bindend. Fehlende Owner dürfen anhand vollständiger Quelle, Funktionen und Hardware als begründete prüfbare Engineering-Vorschläge mit vorhandener Controller-/Gateway-ID desselben Profils vorgeschlagen werden, auch ohne wörtlich bestätigte Ownerzuordnung; dies bleibt eine Annahme bis zur regulären Prüfung und ist kein Originalbeleg. Bei tatsächlich unklarer oder fachlich nicht entscheidbarer Zuordnung owner_device_id null mit konkreter Begründung; dies bleibt eine offene Klärung. Keinen Owner allein wegen eines einzigen Controllers automatisch wählen, kein GLOBAL, keine Geräteidentität ändern. ' if owner_ids else '')
                               + ('Inventarstufen liefern inventory_choices und inventory_complete; devices und alle anderen Modelllisten bleiben leer, echte Rückfragen bleiben in unresolved zulässig. inventory_choices enthält gemeinsam neue Geräte ODER Bindungen an vorhandene Geräte. existing_inventory_for_this_stage verweist per JSON-Pointer auf current_candidate.devices mit dem vollständigen aktuellen Bestand einschließlich vorhandener Sensoren und Aktoren. Diese bleiben auch bei anderen Quellenbefunden physisch vorhanden; niemals unter NEW erneut definieren. Bereits vollständig gebundene Teilnehmer nicht wiederholen. Die Hardwareentscheidung knapp begründen. inventory_complete bewertet ausschließlich den Bedarf der aktuell ausgewählten Quellenbefunde; spätere Hardware-, IO-, Funktions- oder Kommunikationsstufen machen diese Auswahl nicht unvollständig. Diese späteren Stufen werden unabhängig vollständig ausgeführt und sind keine offenen Fachentscheidungen in unresolved. ' if inventory_stage else '')
                               + ('selected_communication_context zeigt unveränderte Daten der ausgewählten Sender und ihre vorhandenen Ports, Owner-Vorschläge, Messgrößen, eingehenden Aktorbefehle und bisherigen Nachrichten. Es ist keine automatische Empfängerwahl. Ein Aktoreingangsbefehl ist keine ausgehende Rückmeldung; bestehende Nachrichten nicht umbenennen oder mit anderen Teilnehmern wiederholen. Fehlende Angaben bleiben offen. ' if producer_ids else '')
-                              + ('Die verpflichtenden primary_measurement_slots je Sender vollständig ausfüllen; Sender, Rolle, Messherkunft und Primär-ID bleiben NIS-gebunden. all_primary enthält auch die Primär-IDs späterer Sender. In Primärslots und Zusatzwerten kein id-Feld vorgeben. Zusatzschlüssel in communication_by_id sind private Schlüssel, keine kanonischen IDs: 1–194 ASCII-Buchstaben/Ziffern sowie _ . : -; NIS erzeugt daraus die Nachrichten-ID extra:<Schlüssel>. Zusätzliche tatsächlich verschiedene Nachrichten brauchen verschiedene Schlüssel. Primärwerte nicht als zusätzliche Rückmeldung kopieren; unbelegte Zusatzwerte bleiben prüfpflichtig. Eigenen tatsächlichen Port, Empfänger, Wire- und Releaseangaben fachlich entscheiden. Für request_communication_id die tatsächliche bekannte ID, all_primary-ID oder extra:<Schlüssel> der tatsächlichen Zusatzanfrage verwenden. pending_additional_requests zeigt offene Vorwärtsschlüssel; die tatsächlich erforderliche Anfrage im passenden Senderabschnitt unter genau diesem Zusatzschlüssel ausarbeiten. Keine bestehende Nachricht wiederholen. Leere Zusatzwahl als {}; communication_choices und communication bleiben []. Vorwärtsbezüge bleiben bis zur Gesamtprüfung unbestätigt. '
+                              + ('Die verpflichtenden primary_measurement_slots je Sender vollständig ausfüllen; Sender, Rolle, Messherkunft und Primär-ID bleiben NIS-gebunden. all_primary enthält auch die Primär-IDs späterer Sender. In Primärslots und Zusatzwerten kein id-Feld vorgeben. Zusatzschlüssel in communication_by_id sind private Schlüssel, keine kanonischen IDs: 1–' + str(_reference_additional_communication_key_limit()) + ' ASCII-Buchstaben/Ziffern sowie _ . : -; NIS erzeugt daraus die Nachrichten-ID extra:<Schlüssel>. Zusätzliche tatsächlich verschiedene Nachrichten brauchen verschiedene Schlüssel. Primärwerte nicht als zusätzliche Rückmeldung kopieren; unbelegte Zusatzwerte bleiben prüfpflichtig. Eigenen tatsächlichen Port, Empfänger, Wire- und Releaseangaben fachlich entscheiden. Für request_communication_id die tatsächliche bekannte ID, all_primary-ID oder extra:<Schlüssel> der tatsächlichen Zusatzanfrage verwenden. pending_additional_requests zeigt offene Vorwärtsschlüssel; die tatsächlich erforderliche Anfrage im passenden Senderabschnitt unter genau diesem Zusatzschlüssel ausarbeiten. Keine bestehende Nachricht wiederholen. Leere Zusatzwahl als {}; communication_choices und communication bleiben []. Vorwärtsbezüge bleiben bis zur Gesamtprüfung unbestätigt. '
                                  'Nur tatsächlich erforderliche neue Nachrichten liefern; keine bestehende Nachricht wiederholen und keine ID ändern. '
                                  'communication_complete gilt ausschließlich für die ausgewählten Sender. Wenn weitere Nachrichten fehlen, '
                                  'false setzen; NIS fragt die nächste Seite mit sämtlichen bereits angenommenen Nachrichten und unveränderten Quellen ab. '
@@ -3467,6 +3478,18 @@ class LocalEngineeringReasoner:
                         raise ValueError(error)
                     try:
                         decoded = document_response_json(raw)
+                        if (communication_ids is not None and decoded.get('communication') == []
+                                and decoded.get('communication_choices') == []):
+                            entries = decoded.get('communication_by_id')
+                            if isinstance(entries, dict) and len(entries) <= len(communication_ids['additional']):
+                                try:
+                                    proposed_ids = [_reference_additional_communication_id(key) for key in entries]
+                                except ValueError:
+                                    pass  # The existing strict decoder reports the invalid key.
+                                else:
+                                    communication_identity_correction = _reference_communication_identity_correction(
+                                        selected_known_communication, [{'id': identity} for identity in proposed_ids],
+                                        producer_ids, communication_page)
                         if scope_repair_snapshot is not None:
                             repaired = _reference_apply_scope_repairs(scope_repair_snapshot['port_groups_by_device'], device_ids, decoded, failed_scope)
                             calls[-1]['scope_repair_decisions'] = deepcopy(decoded['scope_repairs_by_device'])
@@ -3726,6 +3749,17 @@ class LocalEngineeringReasoner:
                         report_validation()
                         return result
                     except (ValueError, TypeError, KeyError) as error:
+                        from backend.nis.agent.orchestration.project_intake import DuplicateModelKeyError
+                        if (communication_ids is not None and isinstance(error, DuplicateModelKeyError)
+                                and error.object_path == ('communication_by_id',)):
+                            try:
+                                duplicate_id = _reference_additional_communication_id(error.key)
+                            except ValueError:
+                                pass  # Preserve the original parser error without misleading identity feedback.
+                            else:
+                                communication_identity_correction = _reference_communication_identity_correction(
+                                    selected_known_communication, [{'id': duplicate_id}, {'id': duplicate_id}],
+                                    producer_ids, communication_page)
                         report_validation(error)
                         terminal_input = (_reference_context_artifact({
                             'context': prompt, 'request': payload, 'response': raw, 'error': str(error)

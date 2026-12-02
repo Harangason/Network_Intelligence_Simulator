@@ -6,7 +6,8 @@ import pytest
 from jsonschema import Draft202012Validator
 from backend.nis.agent.orchestration import local_reasoner as reasoner, project_intake as intake
 from backend.tests.test_reference_port_intent_allocation import prepared_schema
-from backend.tests.test_reference_reasoner import reasoner_with_transport, run_reference, effective_reference_context, complete_design
+from backend.tests.test_reference_reasoner import (reasoner_with_transport, run_reference, effective_reference_context, complete_design,
+    native_communication_rows, replace_native_communication_rows)
 
 
 def numeric():
@@ -75,12 +76,14 @@ def test_bad_wire_retries_same_stage_before_checkpoint(monkeypatch,stage,recover
         if (stage not in allowed or (stage != 'functional_dependencies' and allowed != [stage])):return response
         body=response.json();choice=json.loads(body['message']['content'])
         rows=(choice['commands'] if stage=='commands' else choice['functional_dependencies']
-              if stage=='functional_dependencies' else choice['communication_choices'])
+              if stage=='functional_dependencies' else native_communication_rows(choice))
         if not rows:return response
         contexts.append(deepcopy(context))
         if len(contexts)>1 and recoverable:return response
         wire=rows[0]['definition'] if stage=='commands' else rows[0]['encoding']
         wire['semantic']={'type':'BOOLEAN','meaning':'WIRE_STAGE_SENTINEL'}
+        if stage == 'communication':
+            replace_native_communication_rows(choice, rows)
         rejected.append(True)
         return httpx.Response(200,json={**body,'message':{'content':json.dumps(choice)}})
     monkeypatch.setattr(instance.client._transport,'handler',respond)

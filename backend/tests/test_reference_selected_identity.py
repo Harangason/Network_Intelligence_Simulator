@@ -1,5 +1,6 @@
 """Independent selected-identity regressions; no native/original acceptance claim."""
 from copy import deepcopy
+import json
 
 import pytest
 from jsonschema import Draft202012Validator, ValidationError
@@ -51,42 +52,63 @@ def test_communication_decoder_restricts_only_selected_senders(monkeypatch):
 
     captured = []
     instance, prepared, _ = reasoner_with_transport(monkeypatch, capture=captured)
+    native_pairs = []
+    provider = instance.client._transport.handler
+    def capture_response(request):
+        response = provider(request)
+        if not request.url.path.endswith('/show'):
+            request_payload = json.loads(request.content)
+            if 'communication_by_id' in request_payload['format'].get('properties', {}):
+                choice = json.loads(response.json()['message']['content'])
+                if any(value is not None for value in choice['communication_by_id'].values()):
+                    native_pairs.append((request_payload, choice))
+        return response
+    monkeypatch.setattr(instance.client._transport, 'handler', capture_response)
     run_reference(instance, prepared)
-    payload, context = next(
-        (payload, context)
-        for payload in captured
-        if (context := effective_reference_context(payload['messages']))[
-            'producer_device_ids_for_this_stage']
-    )
+    payload, body = native_pairs[0]
+    context = effective_reference_context(payload['messages'])
     selected = context['producer_device_ids_for_this_stage']
+    existing = {row['id'] for row in context['current_candidate']['devices']}
+    peer = next(identity for row in body['communication_by_id'].values() if row is not None
+                for identity in row['consumer_device_ids'] if identity in existing and identity not in selected)
+    assert peer in existing and peer not in selected
+    unknown = 'receiver-outside-sender-group'
+    assert unknown not in existing
     communication = with_communication(fixture_design(prepared))['communication'][0]
-    communication.update(consumer_device_ids=['receiver-outside-sender-group'])
+    communication.update(consumer_device_ids=[peer])
     public_body = intake.ReferenceDesignProposal(communication=[communication]).model_dump(mode='json')
-    body = deepcopy(public_body)
-    body['communication'] = []
-    body['communication_choices'] = [deepcopy(communication)]
-    body['communication_complete'] = True
-    validator = Draft202012Validator(payload['format'])
+    # The actual private wire carries sender only in additional choice values;
+    # primary slots bind it as an object key. Check each authored sender's
+    # exact enum in the real selected-producer alternatives, independent of
+    # unrelated port/encoding constraints.
+    schema = payload['format']
+    alternatives = schema['$defs']['NisCommunicationPageItem']['anyOf']
     for sender in selected:
-        body['communication_choices'][0]['producer_device_id'] = sender
-        validator.validate(body)
-    body['communication_choices'][0]['producer_device_id'] = 'receiver-outside-sender-group'
-    errors = list(validator.iter_errors(body))
+        branches = [branch for branch in alternatives
+                    if branch['properties']['producer_device_id'].get('enum') == [sender]]
+        assert branches, f'Missing private communication branch for {sender}'
+        for branch in branches:
+            sender_constraint = branch['properties']['producer_device_id']
+            validator = Draft202012Validator(sender_constraint)
+            validator.validate(sender)
+            errors = list(validator.iter_errors(peer))
+            assert len(errors) == 1 and list(errors[0].absolute_path) == []
+            # A receiver outside the producer selection remains valid at the
+            # sender grammar boundary; full endpoint checks still apply later.
+            Draft202012Validator(branch['properties']['consumer_device_ids']).validate(
+                [peer])
+            assert not Draft202012Validator(branch['properties']['consumer_device_ids']).is_valid([unknown])
+    assert schema['properties']['communication_choices']['maxItems'] == 0
+    assert schema['properties']['communication_by_id']['type'] == 'object'
+    validator = Draft202012Validator(schema)
+    validator.validate(body)
+    key = next(key for key, value in body['communication_by_id'].items() if value is not None)
+    bad = deepcopy(body)
+    bad['communication_by_id'][key]['producer_device_id'] = peer
+    errors = list(validator.iter_errors(bad))
     assert len(errors) == 1
-    assert list(errors[0].absolute_path) == ['communication_choices', 0]
-    # Other release-mode alternatives naturally have their own mode errors.
-    # In the actual selected mode, preserve the original exact single-error
-    # oracle instead of accepting unrelated failures through any(...).
-    branches = payload['format']['$defs']['NisCommunicationPageItem']['anyOf']
-    matching = [branch for branch in branches
-                if communication['transmission_mode'] in branch['properties']['transmission_mode']['enum']
-                and (communication['transmission_mode'] != 'ON_REQUEST'
-                     or communication['request_source'] in branch['properties']['request_source']['enum'])]
-    assert len(matching) == 1
-    branch_schema = {'$defs': payload['format']['$defs'], **matching[0]}
-    branch_errors = list(Draft202012Validator(branch_schema).iter_errors(body['communication_choices'][0]))
-    assert [list(error.absolute_path) for error in branch_errors] == [['producer_device_id']]
-    public_body['communication'][0]['producer_device_id'] = 'receiver-outside-sender-group'
+    assert list(errors[0].absolute_path) == ['communication_by_id', key]
+    public_body['communication'][0]['producer_device_id'] = peer
     Draft202012Validator(intake.reference_design_schema(prepared)).validate(public_body)
 
 

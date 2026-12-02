@@ -1109,17 +1109,51 @@ def document_model_output_schema(schema: dict, rows: list, *, scope_prefix=''):
     return result
 
 
+class DuplicateModelKeyError(ValueError):
+    """Strictly rejected model-object key with its exact containing path."""
+
+    def __init__(self, key, object_path):
+        self.key = key
+        self.object_path = tuple(object_path)
+        super().__init__('Doppelter Schlüssel in der Modellantwort: ' + key)
+
+
 def document_response_json(content: str):
-    """Reject duplicate JSON keys instead of silently overwriting source claims."""
+    """Materialize object pairs strictly; preserve the path of a duplicate."""
     import json
-    def unique(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError('Doppelter Schlüssel in der Modellantwort: ' + key)
-            result[key] = value
-        return result
-    return json.loads(content, object_pairs_hook=unique)
+
+    class ObjectPairs(list):
+        pass
+
+    root = json.loads(content, object_pairs_hook=ObjectPairs)
+    if not isinstance(root, (ObjectPairs, list)):
+        return root
+    result = {} if isinstance(root, ObjectPairs) else []
+    # Iterative descent preserves all array/object nesting and does not add a
+    # second Python recursion-depth limit after the standard JSON parser.
+    def entries(value):
+        return iter(value) if isinstance(value, ObjectPairs) else enumerate(value)
+
+    stack = [(entries(root), result, (), isinstance(root, ObjectPairs))]
+    while stack:
+        iterator, parent, path, is_object = stack[-1]
+        try:
+            key, child = next(iterator)
+        except StopIteration:
+            stack.pop()
+            continue
+        if is_object and key in parent:
+            raise DuplicateModelKeyError(key, path)
+        nested = isinstance(child, (ObjectPairs, list))
+        output = ({} if isinstance(child, ObjectPairs) else []) if nested else child
+        if is_object:
+            parent[key] = output
+        else:
+            parent.append(output)
+        if nested:
+            stack.append((entries(child), output, (*path, key), isinstance(child, ObjectPairs)))
+    return result
+
 
 
 def document_output_schema(source: str, base_schema: dict, *, context_aliases=None, scope_prefix=''):

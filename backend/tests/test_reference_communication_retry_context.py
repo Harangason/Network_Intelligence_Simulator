@@ -7,7 +7,8 @@ import httpx
 import pytest
 
 from backend.tests.test_reference_reasoner import reasoner_with_transport, run_reference, effective_reference_context
-from backend.tests.test_reference_communication_pagination import expanded_design, native_rows, rewrite_rows
+from backend.tests.test_reference_communication_pagination import expanded_design
+from backend.tests.test_reference_reasoner import native_communication_rows, replace_native_communication_rows
 
 
 @pytest.mark.parametrize('collision', ['accepted_page', 'within_new_page'])
@@ -18,6 +19,8 @@ def test_reference_collision_retry_identifies_authoritative_identity_scope(monke
     rejected = []
     corrections = []
 
+    accepted_row, collision_id = [], []
+    first_context = []
     def respond(request):
         response = provider(request)
         if request.url.path.endswith('/show'):
@@ -26,15 +29,31 @@ def test_reference_collision_retry_identifies_authoritative_identity_scope(monke
         context = effective_reference_context(payload['messages'])
         if context['output_fields_for_this_stage'] != ['communication']:
             return response
+        body = response.json()
+        value = json.loads(body['message']['content'])
         if collision == 'accepted_page' and not context['communication_page']:
+            row = next((row for row in native_communication_rows(value)
+                        if row['id'].startswith('extra:')), None)
+            if row is not None:
+                accepted_row[:] = [deepcopy(row)]
             return response
         if corrections:
             return response
         if rejected:
+            error = ('Doppelter Schlüssel' if collision == 'within_new_page'
+                     else 'Zusatznachrichten benötigen eindeutige neue Identitäten')
+            assert error in payload['messages'][-1]['content']
+            assert payload['messages'][-2] == {'role': 'assistant', 'content': rejected[-1]}
+            assert context['producer_device_ids_for_this_stage'] == first_context[0]['producer_device_ids_for_this_stage']
+            assert context['communication_page'] == first_context[0]['communication_page']
+            assert context['known_communication'] == first_context[0]['known_communication']
+            assert context['original_source'] == first_context[0]['original_source'] == prepared['source_evidence']['source_text']
+            # Keep the original structured correction contract. Current product
+            # rejects these cases before constructing it; this remains a RED
+            # contract finding rather than being replaced by weaker feedback.
             marker = '\nnis_communication_correction='
             assert marker in payload['messages'][-1]['content']
             correction = json.loads(payload['messages'][-1]['content'].split(marker, 1)[1])
-            assert payload['messages'][-2] == {'role': 'assistant', 'content': rejected[-1]}
             assert correction['selected_producer_device_ids'] == context['producer_device_ids_for_this_stage']
             assert correction['communication_page'] == context['communication_page']
             assert correction['already_accepted_message_count'] == len(context['known_communication'])
@@ -43,41 +62,33 @@ def test_reference_collision_retry_identifies_authoritative_identity_scope(monke
             corrections.append(correction)
             if recoverable:
                 return response
-        body = response.json()
-        value = json.loads(body['message']['content'])
         if collision == 'accepted_page':
-            producer_ids = context['producer_device_ids_for_this_stage']
-            row = next(row for row in context['known_communication'] if row['producer_device_id'] in producer_ids)
-            # Use a full valid authored row from the preceding wire response,
-            # with its original producer/consumer/port binding intact.
+            if not accepted_row:
+                return response
             row = deepcopy(accepted_row[0])
-            rows = [row]
+            assert row['id'].startswith('extra:')
+            assert any(item['id'] == row['id'] for item in context['known_communication'])
+            assert row['producer_device_id'] in context['producer_device_ids_for_this_stage']
+            collision_id[:] = [row['id']]
+            replace_native_communication_rows(value, [row], complete=True)
+            content = json.dumps(value)
         else:
-            row = deepcopy(native_rows(value)[0])
-            rows = [row, deepcopy(row)]
-        collision_id[:] = [row['id']]
-        rewrite_rows(value, rows, complete=True)
-        content = json.dumps(value)
+            entries = value.get('communication_by_id', {})
+            if not entries:
+                return response
+            key, row = next(iter(entries.items()))
+            collision_id[:] = ['extra:' + key]
+            content = json.dumps(value)
+            marker = '"communication_by_id": {'
+            assert content.count(marker) == 1
+            content = content.replace(marker, marker + json.dumps(key) + ': ' + json.dumps(row) + ', ', 1)
+            assert content.count(json.dumps(key) + ':') >= 2
+        if not first_context:
+            first_context.append(deepcopy(context))
         rejected.append(content)
         return httpx.Response(200, json={**body, 'message': {'content': content}})
 
-    # Remember an actual complete response of the same selected producer page;
-    # no canonical source data or saved proposal is edited by the regression.
-    accepted_row, collision_id = [], []
-    base_respond = respond
-
-    def capture_accepted(request):
-        response = base_respond(request)
-        if not request.url.path.endswith('/show'):
-            payload = json.loads(request.content)
-            context = effective_reference_context(payload['messages'])
-            if collision == 'accepted_page' and context['output_fields_for_this_stage'] == ['communication'] and not context['communication_page']:
-                rows = native_rows(json.loads(response.json()['message']['content']))
-                assert rows
-                accepted_row[:] = [deepcopy(rows[0])]
-        return response
-
-    monkeypatch.setattr(instance.client._transport, 'handler', capture_accepted)
+    monkeypatch.setattr(instance.client._transport, 'handler', respond)
     if recoverable:
         result = run_reference(instance, prepared)
         assert len(rejected) == len(corrections) == 1
@@ -86,7 +97,7 @@ def test_reference_collision_retry_identifies_authoritative_identity_scope(monke
         assert result['source_evidence'] == prepared['source_evidence']
         assert result['canonical_writes'] is False and result['approval_required'] is True
     else:
-        with pytest.raises(ValueError, match='doppelte oder leere Identität'):
+        with pytest.raises(ValueError, match=('Doppelter Schlüssel' if collision == 'within_new_page' else 'Zusatznachrichten benötigen eindeutige neue Identitäten')):
             run_reference(instance, prepared)
         assert len(rejected) == 2 and len(corrections) == 1
         last = observed[-2:]

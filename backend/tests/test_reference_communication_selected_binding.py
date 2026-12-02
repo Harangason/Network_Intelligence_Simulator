@@ -7,7 +7,7 @@ import pytest
 from backend.nis.agent.orchestration import project_intake as intake
 from backend.tests.test_reference_reasoner import (
     reasoner_with_transport, run_reference, effective_reference_context,
-    native_communication_rows, complete_design,
+    native_communication_rows, replace_native_communication_rows, complete_design,
     test_reference_profile_replan_discards_stale_downstream_stage_outputs as existing_forwardref_final_check,
 )
 
@@ -27,7 +27,8 @@ def _mismatch_transport(monkeypatch, role, persistent=False):
         if changed and not persistent:
             return response
         body=response.json(); choice=json.loads(body['message']['content'])
-        row=next((x for x in native_communication_rows(choice) if x['role']==role),None)
+        native_communication_rows_with_change=native_communication_rows(choice)
+        row=next((x for x in native_communication_rows_with_change if x['role']==role),None)
         if row is None:
             return response
         if role=='MEASUREMENT':
@@ -40,7 +41,10 @@ def _mismatch_transport(monkeypatch, role, persistent=False):
             row['encoding']=deepcopy(complete_design(prepared)['communication'][0]['encoding'])
         # The injected wire must pass canonical standalone checks; only its selected device binding is wrong.
         intake._validate_reference_wire(intake.ReferenceWireDefinition.model_validate(row['encoding']).model_dump(mode='json'))
-        changed.append({'id':row['id'],'producer':row['producer_device_id']})
+        actual_id = (context['communication_identity_slots']['primary'][row['producer_device_id']]
+                     if row['id'].startswith('__primary__') else row['id'])
+        replace_native_communication_rows(choice, native_communication_rows_with_change)
+        changed.append({'id':actual_id,'producer':row['producer_device_id']})
         return httpx.Response(200,json={**body,'message':{'content':json.dumps(choice)}})
     monkeypatch.setattr(reasoner.client._transport,'handler',respond)
     return reasoner,prepared,observed,captured,changed

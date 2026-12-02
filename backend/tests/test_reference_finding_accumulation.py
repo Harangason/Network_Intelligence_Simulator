@@ -7,6 +7,7 @@ import pytest
 from backend.nis.agent.orchestration import local_reasoner as r
 from backend.tests.test_reference_reasoner import (
     effective_reference_context, reasoner_with_transport, run_reference,
+    only_authored_feedback_requires_review,
 )
 
 
@@ -53,7 +54,7 @@ def test_repeated_native_findings_do_not_multiply_or_hide_distinct_decisions(mon
     result = run_reference(reasoner, prepared)
     assert result['status'] == 'REVIEW_REQUIRED'
     assert result['canonical_writes'] is False
-    assert result['proposal']['unresolved'] == [first, different]
+    assert only_authored_feedback_requires_review(result, [first, different], expected_request_count=1)
     assert len(observed) >= 5
     assert replies and port_replies
     assert all(json.loads(row['message']['content']).get('unresolved', []) == [] for row in port_replies)

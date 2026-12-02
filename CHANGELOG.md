@@ -2,6 +2,10 @@
 
 ## 1.2.2 – 2026-12-02
 
+- Kollisionen bei zusätzlichen Nachrichtenschlüsseln erhalten bereits im frühen Prüfpfad konkrete Korrekturhinweise. Die bisherige Planung wird dabei nicht verändert.
+- Viele getrennte Quellenklärungen lassen sich gemeinsam prüfen und dauerhaft übernehmen; Prüfsummen, Revisionsbindung und Textgrenzen bleiben maßgeblich.
+- Zusätzliche Nachrichtenschlüssel verwenden dieselbe Längengrenze wie die öffentliche Nachrichtenidentität.
+
 - Primärmessungen behalten ihre bestätigte Messgröße, ihren Sender und ihre eigene Nachrichtenidentität. Zusätzliche Nachrichten verwenden getrennte technische Schlüssel; doppelte Identitäten überschreiben keine vorhandenen Werte.
 - Empfänger und Anschlüsse werden aus dem tatsächlich vorhandenen Geräteplan gewählt. Anfragebezüge bleiben bei mehreren Planungsseiten erhalten und werden vor einer vollständigen Übernahme geprüft.
 - Die Herkunft zusätzlicher Daten lässt sich mit verständlichen Formularen ausdrücklich prüfen. Entscheidungen bleiben an Projekt, Quelle und Entwurfsrevision gebunden und werden über die bestehenden Review- und Speicherwege übernommen.

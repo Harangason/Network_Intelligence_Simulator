@@ -18,18 +18,35 @@ from backend.tests.test_reference_design import fixture_request, fixture_design,
 
 
 
-def only_authored_feedback_requires_review(result):
+def only_authored_feedback_requires_review(result, native_findings=(), expected_request_count=None):
     # This fixture authors an unbacked request/feedback channel. The new source
     # contract must keep precisely that channel open, never approve or erase it.
-    expected = {row['id'] for row in result['proposal']['communication']
+    rows = result['proposal']['communication']
+    expected = {row['id'] for row in rows
                 if row['signal_name'] == 'request' and row.get('role') == 'FEEDBACK'
                 and row.get('value_origin_ref') is None}
     actual = result['proposal']['unresolved']
     assert expected
-    assert len(actual) == len(expected)
-    assert all(row['code'] == 'REFERENCE_VALUE_ORIGIN_UNKNOWN' for row in actual)
-    assert {row['target_ref'] for row in actual} == expected
+    assert actual[:len(native_findings)] == list(native_findings)
+    derived = actual[len(native_findings):]
+    assert len(derived) == len(expected)
+    assert all(row['code'] == 'REFERENCE_VALUE_ORIGIN_UNKNOWN' for row in derived)
+    assert {row['target_ref'] for row in derived} == expected
+    if expected_request_count is not None:
+        assert result['status'] == 'REVIEW_REQUIRED'
+        assert result['canonical_writes'] is False
+        assert len(expected) == expected_request_count
+        assert sum(row.get('signal_name') == 'request' for row in rows) == expected_request_count
+        responses = [row for row in rows if row.get('signal_name') == 'response'
+                     and row.get('role') == 'COMMAND']
+        assert len(responses) == expected_request_count
+        assert {row.get('request_communication_id') for row in responses} == expected
+        assert actual == [*native_findings, *[{
+            'code': 'REFERENCE_VALUE_ORIGIN_UNKNOWN', 'target_ref': row['target_ref'],
+            'message': 'Wertherkunft dieses Kommunikationswerts benötigt eine konkrete Prüfung.'}
+            for row in derived]]
     return True
+
 
 def native_existing_bindings(rows):
     """Private keyed wire; never deduplicate an invalid authored identity list."""

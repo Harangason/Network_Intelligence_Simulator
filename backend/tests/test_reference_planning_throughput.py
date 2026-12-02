@@ -10,6 +10,7 @@ from jsonschema import Draft202012Validator, ValidationError
 from backend.nis.agent.orchestration import local_reasoner as reasoner
 from backend.nis.agent.orchestration import project_intake as intake
 from backend.tests.test_reference_design import fixture_request
+from backend.tests.test_reference_reasoner import only_authored_feedback_requires_review
 
 
 def unpack_context_message(value):
@@ -203,7 +204,7 @@ def test_io_batch_keeps_both_sensor_ids_and_complete_validated_result(monkeypatc
     assert len(sensor_stages) == 1
     assert len(sensor_stages[0]['device_ids_for_this_stage']) == 2
     assert len(result['proposal']['measurements']) == 2
-    assert result['proposal']['unresolved'] == [] and result['canonical_writes'] is False
+    assert only_authored_feedback_requires_review(result, expected_request_count=1) and result['canonical_writes'] is False
 
 
 def test_io_batch_rejects_foreign_owner_alongside_two_selected_sensors(monkeypatch):
@@ -259,7 +260,7 @@ def test_io_and_parameter_batches_keep_all_peers_and_prior_parameters(monkeypatc
     sensors = [row for row in observed if row['output_fields_for_this_stage'] == ['measurements']]
     assert [len(row['device_ids_for_this_stage']) for row in sensors] == [4, 1]
     assert len(result['proposal']['ports']) == 7 and len(result['proposal']['measurements']) == 5
-    assert result['proposal']['unresolved'] == [] and result['canonical_writes'] is False
+    assert only_authored_feedback_requires_review(result, expected_request_count=1) and result['canonical_writes'] is False
 
 
 def test_history_rebase_preserves_actual_native_anchor_and_complete_current_state():
@@ -297,4 +298,4 @@ def test_complete_snapshot_fallback_refreshes_actual_validated_native_anchor(mon
     assert observed_anchors[2][0][:-1] == captured[1]['messages']
     assert observed_anchors[2][0][-1]['role'] == 'assistant'
     assert observed_anchors[2][0][-1]['content'].startswith(' \n') and observed_anchors[2][0][-1]['content'].endswith('\n ')
-    assert result['proposal']['unresolved'] == [] and result['canonical_writes'] is False
+    assert only_authored_feedback_requires_review(result, expected_request_count=1) and result['canonical_writes'] is False

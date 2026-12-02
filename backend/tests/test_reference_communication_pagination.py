@@ -12,21 +12,18 @@ from backend.nis.engineering.capacity.transmission import profile as release_pro
 from backend.tests.test_reference_design import fixture_request, wire
 from backend.tests.test_reference_reasoner import (
     complete_design, effective_reference_context, reasoner_with_transport, run_reference,
+    native_communication_rows, replace_native_communication_rows,
 )
 
 
 def native_rows(value):
-    return value.get('communication_choices', value.get('communication', []))
+    return native_communication_rows(value)
 
 
 def rewrite_rows(value, rows, *, complete=None):
     if 'communication_choices' in value:
         assert len(rows) <= 4
-        value['communication_choices'] = list(rows)
-        if complete is not None:
-            value['communication_complete'] = complete
-    else:
-        value['communication'] = rows
+    return replace_native_communication_rows(value, rows, complete=complete)
 
 
 def prepared_and_schema():
@@ -228,6 +225,14 @@ def test_empty_continuation_exhausts_bounded_retry_without_advancing_or_returnin
             return response
         body = response.json()
         value = json.loads(body['message']['content'])
+        # A first page may be obliged to produce a primary measurement. Let the
+        # authored page through once and keep this sender group open. Test empty
+        # progress only after those primary obligations have actually been saved.
+        if not context['known_communication']:
+            assert native_rows(value)
+            value['communication_complete'] = False
+            return httpx.Response(200, json={**body, 'message': {'content': json.dumps(value)}})
+        assert not value.get('primary_measurement_slots')
         rewrite_rows(value, [], complete=False)
         attempts.append(context)
         return httpx.Response(200, json={**body, 'message': {'content': json.dumps(value)}})
@@ -259,7 +264,18 @@ def test_renaming_an_exact_previous_definition_does_not_advance_a_page(monkeypat
             row = native_rows(value)[0]
             first_definition.append(deepcopy(row))
         else:
+            # Restore the server-injected primary origin for the exact prior
+            # private slot. The prompt deliberately omits current communication
+            # details; reconstruct only the same deterministic bound identity.
             row = deepcopy(first_definition[0])
+            if row['id'].startswith('__primary__'):
+                current = context['current_candidate']
+                devices = {item['id']: item for item in current['devices']}
+                row['value_origin_ref'] = intake.reference_primary_measurement_origin(
+                    row['producer_device_id'], devices, current['measurements'], prepared['catalog'],
+                    project_id=prepared['project_id'], source_sha256=prepared['source_sha256'],
+                    request_sha256=prepared['request_sha256'])
+                assert row['value_origin_ref']
             row['id'] = 'renamed-copy-' + str(len(attempts))
         rewrite_rows(value, [row], complete=False)
         attempts.append(context)
@@ -278,7 +294,11 @@ def test_distinct_parallel_definitions_are_not_similarity_deduplicated(monkeypat
     def parallel(prepared):
         value = complete_design(prepared)
         row = deepcopy(value['communication'][0])
-        row.update(id='parallel-source-purpose', rationale='Separately authored parallel exchange from a distinct source purpose.')
+        # A separately named extra feedback value is only a review proposal;
+        # identical encoding does not establish a second physical measurement.
+        row.update(id='parallel-source-purpose', signal_name='unproven-parallel-feedback',
+                   role='FEEDBACK', value_origin_ref=None,
+                   rationale='Separately authored proposed feedback requiring origin review.')
         value['communication'].append(row)
         return value
 
@@ -286,3 +306,17 @@ def test_distinct_parallel_definitions_are_not_similarity_deduplicated(monkeypat
     result = run_reference(instance, prepared)
     assert len(result['proposal']['communication']) == 4
     assert any(row['rationale'].startswith('Separately authored') for row in result['proposal']['communication'])
+    rows = result['proposal']['communication']
+    primary = [row for row in rows if row['role'] == 'MEASUREMENT']
+    extra = [row for row in rows if row['signal_name'] == 'unproven-parallel-feedback']
+    request = [row for row in rows if row['signal_name'] == 'request' and row['role'] == 'FEEDBACK']
+    assert len(primary) == len(extra) == len(request) == 1
+    assert primary[0]['id'] != extra[0]['id'] and primary[0]['encoding'] == extra[0]['encoding']
+    assert extra[0]['role'] == 'FEEDBACK' and extra[0]['value_origin_ref'] is None
+    assert request[0]['value_origin_ref'] is None
+    assert result['status'] == 'REVIEW_REQUIRED' and result['canonical_writes'] is False
+    assert result['source_evidence'] == prepared['source_evidence']
+    assert len(result['proposal']['unresolved']) == 2
+    assert {(item['code'], item['target_ref']) for item in result['proposal']['unresolved']} == {
+        ('REFERENCE_VALUE_ORIGIN_UNKNOWN', request[0]['id']),
+        ('REFERENCE_VALUE_ORIGIN_UNKNOWN', extra[0]['id'])}

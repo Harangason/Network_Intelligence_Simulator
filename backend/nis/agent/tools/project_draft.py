@@ -549,7 +549,8 @@ def accept_reference_design(arguments):
     from datetime import datetime, timezone
     from typing import Literal
     from backend.nis.agent.orchestration.project_intake import (prepare_reference_design,
-        validate_reference_design, ReferenceSource, reference_value_origin_review, _reference_digest)
+        validate_reference_design, ReferenceSource, ReferenceDesignProposal, reference_value_origin_review, _reference_digest)
+    review_limit = ReferenceDesignProposal.model_json_schema()['properties']['communication']['maxItems']
     class OriginDecision(BaseModel):
         model_config = ConfigDict(extra='forbid', strict=True)
         communication_id: str = Field(min_length=1, max_length=120)
@@ -561,8 +562,8 @@ def accept_reference_design(arguments):
         design_id: str = Field(min_length=1, max_length=80)
         revision: int = Field(strict=True, ge=1)
         request_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
-        value_origin_decisions: list[OriginDecision] = Field(default_factory=list, max_length=10000)
-        value_origin_sources: list[ReferenceSource] = Field(default_factory=list, max_length=16)
+        value_origin_decisions: list[OriginDecision] = Field(default_factory=list, max_length=review_limit)
+        value_origin_sources: list[ReferenceSource] = Field(default_factory=list, max_length=review_limit)
     request = AcceptReference.model_validate({key:value for key,value in arguments.items() if not key.startswith('_')})
     review_payload = {'value_origin_decisions':[row.model_dump(mode='json', exclude_none=True) for row in request.value_origin_decisions],
                       'value_origin_sources':[row.model_dump(mode='json') for row in request.value_origin_sources]}

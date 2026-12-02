@@ -36,16 +36,30 @@ def test_communication_identity_is_checked_before_stage_acceptance(
         if not rows or (recoverable and rejected_replies):
             return response
         if collision == 'across_batches':
-            known = context['known_communication']
-            if not known:
+            known = next((row for row in context['known_communication']
+                          if row['id'].startswith('extra:')
+                          and any(candidate['producer_device_id'] != row['producer_device_id']
+                                  and candidate['id'].startswith('extra:') for candidate in rows)), None)
+            if known is None:
                 return response
-            # A different selected producer reuses an already accepted identity.
-            assert rows[0]['producer_device_id'] != known[0]['producer_device_id']
-            rows[0]['id'] = known[0]['id']
+            row = next(candidate for candidate in rows
+                       if candidate['producer_device_id'] != known['producer_device_id']
+                       and candidate['id'].startswith('extra:'))
+            row['id'] = known['id']
+            replace_native_communication_rows(choice, rows)
+            native = json.dumps(choice)
         else:
-            rows.append(dict(rows[0]))
-        replace_native_communication_rows(choice, rows)
-        native = json.dumps(choice)
+            # Duplicate an actual raw JSON object key. Constructing a Python
+            # dict with two keys would silently erase the invalid occurrence.
+            entries = choice.get('communication_by_id', {})
+            if not entries:
+                return response
+            key, row = next(iter(entries.items()))
+            native = json.dumps(choice)
+            marker = '"communication_by_id": {'
+            assert native.count(marker) == 1
+            native = native.replace(marker, marker + json.dumps(key) + ': ' + json.dumps(row) + ', ', 1)
+            assert native.count(json.dumps(key) + ':') >= 2
         rejected_replies.append(native)
         return httpx.Response(200, json={**body, 'message': {'content': native}})
 
@@ -61,7 +75,7 @@ def test_communication_identity_is_checked_before_stage_acceptance(
         by_name = {row['signal_name']: row for row in communications}
         assert by_name['response']['request_communication_id'] == by_name['request']['id']
     else:
-        with pytest.raises(ValueError, match='doppelte oder leere Identität'):
+        with pytest.raises(ValueError, match=('Doppelter Schlüssel' if collision == 'within_batch' else 'Zusatznachrichten benötigen eindeutige neue Identitäten')):
             run_reference(instance, prepared)
         assert len(rejected_replies) == 2, 'Only the existing bounded stage retry is allowed.'
 
@@ -73,6 +87,8 @@ def test_communication_identity_is_checked_before_stage_acceptance(
               for row in caplog.records if row.message.startswith('Native reference validation failed: ')]
     assert len(errors) == len(rejected_replies)
     assert {row['response'] for row in errors} == set(rejected_replies)
+    expected_error = ('Doppelter Schlüssel' if collision == 'within_batch' else 'Zusatznachrichten benötigen eindeutige neue Identitäten')
+    assert all(expected_error in row['error'] for row in errors)
     assert all(row['stage'] == 'Fachliche Kommunikation' for row in errors)
     assert not any(row.message.startswith('Native reference profile repair requested:')
                    for row in caplog.records)

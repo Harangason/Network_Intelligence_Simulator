@@ -42,7 +42,9 @@ def test_owner_stage_precedes_ports_preserves_authored_identity_and_array_commun
         if row['id'] in observed[owner_positions[0]]['owner_device_ids_for_this_stage']:
             assert by_name_kind[(row['name'], row['kind'])]['owner_device_id'] == final_controller
     communication = [payload for payload in captured if effective_reference_context(payload['messages'])['producer_device_ids_for_this_stage']]
-    assert communication and all(payload['format']['properties']['communication_choices']['type'] == 'array' for payload in communication)
+    assert communication and all(payload['format']['properties']['communication_choices']['type'] == 'array'
+        and payload['format']['properties']['communication_choices']['maxItems'] == 0
+        and payload['format']['properties']['communication_by_id']['type'] == 'object' for payload in communication)
     assert len(result['proposal']['communication']) == 3
     assert result['canonical_writes'] is False
 
@@ -82,7 +84,7 @@ def test_bad_sender_port_is_rejected_before_checkpoint_and_same_stage_retried(mo
     from backend.nis.agent.orchestration.local_reasoner import ReferenceReplyCheckpoints
     from backend.nis.infrastructure.storage.saved_storage import ProjectArtifactStore
     from backend.nis.engineering.goal_execution.progress import sink
-    from backend.tests.test_reference_reasoner import native_communication_rows
+    from backend.tests.test_reference_reasoner import native_communication_rows, replace_native_communication_rows
     monkeypatch.setenv('SIMULATOR_SAVED_ROOT', str(tmp_path))
     instance, prepared, observed = reasoner_with_transport(monkeypatch)
     checkpoints = ReferenceReplyCheckpoints(ProjectArtifactStore('test-owner-retry'), {'source': 'test-source'})
@@ -108,6 +110,7 @@ def test_bad_sender_port_is_rejected_before_checkpoint_and_same_stage_retried(mo
                 if rows:
                     row = rows[0]
                     row['source_port_id'] = next(port['id'] for port in context['current_candidate']['ports'] if port['device_id'] != row['producer_device_id'])
+                    replace_native_communication_rows(choice, rows)
                     body['message']['content'] = json.dumps(choice)
                     bad_response.append(body)
                     return httpx.Response(200, json=body)
@@ -130,4 +133,3 @@ def test_bad_sender_port_is_rejected_before_checkpoint_and_same_stage_retried(mo
     assert attempts[0]['known_communication'] == attempts[1]['known_communication']
     assert attempts[0]['producer_device_ids_for_this_stage'] == attempts[1]['producer_device_ids_for_this_stage']
     assert result['proposal']['communication'] and result['canonical_writes'] is False
-
