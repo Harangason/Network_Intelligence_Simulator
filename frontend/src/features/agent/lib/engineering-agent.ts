@@ -191,6 +191,9 @@ export type ReferenceDesignRecord = {
   schema_version: 1; design_id: string; revision: number;
   project_id: string; source_sha256: string; request_sha256: string;
   status: 'REVIEW_REQUIRED' | 'ACCEPTED'; canonical_writes: false;
+  value_origin_review?: Record<string, unknown> | null;
+  value_origin_review_required?: boolean;
+  value_origin_review_error?: string;
   qualification?: 'UNVERIFIED'; hardware_evidence?: false;
   qualification_findings?: { target_ref: string; technology: string; parameter: string; value_role: string;
     qualification: 'UNVERIFIED'; hardware_evidence: false; finding: Record<string, unknown> }[];
@@ -202,7 +205,7 @@ export type ReferenceDesignRecord = {
     ports: { id: string; device_id: string; technology: string; role: string; network_scope: string; parameters: Record<string, unknown>; rationale: string }[];
     measurements: { device_id: string; measurement_id: string; rationale: string }[];
     commands: { device_id: string; definition: Record<string, unknown>; rationale: string }[];
-    communication: { id: string; producer_device_id: string; consumer_device_ids: string[]; signal_name: string; rationale: string; encoding: Record<string, unknown> }[];
+    communication: { id: string; producer_device_id: string; consumer_device_ids: string[]; source_port_id?: string; role?: string | null; value_origin_ref?: string | null; signal_name: string; rationale: string; encoding: Record<string, unknown> }[];
     functional_dependencies: { id: string; producer_fact_id: string; consumer_fact_ids: string[]; executor_device_id: string; signal_name: string; rationale: string; encoding: Record<string, unknown> }[];
     unresolved: { code: string; target_ref: string; message: string }[];
   };
@@ -212,8 +215,11 @@ export type ReferenceDesignRecord = {
 
 export function referenceDesignMarker(record: ReferenceDesignRecord) {
   if (record.status !== 'ACCEPTED' || record.canonical_writes !== false) throw new Error('Referenzannahmen zuerst prüfen und übernehmen.');
-  return '- Dokument-Referenzentwurf: ' + JSON.stringify(Object.fromEntries([
+  if (record.value_origin_review_required || (record.proposal?.communication?.length && !record.value_origin_review)) throw new Error('Datenherkunft dieses gespeicherten Entwurfs zuerst erneut prüfen.');
+  const fields = [
     'schema_version', 'design_id', 'revision', 'request_sha256', 'source_sha256', 'status',
     'proposal', 'fact_id_map', 'decision_evidence', 'protected_fields',
-  ].map(key => [key, record[key as keyof ReferenceDesignRecord]])));
+  ];
+  if (record.value_origin_review) fields.push('value_origin_review');
+  return '- Dokument-Referenzentwurf: ' + JSON.stringify(Object.fromEntries(fields.map(key => [key, record[key as keyof ReferenceDesignRecord]])));
 }

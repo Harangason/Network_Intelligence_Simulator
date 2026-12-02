@@ -71,9 +71,21 @@ def test_accepted_reference_model_survives_normal_validation_review_apply(monkey
         return result.data
 
     record = call('reference', project_draft.generate_reference_design, request)
-    assert not record['proposal']['unresolved'], record['proposal']['unresolved']
-    record = call('accept', project_draft.accept_reference_design,
-                  {key: record[key] for key in ('design_id', 'revision', 'request_sha256')})
+    # Both synthetic channels are deliberately unproven until an explicit
+    # test-review decision; the fixture is not external/user source evidence.
+    assert {(row['code'], row['target_ref']) for row in record['proposal']['unresolved']} == {
+        ('REFERENCE_VALUE_ORIGIN_UNKNOWN', 'request'), ('REFERENCE_VALUE_ORIGIN_UNKNOWN', 'state')}
+    import hashlib
+    texts = {'request': 'Explicit synthetic reviewer clarification: the actuator reports its local open/close request state to its controller.',
+             'state': 'Explicit synthetic reviewer clarification: the controller transmits OFF/INIT/READY/ACTIVE/DEGRADED/ERROR state to its actuator every 100 ms using the proposed four-bit encoding.'}
+    sources = [{'id': 'fixture-review-' + key, 'name': 'Synthetic review: ' + key, 'role': 'USER_CLARIFICATION',
+                'text': text, 'source_sha256': hashlib.sha256(text.encode()).hexdigest(),
+                'allowed_fields': ['communication']} for key, text in texts.items()]
+    record = call('accept', project_draft.accept_reference_design, {
+        **{key: record[key] for key in ('design_id', 'revision', 'request_sha256')},
+        'value_origin_sources': sources,
+        'value_origin_decisions': [{'communication_id': key, 'action': 'CONFIRM_ADDITIONAL',
+            'reference_source_id': 'fixture-review-' + key, 'source_quote': text} for key, text in texts.items()]})
     prompt = request['prompt'] + '\n' + marker(record)
     proposal = call('generate', wizard_generation.generate, {'prompt': prompt})
     checked = call('validate', lambda _: proposal_service.validate(proposal['proposal_id']))

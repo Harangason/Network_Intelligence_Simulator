@@ -394,7 +394,18 @@ REFERENCE_DESIGN_MARKER = '- Dokument-Referenzentwurf: '
 def inspect_reference_design():
     """Inspect the shared draft's reference candidate without creating a model."""
     state = conversation.snapshot(current_project_id())
-    return deepcopy((state.get('engineering_draft') or {}).get('reference_design'))
+    record = deepcopy((state.get('engineering_draft') or {}).get('reference_design'))
+    if record and record.get('status') == 'ACCEPTED' and record.get('proposal', {}).get('communication') and not record.get('value_origin_review'):
+        record['value_origin_review_required'] = True
+        # Read-only migration view: derive current known origins and UNKNOWN
+        # findings without changing the saved record or accepting a decision.
+        from backend.nis.agent.orchestration.project_intake import prepare_reference_design, validate_reference_design
+        try:
+            prepared = prepare_reference_design(record['request'])
+            record['proposal'] = validate_reference_design(record['proposal'], prepared)['proposal']
+        except ValueError as error:
+            record['value_origin_review_error'] = str(error)
+    return record
 
 
 def generate_reference_design(arguments):
@@ -524,39 +535,71 @@ def generate_reference_design(arguments):
     return PostCommitAction(dispatch, lambda: None)
 
 
+def _reference_origin_binding(record):
+    from backend.nis.agent.orchestration.project_intake import _reference_digest
+    accepted_origin = record.get('status') == 'ACCEPTED' and bool(record.get('value_origin_review'))
+    return {'project_id': current_project_id(), 'design_id': record['design_id'],
+            'revision': record['revision'] - (1 if accepted_origin else 0),
+            'source_sha256': record['source_sha256'], 'request_sha256': record['request_sha256'],
+            'proposal_sha256': _reference_digest(record.get('generated_proposal', record['proposal']))}
+
+
 def accept_reference_design(arguments):
-    """Human-facing draft review only; deliberately not exposed as MCP approval."""
+    """Human draft review; all value-origin authority stays in this server record."""
     from datetime import datetime, timezone
-    from backend.nis.agent.orchestration.project_intake import prepare_reference_design, validate_reference_design
+    from typing import Literal
+    from backend.nis.agent.orchestration.project_intake import (prepare_reference_design,
+        validate_reference_design, ReferenceSource, reference_value_origin_review, _reference_digest)
+    class OriginDecision(BaseModel):
+        model_config = ConfigDict(extra='forbid', strict=True)
+        communication_id: str = Field(min_length=1, max_length=120)
+        action: Literal['PRIMARY_MEASUREMENT', 'CONFIRM_ADDITIONAL', 'DISCARD']
+        reference_source_id: str | None = Field(default=None, min_length=1, max_length=120)
+        source_quote: str | None = Field(default=None, min_length=1, max_length=200000)
     class AcceptReference(BaseModel):
         model_config = ConfigDict(extra='forbid')
         design_id: str = Field(min_length=1, max_length=80)
         revision: int = Field(strict=True, ge=1)
         request_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
-    request = AcceptReference.model_validate({key: value for key, value in arguments.items() if not key.startswith('_')})
-    state = conversation.read()
-    draft = state.get('engineering_draft') or {}
+        value_origin_decisions: list[OriginDecision] = Field(default_factory=list, max_length=10000)
+        value_origin_sources: list[ReferenceSource] = Field(default_factory=list, max_length=16)
+    request = AcceptReference.model_validate({key:value for key,value in arguments.items() if not key.startswith('_')})
+    review_payload = {'value_origin_decisions':[row.model_dump(mode='json', exclude_none=True) for row in request.value_origin_decisions],
+                      'value_origin_sources':[row.model_dump(mode='json') for row in request.value_origin_sources]}
+    review_hash = _reference_digest(review_payload)
+    state = conversation.read(); draft = state.get('engineering_draft') or {}
     record = draft.get('reference_design') or {}
+    legacy = record.get('status') == 'ACCEPTED' and not record.get('value_origin_review')
+    allowed_revisions = {request.revision, request.revision+1} if record.get('status') == 'ACCEPTED' and not legacy else {request.revision}
     if (record.get('project_id') != current_project_id() or record.get('design_id') != request.design_id
-            or record.get('revision') not in ({request.revision, request.revision + 1} if record.get('status') == 'ACCEPTED' else {request.revision})
-            or record.get('request_sha256') != request.request_sha256):
+            or record.get('revision') not in allowed_revisions or record.get('request_sha256') != request.request_sha256):
         raise ConcurrentUpdateError('Der Referenzentwurf wurde geändert oder gehört zu einem anderen Projekt. Aktuelle Revision prüfen.')
-    if record.get('status') == 'ACCEPTED':
+    if record.get('status') == 'ACCEPTED' and not legacy:
+        if record.get('value_origin_accept_request_sha256') != review_hash:
+            raise ConcurrentUpdateError('Diese Reviewrevision enthält bereits andere Herkunftsentscheidungen.')
         return deepcopy(record)
-    if record.get('status') != 'REVIEW_REQUIRED':
-        raise ValueError('Nur ein aktueller geprüfter Referenzvorschlag darf übernommen werden.')
-    checked = validate_reference_design(record['proposal'], prepare_reference_design(record['request']))
+    if record.get('status') != 'REVIEW_REQUIRED' and not legacy:
+        raise ValueError('Nur ein aktueller Referenzvorschlag darf geprüft werden.')
+    prepared = prepare_reference_design(record['request'])
+    binding = _reference_origin_binding(record); prepared['value_origin_binding'] = binding
+    original = deepcopy(record['proposal'])
+    proposal, receipt = reference_value_origin_review(prepared, original,
+        review_payload['value_origin_decisions'], review_payload['value_origin_sources'], binding)
+    checked = validate_reference_design(proposal, prepared, value_origin_review=receipt)
     if checked['request_sha256'] != record['request_sha256'] or checked['catalog_sha256'] != record['catalog_sha256']:
-        raise ConcurrentUpdateError('Quellen oder registrierte Referenzkataloge wurden geändert. Referenzvorschlag neu erzeugen.')
+        raise ConcurrentUpdateError('Quellen oder Referenzkatalog wurden geändert. Entwurf neu prüfen.')
     if checked['proposal']['unresolved']:
         raise ValueError('Der Referenzentwurf enthält offene Auslegungsangaben: '
-                         + '; '.join(item['message'] for item in checked['proposal']['unresolved'][:8]))
-    record.update(status='ACCEPTED', revision=record['revision'] + 1,
-                  reviewed_at=datetime.now(timezone.utc).isoformat(), review_source='EXPLICIT_DRAFT_REVIEW')
-    draft['revision'] += 1
-    record['draft_revision'] = draft['revision']
-    if draft.get('source_format') == 'REFERENCE_DOCUMENT':
-        draft['status'] = 'REFERENCE_ACCEPTED'
+            + '; '.join(item['message'] for item in checked['proposal']['unresolved'][:8]))
+    if receipt['accepted_proposal_sha256'] != _reference_digest(checked['proposal']):
+        raise ConcurrentUpdateError('Die normalisierte Werteherkunft passt nicht zum geprüften Entwurf.')
+    record.update(status='ACCEPTED', revision=record['revision']+1,
+        generated_proposal=original, proposal=checked['proposal'], decision_evidence=checked['decision_evidence'],
+        value_origin_review=receipt, value_origin_accept_request_sha256=review_hash,
+        reviewed_at=datetime.now(timezone.utc).isoformat(), review_source='EXPLICIT_DRAFT_REVIEW')
+    record.pop('value_origin_review_required',None)
+    draft['revision'] += 1; record['draft_revision'] = draft['revision']
+    if draft.get('source_format') == 'REFERENCE_DOCUMENT':draft['status'] = 'REFERENCE_ACCEPTED'
     conversation.write(state)
     return deepcopy(record)
 
@@ -572,6 +615,8 @@ def reference_design_for_prompt(prompt):
     marker = json.loads(matches[0])
     expected_fields = {'schema_version', 'design_id', 'revision', 'request_sha256', 'source_sha256',
                        'status', 'proposal', 'fact_id_map', 'decision_evidence', 'protected_fields'}
+    if isinstance(marker, dict) and 'value_origin_review' in marker:
+        expected_fields.add('value_origin_review')
     if (not isinstance(marker, dict) or set(marker) != expected_fields
             or marker.get('schema_version') != 1 or marker.get('status') != 'ACCEPTED'):
         raise ValueError('Ungültige oder ungeprüfte Referenzmetadaten im Auftrag.')
@@ -582,6 +627,8 @@ def reference_design_for_prompt(prompt):
         raise ConcurrentUpdateError('Der Referenzentwurf ist nicht aktuell bestätigt. Seine normale Review-Revision übernehmen.')
     if any(marker.get(key) != record.get(key) for key in ('proposal', 'fact_id_map', 'decision_evidence', 'protected_fields', 'source_sha256')):
         raise ValueError('Der Auftrag darf die serverseitig geprüften Referenzannahmen nicht ersetzen.')
+    if record.get('value_origin_review') != marker.get('value_origin_review'):
+        raise ConcurrentUpdateError('Die gespeicherte Werteherkunft wurde verändert. Aktuelle Review übernehmen.')
     evidence = reviewed_document_evidence(prompt, expected_project_id=current_project_id())
     original = reviewed_document_evidence(record['request']['prompt'], expected_project_id=current_project_id())
     if evidence is None or evidence != original or evidence['source_sha256'] != record['source_sha256']:
@@ -592,7 +639,9 @@ def reference_design_for_prompt(prompt):
     if any(actual_catalog.get('confirmed_' + field, {}) != record['protected_fields'].get(field, {})
            for field in ('commands', 'measurements', 'connections', 'owners')):
         raise ConcurrentUpdateError('Bestätigte Gerätefelder wurden nach der Referenzplanung geändert. Den Referenzentwurf mit den aktuellen Entscheidungen neu prüfen.')
-    checked = validate_reference_design(record['proposal'], prepare_reference_design(record['request']))
+    prepared = prepare_reference_design(record['request'])
+    prepared['value_origin_binding'] = _reference_origin_binding(record)
+    checked = validate_reference_design(record['proposal'], prepared, value_origin_review=record.get('value_origin_review'))
     if checked['proposal']['unresolved']:
         raise ConcurrentUpdateError('Der bestätigte Referenzentwurf erfüllt die aktuellen Entwurfsanforderungen nicht mehr. Erneut prüfen: '
             + '; '.join(item['message'] for item in checked['proposal']['unresolved'][:8]))

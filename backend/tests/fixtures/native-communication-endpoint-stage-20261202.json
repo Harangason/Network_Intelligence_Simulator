@@ -1,0 +1,1290 @@
+{
+  "context": {
+    "communication_page": 0,
+    "communication_page_max_messages": 4,
+    "current_candidate": {
+      "commands": [
+        {
+          "definition": {
+            "byte_order": "little_endian",
+            "data": {
+              "default_value": "OFF",
+              "enum_values": {
+                "OFF": 0,
+                "ON": 1
+              }
+            },
+            "data_type": "unsigned",
+            "factor": 1.0,
+            "length_bits": 1,
+            "max_value": null,
+            "min_value": null,
+            "offset_value": 0.0,
+            "semantic": {
+              "meaning": "Angeforderter Schaltzustand",
+              "semantic_type": "BOOLEAN"
+            },
+            "unit": "code"
+          },
+          "device_id": "derived-7d07376a3583d2b15098f0d1",
+          "field_references": {
+            "commands": []
+          }
+        },
+        {
+          "definition": {
+            "byte_order": "little_endian",
+            "data": {
+              "default_value": "OFF",
+              "enum_values": {
+                "OFF": 0,
+                "ON": 1
+              }
+            },
+            "data_type": "unsigned",
+            "factor": 1.0,
+            "length_bits": 1,
+            "max_value": null,
+            "min_value": null,
+            "offset_value": 0.0,
+            "semantic": {
+              "meaning": "Angeforderter Schaltzustand",
+              "semantic_type": "BOOLEAN"
+            },
+            "unit": "code"
+          },
+          "device_id": "derived-e047d19da9971ee597aab7be",
+          "field_references": {
+            "commands": []
+          }
+        }
+      ],
+      "devices": [
+        {
+          "contained_device_ids": [],
+          "context_kind": null,
+          "field_references": {},
+          "id": "source-3f186ccb5c1941621f97355e",
+          "kind": "CONTROLLER",
+          "name": "Raspberry Pi:   1",
+          "owner_device_id": null,
+          "purpose": null,
+          "quantity": 1,
+          "source_fact_ids": [
+            "F7d2e6247fe05"
+          ],
+          "source_member_bindings": {}
+        },
+        {
+          "contained_device_ids": [],
+          "context_kind": null,
+          "field_references": {},
+          "id": "derived-eddf0d76e59baddeb9feeffc",
+          "kind": "SENSOR",
+          "name": "Temperatursensor_01",
+          "owner_device_id": "source-3f186ccb5c1941621f97355e",
+          "purpose": "Messung der Raumtemperatur zur Regelung des Lüftersystems und Statusanzeige der Leuchte (via Controller). Die physikalische Anbindung erfolgt über den Raspberry Pi (GPIO/I2C), die logische Rolle ist SENSOR. Der Controller (Raspberry Pi) agt",
+          "quantity": 1,
+          "source_fact_ids": [
+            "F07984d9cff60"
+          ],
+          "source_member_bindings": {}
+        },
+        {
+          "contained_device_ids": [],
+          "context_kind": null,
+          "field_references": {},
+          "id": "derived-24afacc18760566b83d27c0f",
+          "kind": "SENSOR",
+          "name": "Luftfeuchtigkeitssensor_01",
+          "owner_device_id": "source-3f186ccb5c1941621f97355e",
+          "purpose": "Messung der Raumluftfeuchtigkeit. Die Daten werden an den Raspberry Pi weitergeleitet.",
+          "quantity": 1,
+          "source_fact_ids": [
+            "F07984d9cff60"
+          ],
+          "source_member_bindings": {}
+        },
+        {
+          "contained_device_ids": [],
+          "context_kind": null,
+          "field_references": {},
+          "id": "derived-7d07376a3583d2b15098f0d1",
+          "kind": "ACTUATOR",
+          "name": "Luefter_01",
+          "owner_device_id": "source-3f186ccb5c1941621f97355e",
+          "purpose": "Stellbefehl für die Lüftergeschwindigkeit oder -ein/Aus. Rückmeldung über den Status des Lüfters an den Controller.",
+          "quantity": 1,
+          "source_fact_ids": [
+            "F0a1ebf6e1df0"
+          ],
+          "source_member_bindings": {}
+        },
+        {
+          "contained_device_ids": [],
+          "context_kind": null,
+          "field_references": {},
+          "id": "derived-e047d19da9971ee597aab7be",
+          "kind": "ACTUATOR",
+          "name": "Statusleuchte_01",
+          "owner_device_id": "source-3f186ccb5c1941621f97355e",
+          "purpose": "Stellbefehl für den Lichtzustand (Ein/Aus). Rückmeldung über den aktuellen LED-Zustand.",
+          "quantity": 1,
+          "source_fact_ids": [
+            "F0a1ebf6e1df0"
+          ],
+          "source_member_bindings": {}
+        }
+      ],
+      "functional_dependencies": [],
+      "functions": [
+        {
+          "executor_device_ids": [
+            "source-3f186ccb5c1941621f97355e"
+          ],
+          "field_references": {},
+          "realization": "ATOMIC",
+          "realized_by_fact_ids": [],
+          "source_fact_id": "F47d3272f1e4d"
+        }
+      ],
+      "measurements": [
+        {
+          "device_id": "derived-eddf0d76e59baddeb9feeffc",
+          "field_references": {
+            "measurements": []
+          },
+          "measurement_id": "temperature"
+        },
+        {
+          "device_id": "derived-24afacc18760566b83d27c0f",
+          "field_references": {
+            "measurements": []
+          },
+          "measurement_id": "humidity"
+        }
+      ],
+      "ports": [
+        {
+          "device_id": "source-3f186ccb5c1941621f97355e",
+          "field_references": {},
+          "id": "port-205ea0f8ff26aedefb9ac40d-1",
+          "network_scope": "PCB_TRACES_I2C_BUS_01",
+          "parameters": {
+            "bitrate_bps": 100000,
+            "i2c_address_bits": 7,
+            "i2c_controller_id": "Raspberry Pi I2C Controller",
+            "i2c_endpoint_role": "CONTROLLER",
+            "i2c_mode": "STANDARD"
+          },
+          "role": "LOCAL",
+          "technology": "i2c"
+        },
+        {
+          "device_id": "source-3f186ccb5c1941621f97355e",
+          "field_references": {},
+          "id": "port-205ea0f8ff26aedefb9ac40d-2",
+          "network_scope": "PCB_TRACES_GPIO_BUS_01",
+          "parameters": {
+            "gpio_direction": "DIGITAL_OUTPUT",
+            "gpio_drive": "PUSH_PULL",
+            "gpio_level": "HIGH",
+            "gpio_pin": "GPIO_PIN_FOR_FAN_01",
+            "gpio_profile": "DEVICE_SPECIFIC"
+          },
+          "role": "LOCAL",
+          "technology": "gpio"
+        },
+        {
+          "device_id": "source-3f186ccb5c1941621f97355e",
+          "field_references": {},
+          "id": "port-205ea0f8ff26aedefb9ac40d-3",
+          "network_scope": "PCB_TRACES_GPIO_BUS_01",
+          "parameters": {
+            "gpio_direction": "DIGITAL_OUTPUT",
+            "gpio_drive": "PUSH_PULL",
+            "gpio_level": "HIGH",
+            "gpio_pin": "GPIO_PIN_FOR_LED_01",
+            "gpio_profile": "DEVICE_SPECIFIC"
+          },
+          "role": "LOCAL",
+          "technology": "gpio"
+        },
+        {
+          "device_id": "derived-eddf0d76e59baddeb9feeffc",
+          "field_references": {},
+          "id": "port-67eff6568b2e3be4a0b259dd-1",
+          "network_scope": "PCB_TRACES_I2C_BUS_01",
+          "parameters": {
+            "bitrate_bps": 100000,
+            "i2c_controller_id": "Raspberry Pi I2C Controller",
+            "i2c_endpoint_role": "CONTROLLER",
+            "i2c_mode": "STANDARD"
+          },
+          "role": "LOCAL",
+          "technology": "i2c"
+        },
+        {
+          "device_id": "derived-24afacc18760566b83d27c0f",
+          "field_references": {},
+          "id": "port-486941396b3fa6b005ea1cb9-1",
+          "network_scope": "PCB_TRACES_I2C_BUS_01",
+          "parameters": {
+            "bitrate_bps": 100000,
+            "i2c_controller_id": "Raspberry Pi I2C Controller",
+            "i2c_endpoint_role": "CONTROLLER",
+            "i2c_mode": "STANDARD"
+          },
+          "role": "LOCAL",
+          "technology": "i2c"
+        },
+        {
+          "device_id": "derived-7d07376a3583d2b15098f0d1",
+          "field_references": {},
+          "id": "port-612a688c49d7e299269101ba-1",
+          "network_scope": "PCB_TRACES_GPIO_BUS_01",
+          "parameters": {
+            "gpio_direction": "DIGITAL_OUTPUT",
+            "gpio_drive": "PUSH_PULL",
+            "gpio_level": "HIGH",
+            "gpio_pin": "GPIO_PIN_FOR_FAN_01_ALT",
+            "gpio_profile": "DEVICE_SPECIFIC"
+          },
+          "role": "LOCAL",
+          "technology": "gpio"
+        },
+        {
+          "device_id": "derived-e047d19da9971ee597aab7be",
+          "field_references": {},
+          "id": "port-9f8c7835165ed0dd42991c4d-1",
+          "network_scope": "PCB_TRACES_GPIO_BUS_01",
+          "parameters": {
+            "gpio_direction": "DIGITAL_OUTPUT",
+            "gpio_drive": "PUSH_PULL",
+            "gpio_level": "HIGH",
+            "gpio_pin": "GPIO_PIN_FOR_LED_01_ALT",
+            "gpio_profile": "DEVICE_SPECIFIC"
+          },
+          "role": "LOCAL",
+          "technology": "gpio"
+        }
+      ],
+      "unresolved": [
+        {
+          "code": "FUNCTIONAL_REQUIREMENT_REVIEW",
+          "message": "Die Funktion 'Kleine Demonstrationsplattform zur Überwachung und Regelung eines Raumes' ist bereits durch die Kombination der ausgewählten Sensoren (Temperatur, Luftfeuchtigkeit) und Aktoren (Lüfter, Statusleuchte) abgedeckt. Es liegen kein",
+          "target_ref": "F47d3272f1e4d"
+        },
+        {
+          "code": "FUNCTIONAL_REQUIREMENT_REVIEW",
+          "message": "Die Anforderung 'Sensoren -> Raspberry Pi -> Aktoren' ist durch die physikalische Anbindung der vier Geräte an den Raspberry Pi (Controller) erfüllt. Die Architektur ist konsistent.",
+          "target_ref": "Fe20fabb4e218"
+        },
+        {
+          "code": "FUNCTIONAL_REQUIREMENT_REVIEW",
+          "message": "Die Anforderung 'Sensoren: 2' und 'Aktoren: 2' ist vollständig durch die vier neu definierten Geräte (Temperatursensor_01, Luftfeuchtigkeitssensor_01, Luefter_01, Statusleuchte_01) erfüllt.",
+          "target_ref": "F597906084834"
+        }
+      ]
+    },
+    "derivation_fact_ids_for_this_stage": null,
+    "device_ids_for_this_stage": [],
+    "existing_inventory_for_this_stage": null,
+    "function_fact_ids_for_this_stage": [],
+    "instruction": "Nur die genannten Outputfelder füllen; alle anderen Modellarrays leer. Echte offene Entscheidungen dürfen immer in unresolved stehen. selected_communication_context zeigt unveränderte Daten der ausgewählten Sender und ihre vorhandenen Ports, Owner-Vorschläge, Messgrößen, eingehenden Aktorbefehle und bisherigen Nachrichten. Es ist keine automatische Empfängerwahl. Ein Aktoreingangsbefehl ist keine ausgehende Rückmeldung; bestehende Nachrichten nicht umbenennen oder mit anderen Teilnehmern wiederholen. Fehlende Angaben bleiben offen. Kommunikation über das communication_choices-Array mit höchstens vier Nachrichten liefern, communication bleibt []. Nur tatsächlich erforderliche neue Nachrichten liefern; keine bestehende Nachricht wiederholen und keine ID ändern. communication_complete gilt ausschließlich für die ausgewählten Sender. Wenn weitere Nachrichten fehlen, false setzen; NIS fragt die nächste Seite mit sämtlichen bereits angenommenen Nachrichten und unveränderten Quellen ab. Ein leeres Array ist bei vollständiger Auswahl zulässig. Eine Fortsetzung benötigt mindestens eine neue Nachricht. Fehlende echte Entscheidungen weiter unresolved benennen; complete ist keine fachliche Freigabe. CYCLIC benötigt einen positiven Zyklus und keinen Ereignisauslöser; EVENT und MIXED benötigen einen Auslöser und positiven Mindestabstand; MIXED zusätzlich einen Zyklus. ON_REQUEST benötigt Mindestabstand und tatsächliche Anfragequelle; Busantworten benötigen die Anfragenachricht und Antwortverarbeitungszeit, keine unabhängigen Anfragezeitpunkte. Keine periodischen Ersatzannahmen erfinden. Nur den ausdrücklich ausgewählten Stufenbereich vollständig liefern; vorhandene eindeutige IDs erhalten. Jede Auswahl in rationale mit einem kurzen fachlichen Satz und höchstens 240 Zeichen begründen; Quellenbindungen und technische Entscheidungen vollständig in ihren eigenen Feldern erhalten. Echte offene Auslegung explizit unresolved halten. Bereits in current_candidate.unresolved gespeicherte identische Befunde bleiben offen und werden nicht erneut ausgegeben; nur neue oder inhaltlich andere Befunde ergänzen. ",
+    "inventory_target_for_this_stage": null,
+    "known_communication": [],
+    "original_facts": {
+      "F07984d9cff60": {
+        "kind": "INSTANCE",
+        "name": "Sensoren:       2",
+        "quantity": 2,
+        "role": "SENSOR",
+        "source_context": []
+      },
+      "F0a1ebf6e1df0": {
+        "kind": "INSTANCE",
+        "name": "Aktoren:        2",
+        "quantity": 2,
+        "role": "ACTUATOR",
+        "source_context": []
+      },
+      "F47d3272f1e4d": {
+        "kind": "FUNCTION",
+        "name": "Kleine Demonstrationsplattform zur Überwachung und Regelung eines Raumes",
+        "quantity": null,
+        "role": "OTHER",
+        "source_context": []
+      },
+      "F597906084834": {
+        "kind": "REQUIREMENT",
+        "name": "Sensoren -> Raspberry Pi -> Aktoren",
+        "quantity": null,
+        "role": "OTHER",
+        "source_context": []
+      },
+      "F7d2e6247fe05": {
+        "kind": "INSTANCE",
+        "name": "Raspberry Pi:   1",
+        "quantity": 1,
+        "role": "CONTROLLER",
+        "source_context": []
+      },
+      "Fe20fabb4e218": {
+        "kind": "REQUIREMENT",
+        "name": "ECUs:           0",
+        "quantity": null,
+        "role": "OTHER",
+        "source_context": []
+      }
+    },
+    "original_source": "\n- Aufgaben-Anlage: projekt-01.txt (text/plain, 599 B): Textinhalt als Aufgabenquelle fuer Umfang, Anforderungen und technische Vorgaben auswerten.\nPROJEKT 01 – Mini Environmental Controller\nSchwierigkeitsgrad: 1/10 – Sehr einfach\n----------------------------------------------------------------------\n\nSystemidee:\nKleine Demonstrationsplattform zur Überwachung und Regelung eines Raumes.\n\nSensoren:       2\nAktoren:        2\nRaspberry Pi:   1\nECUs:           0\nGateways:       0\n\nBeispiel-Sensoren:\n- Temperatursensor\n- Luftfeuchtigkeitssensor\n\nBeispiel-Aktoren:\n- Lüfter\n- Statusleuchte\n\nKommunikation:\n- GPIO\n- I2C\n\nArchitektur:\nSensoren -> Raspberry Pi -> Aktoren\n\n\n----------------------------------------------------------------------\n",
+    "output_fields_for_this_stage": [
+      "communication"
+    ],
+    "owner_device_ids_for_this_stage": [],
+    "planning_phase_contract": {
+      "mode": "EXAMPLE_PROJECT",
+      "output_fields": [
+        "communication"
+      ],
+      "selected_ids": {
+        "derivation_fact": null,
+        "device": [],
+        "function_fact": [],
+        "inventory": null,
+        "owner_device": [],
+        "port": [],
+        "producer": [
+          "source-3f186ccb5c1941621f97355e",
+          "derived-eddf0d76e59baddeb9feeffc"
+        ]
+      },
+      "stage": "Fachliche Kommunikation"
+    },
+    "planning_stage": "Fachliche Kommunikation",
+    "port_ids_for_this_stage": [],
+    "previous_communication_for_selected_producers": [],
+    "producer_device_ids_for_this_stage": [
+      "source-3f186ccb5c1941621f97355e",
+      "derived-eddf0d76e59baddeb9feeffc"
+    ],
+    "protected_review_decisions": {
+      "answers": [],
+      "excluded_questions": [],
+      "function_assignments": {},
+      "quantity_decisions": [],
+      "technology_answers": [],
+      "technology_conflicts": [],
+      "technology_decisions": []
+    },
+    "reference_sources": {
+      "wizard-network-requirements": {
+        "allowed_fields": [
+          "ports",
+          "communication"
+        ],
+        "id": "wizard-network-requirements",
+        "name": "Kommunikationsvorgaben im Wizard",
+        "role": "USER_CLARIFICATION",
+        "source_sha256": "f2d8620cedac509e9f128ea90dd333154b72ca6380f3dc6ee9d732b80ade96d8",
+        "text": "Verbindliche Kommunikationssystemzahlen aus dem Wizard: [{\"id\":\"gpio\",\"label\":\"generic_networking · gpio\",\"recognized\":1,\"count\":1},{\"id\":\"i2c\",\"label\":\"generic_networking · i2c\",\"recognized\":1,\"count\":1}]"
+      }
+    },
+    "registered_catalogs": {
+      "actuator_commands": {
+        "ON_OFF": {
+          "data": {
+            "default_value": "OFF",
+            "enum_values": {
+              "OFF": 0,
+              "ON": 1
+            }
+          },
+          "data_type": "unsigned",
+          "factor": 1,
+          "length_bits": 1,
+          "max_value": 1,
+          "min_value": 0,
+          "semantic": {
+            "meaning": "Angeforderter Schaltzustand",
+            "semantic_type": "BOOLEAN"
+          },
+          "unit": "code"
+        },
+        "OPEN_CLOSE": {
+          "data": {
+            "default_value": "CLOSE",
+            "enum_values": {
+              "CLOSE": 0,
+              "OPEN": 1
+            }
+          },
+          "data_type": "unsigned",
+          "factor": 1,
+          "length_bits": 1,
+          "max_value": 1,
+          "min_value": 0,
+          "semantic": {
+            "meaning": "Ventil öffnen oder schließen",
+            "semantic_type": "BOOLEAN"
+          },
+          "unit": "code"
+        },
+        "POSITION": {
+          "data": {
+            "maximum": 100,
+            "minimum": 0,
+            "resolution": 0.1
+          },
+          "data_type": "unsigned",
+          "factor": 0.1,
+          "length_bits": 10,
+          "max_value": 100,
+          "min_value": 0,
+          "semantic": {
+            "meaning": "Angeforderte Stellposition",
+            "semantic_type": "NUMERIC"
+          },
+          "unit": "%"
+        }
+      },
+      "confirmed_commands": {},
+      "confirmed_connections": {},
+      "confirmed_measurements": {},
+      "confirmed_owners": {},
+      "measurements": [
+        {
+          "alias_pattern": "object.?list|objekt.?liste|radar.*(?:objekt|object|track)",
+          "dataComplexity": "STRUCTURED_OBJECT_LIST",
+          "defaultCycleMs": 50,
+          "elementType": "OBJECT",
+          "id": "object_list",
+          "label": "Objektdaten",
+          "payloadBytes": 1168,
+          "semanticType": "BYTE_ARRAY",
+          "unit": "byte"
+        },
+        {
+          "alias_pattern": "kamera|camera|vision",
+          "dataComplexity": "IMAGE_STREAM",
+          "defaultCycleMs": 33,
+          "elementType": "IMAGE",
+          "id": "image_frame",
+          "label": "Bilddaten",
+          "payloadBytes": 1400,
+          "semanticType": "BYTE_ARRAY",
+          "unit": "byte"
+        },
+        {
+          "alias_pattern": "lidar|laser.?scanner",
+          "dataComplexity": "POINT_CLOUD",
+          "defaultCycleMs": 100,
+          "elementType": "POINT_CLOUD",
+          "id": "point_cloud",
+          "label": "Punktwolke",
+          "payloadBytes": 1400,
+          "semanticType": "BYTE_ARRAY",
+          "unit": "byte"
+        },
+        {
+          "alias_pattern": "\\bimu\\b|inertial",
+          "dataComplexity": "MULTI_VALUE",
+          "defaultCycleMs": 10,
+          "elementType": "ARRAY",
+          "id": "inertial_vector",
+          "label": "Inertialdaten",
+          "payloadBytes": 24,
+          "semanticType": "BYTE_ARRAY",
+          "unit": "byte"
+        },
+        {
+          "alias_pattern": "radar.*(?:detection|detektion|returns)",
+          "dataComplexity": "MULTI_VALUE",
+          "defaultCycleMs": 50,
+          "elementType": "ARRAY",
+          "id": "radar_detections",
+          "label": "Radar-Detektionen",
+          "payloadBytes": 1168,
+          "semanticType": "BYTE_ARRAY",
+          "unit": "byte"
+        },
+        {
+          "alias_pattern": "gnss|gps|navigation.?fix",
+          "dataComplexity": "MULTI_VALUE",
+          "defaultCycleMs": 100,
+          "elementType": "ARRAY",
+          "id": "navigation_fix",
+          "label": "Navigationsmessung",
+          "payloadBytes": 64,
+          "semanticType": "BYTE_ARRAY",
+          "unit": "byte"
+        },
+        {
+          "alias_pattern": "gear.?selector|gangwahl|selector.?state",
+          "id": "selector_state",
+          "label": "Wahlzustand",
+          "unit": "code"
+        },
+        {
+          "alias_pattern": "linear.?speed|vehicle.?speed|ground.?speed|airspeed|geschwindigkeit",
+          "id": "linear_speed",
+          "label": "Lineare Geschwindigkeit",
+          "unit": "m/s"
+        },
+        {
+          "alias_pattern": "pedal.?position|accelerator.?position|throttle.?position|clutch.?position|valve.?position|damper.?position|relative.?position",
+          "id": "relative_position",
+          "label": "Relative Stellung",
+          "unit": "%"
+        },
+        {
+          "alias_pattern": "sicherheit|safety",
+          "id": "safety_state",
+          "label": "Sicherheitszustand",
+          "unit": "code"
+        },
+        {
+          "alias_pattern": "temperatur|temperature|pt100",
+          "id": "temperature",
+          "label": "Temperatur",
+          "unit": "degC"
+        },
+        {
+          "alias_pattern": "drehzahl|rotational.?speed|(?:wheel|engine|motor|transmission.?input|transmission.?output|turbo).?speed",
+          "id": "speed",
+          "label": "Drehzahl",
+          "unit": "rpm"
+        },
+        {
+          "alias_pattern": "drehmoment|torque",
+          "id": "torque",
+          "label": "Drehmoment",
+          "unit": "Nm"
+        },
+        {
+          "alias_pattern": "druck|pressure",
+          "id": "pressure",
+          "label": "Druck",
+          "unit": "bar"
+        },
+        {
+          "alias_pattern": "durchfluss|flow",
+          "id": "flow",
+          "label": "Durchfluss",
+          "unit": "l/min"
+        },
+        {
+          "alias_pattern": "strom|current",
+          "id": "current",
+          "label": "Strom",
+          "unit": "A"
+        },
+        {
+          "alias_pattern": "spannung|voltage",
+          "id": "voltage",
+          "label": "Spannung",
+          "unit": "V"
+        },
+        {
+          "alias_pattern": "position|encoder",
+          "id": "position",
+          "label": "Physische Position",
+          "unit": "m"
+        },
+        {
+          "alias_pattern": "winkel|angle",
+          "id": "angle",
+          "label": "Winkel",
+          "unit": "deg"
+        },
+        {
+          "alias_pattern": "kraft|force",
+          "id": "force",
+          "label": "Kraft",
+          "unit": "N"
+        },
+        {
+          "alias_pattern": "suspension.?travel|federweg",
+          "id": "suspension_travel",
+          "label": "Federweg",
+          "unit": "mm"
+        },
+        {
+          "alias_pattern": "wheel.?load|radlast",
+          "id": "wheel_load",
+          "label": "Radlast",
+          "unit": "N"
+        },
+        {
+          "alias_pattern": "tire.?wear|reifenverschlei(?:ß|ss)",
+          "id": "tire_wear",
+          "label": "Reifenverschleiß",
+          "unit": "%"
+        },
+        {
+          "alias_pattern": "(?:yaw|pitch|roll).?rate|gier.?rate|nick.?rate|roll.?rate",
+          "id": "angular_rate",
+          "label": "Drehrate",
+          "unit": "deg/s"
+        },
+        {
+          "alias_pattern": "feucht|humidity",
+          "id": "humidity",
+          "label": "Luftfeuchtigkeit",
+          "unit": "%"
+        },
+        {
+          "alias_pattern": "\\bco2\\b|kohlendioxid",
+          "id": "co2",
+          "label": "CO2-Konzentration",
+          "unit": "ppm"
+        },
+        {
+          "alias_pattern": "präsenz|praesenz|presence|anwesenheit",
+          "id": "presence",
+          "label": "Präsenz",
+          "unit": "state"
+        },
+        {
+          "alias_pattern": "(?:^|[^a-z])ph(?:[^a-z]|$)|ph.wert",
+          "id": "ph",
+          "label": "pH-Wert",
+          "unit": "pH"
+        },
+        {
+          "alias_pattern": "leitfähigkeit|leitfaehigkeit|conductivity",
+          "id": "conductivity",
+          "label": "Leitfähigkeit",
+          "unit": "uS/cm"
+        },
+        {
+          "alias_pattern": "füllstand|fuellstand|fill.?level|(?:coolant|fuel|oil|urea|washer.?fluid).?level",
+          "id": "fill_level",
+          "label": "Füllstand",
+          "unit": "%"
+        },
+        {
+          "alias_pattern": "abstand|distance",
+          "id": "distance",
+          "label": "Abstand",
+          "unit": "m"
+        },
+        {
+          "alias_pattern": "beschleunigung|acceleration",
+          "id": "acceleration",
+          "label": "Beschleunigung",
+          "unit": "m/s²"
+        }
+      ],
+      "object_list_schema": {
+        "byte_order": "little_endian",
+        "coordinate_frame": "SOURCE_LOCAL_REQUIRES_REVIEW",
+        "design_evidence": "ILLUSTRATIVE_WIRE_DESIGN",
+        "field_validity": "REQUIRES_REVIEW",
+        "fields": [
+          {
+            "bits": 32,
+            "name": "object_id",
+            "offset_bytes": 0,
+            "type": "unsigned"
+          },
+          {
+            "bits": 16,
+            "name": "validity_flags",
+            "offset_bytes": 4,
+            "type": "unsigned",
+            "vocabulary": "REQUIRES_REVIEW"
+          },
+          {
+            "bits": 16,
+            "name": "classification",
+            "offset_bytes": 6,
+            "type": "unsigned",
+            "vocabulary": "REQUIRES_REVIEW"
+          },
+          {
+            "bits": 32,
+            "maximum": 1,
+            "name": "confidence",
+            "offset_bytes": 8,
+            "type": "float"
+          },
+          {
+            "bits": 32,
+            "name": "x",
+            "offset_bytes": 12,
+            "type": "float",
+            "unit": "m"
+          },
+          {
+            "bits": 32,
+            "name": "y",
+            "offset_bytes": 16,
+            "type": "float",
+            "unit": "m"
+          },
+          {
+            "bits": 32,
+            "name": "z",
+            "offset_bytes": 20,
+            "type": "float",
+            "unit": "m"
+          },
+          {
+            "bits": 32,
+            "name": "velocity_x",
+            "offset_bytes": 24,
+            "type": "float",
+            "unit": "m/s"
+          },
+          {
+            "bits": 32,
+            "name": "velocity_y",
+            "offset_bytes": 28,
+            "type": "float",
+            "unit": "m/s"
+          },
+          {
+            "bits": 32,
+            "name": "velocity_z",
+            "offset_bytes": 32,
+            "type": "float",
+            "unit": "m/s"
+          }
+        ],
+        "header": [
+          {
+            "bits": 32,
+            "name": "frame_id",
+            "offset_bytes": 0,
+            "type": "unsigned"
+          },
+          {
+            "bits": 64,
+            "name": "timestamp",
+            "offset_bytes": 4,
+            "time_base": "SOURCE_CLOCK_REQUIRES_REVIEW",
+            "type": "unsigned",
+            "unit": "us"
+          },
+          {
+            "bits": 16,
+            "maximum": 32,
+            "name": "object_count",
+            "offset_bytes": 12,
+            "type": "unsigned"
+          },
+          {
+            "bits": 16,
+            "name": "coordinate_frame_id",
+            "offset_bytes": 14,
+            "type": "unsigned"
+          }
+        ],
+        "header_bytes": 16,
+        "max_objects": 32,
+        "object_bytes": 36,
+        "payload_bytes": 1168,
+        "processing_evidence": "NONE",
+        "version": 1
+      },
+      "source_devices": [
+        {
+          "device_type": "SensorController",
+          "name": "Sensoren:       21"
+        },
+        {
+          "device_type": "SensorController",
+          "name": "Sensoren:       22"
+        },
+        {
+          "device_type": "ActuatorController",
+          "name": "Aktoren:        21"
+        },
+        {
+          "device_type": "ActuatorController",
+          "name": "Aktoren:        22"
+        },
+        {
+          "device_type": "ECU",
+          "name": "Raspberry Pi:   1"
+        }
+      ],
+      "source_function_assignments": {},
+      "source_quantity_decisions": [],
+      "source_technologies": {
+        "gpio": {
+          "default_stack": [
+            "gpio"
+          ],
+          "hardware_interface": "gpio_port",
+          "implementation_status": "PARTIAL",
+          "layer": "PHYSICAL",
+          "physical_layer_profile_id": null,
+          "physical_profile": null,
+          "rate_model": {
+            "fields": [],
+            "type": "DIRECT_IO_NO_PACKET_RATE"
+          }
+        },
+        "i2c": {
+          "default_stack": [
+            "i2c"
+          ],
+          "hardware_interface": "explicit_i2c_port",
+          "implementation_status": "PARTIAL",
+          "layer": "DATA_LINK",
+          "physical_layer_profile_id": "I2C_SDA_SCL",
+          "physical_profile": {
+            "access_model": "WIRED_AND_ARBITRATION",
+            "allowed_topologies": [
+              "BUS",
+              "LINE"
+            ],
+            "arbitration": null,
+            "differential": false,
+            "duplex_mode": "HALF_DUPLEX",
+            "id": "I2C_SDA_SCL",
+            "medium_type": "PCB_TRACES",
+            "pair_count": 0,
+            "phy_variant": null,
+            "required_conductors": [
+              "SDA",
+              "SCL"
+            ],
+            "technology_id": "i2c",
+            "termination_count": null
+          },
+          "rate_model": {
+            "fields": [
+              "bitrate_bps"
+            ],
+            "maximum_bps": 5000000,
+            "type": "I2C_CONFIRMED_CLOCK"
+          }
+        }
+      },
+      "source_technology_decisions": [],
+      "technology_catalog_sha256": "3bbfa58f7346d8142d5a43f8cf6ffcab7f7d57f59af1f3c231d1a94ff56b92c8",
+      "technology_ids": [
+        "5g",
+        "adc",
+        "afdx",
+        "amqp",
+        "arinc429",
+        "avb",
+        "bacnet_ip",
+        "bacnet_mstp",
+        "bacnet_sc",
+        "bluetooth_le",
+        "can",
+        "can_aerospace",
+        "can_fd",
+        "can_xl",
+        "canopen",
+        "cc_link",
+        "cc_link_ie",
+        "ccp",
+        "cip_safety",
+        "coap",
+        "custom_binary",
+        "custom_protocol",
+        "custom_tcp",
+        "custom_text",
+        "custom_udp",
+        "dac",
+        "dali",
+        "dds",
+        "devicenet",
+        "dnp3",
+        "doip",
+        "etb",
+        "ethercat",
+        "ethernet",
+        "ethernet_ip",
+        "flexray",
+        "foundation_fieldbus_h1",
+        "fsoe",
+        "generic_can",
+        "generic_ethernet",
+        "generic_serial",
+        "goose",
+        "gpio",
+        "hart",
+        "http",
+        "i2c",
+        "i3c",
+        "iec60870_5_101",
+        "iec60870_5_104",
+        "iec61162",
+        "iec61850",
+        "interbus",
+        "io_link",
+        "io_link_wireless",
+        "ip",
+        "isobus",
+        "j1939",
+        "knx_ip",
+        "knx_rf",
+        "knx_tp",
+        "lin",
+        "lonworks",
+        "lorawan",
+        "lte_m",
+        "lvds",
+        "m_bus",
+        "matter",
+        "mil_std_1553",
+        "mipi_csi2",
+        "mipi_dsi",
+        "mms",
+        "modbus_ascii",
+        "modbus_rtu",
+        "modbus_tcp",
+        "most",
+        "mqtt",
+        "mqtt_sn",
+        "mvb",
+        "nb_iot",
+        "nfc",
+        "nmea0183",
+        "nmea2000",
+        "obd2",
+        "ocpp",
+        "one_wire",
+        "opc_ua",
+        "opc_ua_pubsub",
+        "opensafety",
+        "pcie",
+        "powerlink",
+        "profibus_dp",
+        "profibus_pa",
+        "profinet",
+        "profisafe",
+        "pwm",
+        "rfid",
+        "ros2",
+        "rs232",
+        "rs422",
+        "rs485",
+        "sampled_values",
+        "sercos_iii",
+        "someip",
+        "someip_sd",
+        "spacewire",
+        "sparkplug_b",
+        "spi",
+        "sunspec_modbus",
+        "tcp",
+        "thread",
+        "trdp",
+        "tsn",
+        "tte",
+        "uart",
+        "udp",
+        "uds",
+        "usb",
+        "uwb",
+        "websocket",
+        "wifi",
+        "wireless_m_bus",
+        "wirelesshart",
+        "wtb",
+        "xcp",
+        "zigbee"
+      ],
+      "technology_parameter_roles_sha256": "076d2d176ff3fbb825c1c110c6eb743ee436c208beb95ed3c98b768d5b06327a"
+    },
+    "reserved_project_device_names": [],
+    "selected_communication_context": {
+      "derived-eddf0d76e59baddeb9feeffc": {
+        "actual_actuator_input_command": null,
+        "actual_functions_on_this_device": [],
+        "actual_owned_devices": [],
+        "actual_sensor_measurement_choice": {
+          "device_id": "derived-eddf0d76e59baddeb9feeffc",
+          "field_references": {
+            "measurements": []
+          },
+          "measurement_id": "temperature"
+        },
+        "actual_sensor_measurement_profile": {
+          "alias_pattern": "temperatur|temperature|pt100",
+          "id": "temperature",
+          "label": "Temperatur",
+          "unit": "degC"
+        },
+        "existing_incoming_messages_read_only": [],
+        "existing_outgoing_messages_read_only": [],
+        "functional_owner_proposal": {
+          "contained_device_ids": [],
+          "context_kind": null,
+          "field_references": {},
+          "id": "source-3f186ccb5c1941621f97355e",
+          "kind": "CONTROLLER",
+          "name": "Raspberry Pi:   1",
+          "owner_device_id": null,
+          "purpose": null,
+          "quantity": 1,
+          "source_fact_ids": [
+            "F7d2e6247fe05"
+          ],
+          "source_member_bindings": {}
+        },
+        "owner_actual_ports": [
+          {
+            "device_id": "source-3f186ccb5c1941621f97355e",
+            "field_references": {},
+            "id": "port-205ea0f8ff26aedefb9ac40d-1",
+            "network_scope": "PCB_TRACES_I2C_BUS_01",
+            "parameters": {
+              "bitrate_bps": 100000,
+              "i2c_address_bits": 7,
+              "i2c_controller_id": "Raspberry Pi I2C Controller",
+              "i2c_endpoint_role": "CONTROLLER",
+              "i2c_mode": "STANDARD"
+            },
+            "role": "LOCAL",
+            "technology": "i2c"
+          },
+          {
+            "device_id": "source-3f186ccb5c1941621f97355e",
+            "field_references": {},
+            "id": "port-205ea0f8ff26aedefb9ac40d-2",
+            "network_scope": "PCB_TRACES_GPIO_BUS_01",
+            "parameters": {
+              "gpio_direction": "DIGITAL_OUTPUT",
+              "gpio_drive": "PUSH_PULL",
+              "gpio_level": "HIGH",
+              "gpio_pin": "GPIO_PIN_FOR_FAN_01",
+              "gpio_profile": "DEVICE_SPECIFIC"
+            },
+            "role": "LOCAL",
+            "technology": "gpio"
+          },
+          {
+            "device_id": "source-3f186ccb5c1941621f97355e",
+            "field_references": {},
+            "id": "port-205ea0f8ff26aedefb9ac40d-3",
+            "network_scope": "PCB_TRACES_GPIO_BUS_01",
+            "parameters": {
+              "gpio_direction": "DIGITAL_OUTPUT",
+              "gpio_drive": "PUSH_PULL",
+              "gpio_level": "HIGH",
+              "gpio_pin": "GPIO_PIN_FOR_LED_01",
+              "gpio_profile": "DEVICE_SPECIFIC"
+            },
+            "role": "LOCAL",
+            "technology": "gpio"
+          }
+        ],
+        "producer_actual_ports": [
+          {
+            "device_id": "derived-eddf0d76e59baddeb9feeffc",
+            "field_references": {},
+            "id": "port-67eff6568b2e3be4a0b259dd-1",
+            "network_scope": "PCB_TRACES_I2C_BUS_01",
+            "parameters": {
+              "bitrate_bps": 100000,
+              "i2c_controller_id": "Raspberry Pi I2C Controller",
+              "i2c_endpoint_role": "CONTROLLER",
+              "i2c_mode": "STANDARD"
+            },
+            "role": "LOCAL",
+            "technology": "i2c"
+          }
+        ],
+        "producer_device": {
+          "contained_device_ids": [],
+          "context_kind": null,
+          "field_references": {},
+          "id": "derived-eddf0d76e59baddeb9feeffc",
+          "kind": "SENSOR",
+          "name": "Temperatursensor_01",
+          "owner_device_id": "source-3f186ccb5c1941621f97355e",
+          "purpose": "Messung der Raumtemperatur zur Regelung des Lüftersystems und Statusanzeige der Leuchte (via Controller). Die physikalische Anbindung erfolgt über den Raspberry Pi (GPIO/I2C), die logische Rolle ist SENSOR. Der Controller (Raspberry Pi) agt",
+          "quantity": 1,
+          "source_fact_ids": [
+            "F07984d9cff60"
+          ],
+          "source_member_bindings": {}
+        }
+      },
+      "source-3f186ccb5c1941621f97355e": {
+        "actual_actuator_input_command": null,
+        "actual_functions_on_this_device": [
+          {
+            "executor_device_ids": [
+              "source-3f186ccb5c1941621f97355e"
+            ],
+            "field_references": {},
+            "realization": "ATOMIC",
+            "realized_by_fact_ids": [],
+            "source_fact_id": "F47d3272f1e4d"
+          }
+        ],
+        "actual_owned_devices": [
+          {
+            "contained_device_ids": [],
+            "context_kind": null,
+            "field_references": {},
+            "id": "derived-eddf0d76e59baddeb9feeffc",
+            "kind": "SENSOR",
+            "name": "Temperatursensor_01",
+            "owner_device_id": "source-3f186ccb5c1941621f97355e",
+            "purpose": "Messung der Raumtemperatur zur Regelung des Lüftersystems und Statusanzeige der Leuchte (via Controller). Die physikalische Anbindung erfolgt über den Raspberry Pi (GPIO/I2C), die logische Rolle ist SENSOR. Der Controller (Raspberry Pi) agt",
+            "quantity": 1,
+            "source_fact_ids": [
+              "F07984d9cff60"
+            ],
+            "source_member_bindings": {}
+          },
+          {
+            "contained_device_ids": [],
+            "context_kind": null,
+            "field_references": {},
+            "id": "derived-24afacc18760566b83d27c0f",
+            "kind": "SENSOR",
+            "name": "Luftfeuchtigkeitssensor_01",
+            "owner_device_id": "source-3f186ccb5c1941621f97355e",
+            "purpose": "Messung der Raumluftfeuchtigkeit. Die Daten werden an den Raspberry Pi weitergeleitet.",
+            "quantity": 1,
+            "source_fact_ids": [
+              "F07984d9cff60"
+            ],
+            "source_member_bindings": {}
+          },
+          {
+            "contained_device_ids": [],
+            "context_kind": null,
+            "field_references": {},
+            "id": "derived-7d07376a3583d2b15098f0d1",
+            "kind": "ACTUATOR",
+            "name": "Luefter_01",
+            "owner_device_id": "source-3f186ccb5c1941621f97355e",
+            "purpose": "Stellbefehl für die Lüftergeschwindigkeit oder -ein/Aus. Rückmeldung über den Status des Lüfters an den Controller.",
+            "quantity": 1,
+            "source_fact_ids": [
+              "F0a1ebf6e1df0"
+            ],
+            "source_member_bindings": {}
+          },
+          {
+            "contained_device_ids": [],
+            "context_kind": null,
+            "field_references": {},
+            "id": "derived-e047d19da9971ee597aab7be",
+            "kind": "ACTUATOR",
+            "name": "Statusleuchte_01",
+            "owner_device_id": "source-3f186ccb5c1941621f97355e",
+            "purpose": "Stellbefehl für den Lichtzustand (Ein/Aus). Rückmeldung über den aktuellen LED-Zustand.",
+            "quantity": 1,
+            "source_fact_ids": [
+              "F0a1ebf6e1df0"
+            ],
+            "source_member_bindings": {}
+          }
+        ],
+        "actual_sensor_measurement_choice": null,
+        "actual_sensor_measurement_profile": null,
+        "existing_incoming_messages_read_only": [],
+        "existing_outgoing_messages_read_only": [],
+        "functional_owner_proposal": null,
+        "owner_actual_ports": [],
+        "producer_actual_ports": [
+          {
+            "device_id": "source-3f186ccb5c1941621f97355e",
+            "field_references": {},
+            "id": "port-205ea0f8ff26aedefb9ac40d-1",
+            "network_scope": "PCB_TRACES_I2C_BUS_01",
+            "parameters": {
+              "bitrate_bps": 100000,
+              "i2c_address_bits": 7,
+              "i2c_controller_id": "Raspberry Pi I2C Controller",
+              "i2c_endpoint_role": "CONTROLLER",
+              "i2c_mode": "STANDARD"
+            },
+            "role": "LOCAL",
+            "technology": "i2c"
+          },
+          {
+            "device_id": "source-3f186ccb5c1941621f97355e",
+            "field_references": {},
+            "id": "port-205ea0f8ff26aedefb9ac40d-2",
+            "network_scope": "PCB_TRACES_GPIO_BUS_01",
+            "parameters": {
+              "gpio_direction": "DIGITAL_OUTPUT",
+              "gpio_drive": "PUSH_PULL",
+              "gpio_level": "HIGH",
+              "gpio_pin": "GPIO_PIN_FOR_FAN_01",
+              "gpio_profile": "DEVICE_SPECIFIC"
+            },
+            "role": "LOCAL",
+            "technology": "gpio"
+          },
+          {
+            "device_id": "source-3f186ccb5c1941621f97355e",
+            "field_references": {},
+            "id": "port-205ea0f8ff26aedefb9ac40d-3",
+            "network_scope": "PCB_TRACES_GPIO_BUS_01",
+            "parameters": {
+              "gpio_direction": "DIGITAL_OUTPUT",
+              "gpio_drive": "PUSH_PULL",
+              "gpio_level": "HIGH",
+              "gpio_pin": "GPIO_PIN_FOR_LED_01",
+              "gpio_profile": "DEVICE_SPECIFIC"
+            },
+            "role": "LOCAL",
+            "technology": "gpio"
+          }
+        ],
+        "producer_device": {
+          "contained_device_ids": [],
+          "context_kind": null,
+          "field_references": {},
+          "id": "source-3f186ccb5c1941621f97355e",
+          "kind": "CONTROLLER",
+          "name": "Raspberry Pi:   1",
+          "owner_device_id": null,
+          "purpose": null,
+          "quantity": 1,
+          "source_fact_ids": [
+            "F7d2e6247fe05"
+          ],
+          "source_member_bindings": {}
+        }
+      }
+    },
+    "selected_port_function_context": null,
+    "selected_port_source_context": null,
+    "source_profile": [],
+    "validation_feedback": null
+  },
+  "binding": {
+    "project_id": "network-project-20261201145049377-6f39f766",
+    "source_sha256": "20836fca4ba515b6b92b6d45f2cbc969f37badc5f9f516fa970bec879ebe77b1",
+    "request_sha256": "4058ebc87cd806d2489ead3485a13e6cbedd9730db108d0f2e25b22ea50b5c70"
+  },
+  "response": {
+    "model": "qwen3.5:9b",
+    "created_at": "2026-12-02T09:46:48.211186188Z",
+    "message": {
+      "role": "assistant",
+      "content": "{\n  \"primary_measurement_slots\": {\n    \"derived-eddf0d76e59baddeb9feeffc\": {\n      \"transmission_mode\": \"MIXED\",\n      \"rationale\": \"Der Temperatursensor (I2C) sendet Messdaten. Der Controller verarbeitet diese und sendet Stellbefehle an Aktoren über GPIO.\",\n      \"consumer_device_ids\": [\n        \"source-3f16ccb5c1941621f97355e\"\n      ],\n      \"source_port_id\": \"port-67eff6568b2e3be4a0b259dd-1\",\n      \"consumer_port_ids\": [\n        \"port-205ea0f8ff26aedefb9ac40d-1\"\n      ],\n      \"scope\": \"LOCAL_IO\",\n      \"signal_name\": \"temperature_data\",\n      \"encoding\": {\n        \"semantic\": {\n          \"semantic_type\": \"NUMERIC\",\n          \"meaning\": \"Raumtemperaturwert in Grad Celsius\"\n        },\n        \"length_bits\": 16,\n        \"data_type\": \"signed\",\n        \"unit\": \"degC\",\n        \"factor\": 0.1,\n        \"min_value\": -40.0,\n        \"max_value\": 125.0,\n        \"data\": {\n          \"default_value\": 20.0\n        }\n      },\n      \"cycle_ms\": 1000,\n      \"min_interval_ms\": 1000,\n      \"trigger\": \"explicit\"\n    }\n  },\n  \"communication_choices\": [],\n  \"communication_complete\": false,\n  \"communication_by_id\": {\n    \"derived-45c51110ea1bbaa765f2b60e\": {\n      \"transmission_mode\": \"MIXED\",\n      \"producer_device_id\": \"source-3f186ccb5c1941621f97355e\",\n      \"rationale\": \"Der Controller sendet Stellbefehle an den Lüfter (GPIO).\",\n      \"value_origin_ref\": \"command:26814d531f57d7f744dbc13100ae59fda6f4a62271eb7ade6d83430402656355\",\n      \"consumer_device_ids\": [\n        \"derived-7d07376a3583d2b15098f0d1\"\n      ],\n      \"source_port_id\": \"port-205ea0f8ff26aedefb9ac40d-2\",\n      \"consumer_port_ids\": [\n        \"port-612a688c49d7e299269101ba-1\"\n      ],\n      \"scope\": \"LOCAL_IO\",\n      \"role\": \"COMMAND\",\n      \"signal_name\": \"fan_control\",\n      \"encoding\": {\n        \"semantic\": {\n          \"semantic_type\": \"BOOLEAN\",\n          \"meaning\": \"Angeforderter Schaltzustand des Lüfters\"\n        },\n        \"length_bits\": 1,\n        \"data_type\": \"unsigned\",\n        \"unit\": \"code\",\n        \"factor\": 1.0,\n        \"data\": {\n          \"enum_values\": {\n            \"OFF\": 0,\n            \"ON\": 1\n          },\n          \"default_value\": \"OFF\"\n        }\n      },\n      \"cycle_ms\": 5000,\n      \"min_interval_ms\": 5000,\n      \"trigger\": \"explicit\"\n    },\n    \"derived-20b9f7d6f437e205fc88038b\": {\n      \"transmission_mode\": \"MIXED\",\n      \"producer_device_id\": \"source-3f186ccb5c1941621f97355e\",\n      \"rationale\": \"Der Controller sendet Stellbefehle an die Statusleuchte (GPIO).\",\n      \"value_origin_ref\": \"command:26814d531f57d7f744dbc13100ae59fda6f4a62271eb7ade6d83430402656355\",\n      \"consumer_device_ids\": [\n        \"derived-e047d19da9971ee597aab7be\"\n      ],\n      \"source_port_id\": \"port-205ea0f8ff26aedefb9ac40d-3\",\n      \"consumer_port_ids\": [\n        \"port-9f8c7835165ed0dd42991c4d-1\"\n      ],\n      \"scope\": \"LOCAL_IO\",\n      \"role\": \"COMMAND\",\n      \"signal_name\": \"led_control\",\n      \"encoding\": {\n        \"semantic\": {\n          \"semantic_type\": \"BOOLEAN\",\n          \"meaning\": \"Angeforderter Schaltzustand der LED\"\n        },\n        \"length_bits\": 1,\n        \"data_type\": \"unsigned\",\n        \"unit\": \"code\",\n        \"factor\": 1.0,\n        \"data\": {\n          \"enum_values\": {\n            \"OFF\": 0,\n            \"ON\": 1\n          },\n          \"default_value\": \"OFF\"\n        }\n      },\n      \"cycle_ms\": 5000,\n      \"min_interval_ms\": 5000,\n      \"trigger\": \"explicit\"\n    },\n    \"derived-3bfbec34ba709a7eaaa97e72\": {\n      \"transmission_mode\": \"MIXED\",\n      \"producer_device_id\": \"source-3f186ccb5c1941621f97355e\",\n      \"rationale\": \"Der Controller liest den Status des Lüfters (GPIO Input/Output Toggle oder separate Rückmeldung). Hier als implizite Rückmeldung über denselben Port definiert, falls der Aktor einen Status-Pin hat. Da nur ein GPIO Pin für die Steuerung vork\",\n      \"value_origin_ref\": \"command:26814d531f57d7f744dbc13100ae59fda6f4a62271eb7ade6d83430402656355\",\n      \"consumer_device_ids\": [\n        \"source-3f186ccb5c1941621f97355e\"\n      ],\n      \"source_port_id\": \"port-205ea0f8ff26aedefb9ac40d-2\",\n      \"consumer_port_ids\": [\n        \"port-205ea0f8ff26aedefb9ac40d-2\"\n      ],\n      \"scope\": \"LOCAL_IO\",\n      \"role\": \"COMMAND\",\n      \"signal_name\": \"fan_status_feedback\",\n      \"encoding\": {\n        \"semantic\": {\n          \"semantic_type\": \"BOOLEAN\",\n          \"meaning\": \"Aktueller Status des Lüfters (Lauf/Stillstand)\"\n        },\n        \"length_bits\": 1,\n        \"data_type\": \"unsigned\",\n        \"unit\": \"code\",\n        \"factor\": 1.0,\n        \"data\": {\n          \"enum_values\": {\n            \"RUNNING\": 1,\n            \"STOPPED\": 0\n          },\n          \"default_value\": \"STOPPED\"\n        }\n      },\n      \"cycle_ms\": 5000,\n      \"min_interval_ms\": 5000,\n      \"trigger\": \"explicit\"\n    }\n  }\n}"
+    },
+    "done": true,
+    "done_reason": "stop",
+    "total_duration": 533365149901,
+    "load_duration": 95961645606,
+    "prompt_eval_count": 10729,
+    "prompt_eval_cached_count": 0,
+    "prompt_eval_duration": 16205913000,
+    "eval_count": 1869,
+    "eval_duration": 421071859000
+  },
+  "provenance": {
+    "scope": "captured failed native stage, not a successful project",
+    "response_sha256": "b02d8c7b4a700d2533d1ac8248e92f883fabec53d701774f7ed3a6073a71cf87"
+  }
+}

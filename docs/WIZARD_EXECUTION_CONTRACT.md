@@ -289,3 +289,35 @@ Ein bereits gültiger Entwurf mit offenen Prüfpunkten geht in REVIEW_REQUIRED;
 die offenen Befunde bleiben erhalten. Nur echte Validierungsfehler lösen die
 begrenzte Profilkorrektur aus. Dies ersetzt weder Review/Apply, technische Gates,
 Hardware-/Timing-/Safety-Nachweise noch erfolgreiche native Simulation.
+
+
+### Kommunikationsidentität und Datenherkunft (02.12.2026)
+
+Der native Kommunikationsdecoder reserviert Primärmessidentitäten aus der
+vorhandenen bestätigten Messauswahl. Sender, Messrolle und Herkunft werden vom
+NIS gebunden; Port-, Empfänger-, Wire- und Auslegungsentscheidungen bleiben
+prüfpflichtig. Zusätzliche native Schlüssel sind keine kanonischen IDs: Der
+Decoder erzeugt daraus eindeutig `extra:<Schlüssel>`. Er überschreibt oder
+verschmilzt keine Nachricht. Doppelte JSON-Schlüssel, doppelte kanonische IDs,
+fremde Geräte und widersprüchliche Bindungen werden abgewiesen.
+
+Ein expliziter Vorwärtsbezug auf eine noch fehlende Zusatzanfrage bleibt ein
+partieller Zwischenstand. Er verwendet denselben Zusatzschlüssel im späteren
+Senderabschnitt. Bekannte Gegenstellenbeziehungen werden vor einem Checkpoint
+erneut geprüft; die vollständige Prüfung verlangt die tatsächliche Anfrage mit
+passender Richtung. Ein Checkpoint ist kein freigegebenes Kommunikationsmodell.
+
+Eine Bezeichnung als Rückmeldung oder Status ist kein Herkunftsbeleg. Bekannte
+Messungen, bestätigte Aktorbefehle und bestehende Funktionsausgaben nutzen ihre
+kanonische Bindung. Zusätzliche Werte bleiben offen, bis eine ausdrücklich
+eingegebene Quellenklärung den konkreten Sender, Anschluss und Wert bindet oder
+die unbelegte Zusatznachricht regulär verworfen wird. Modellbegründungen werden
+nicht als menschliche Quellenklärung eingesetzt. Pflichtmessungen, originale
+Anforderungen und technische Gates bleiben erhalten.
+
+Herkunftsentscheidungen werden über den bestehenden Entwurfs-/Reviewdienst an
+Projekt, Quelle, Request und Entwurfsrevision gebunden. Die geprüfte Bindung
+wird in der vorhandenen Message-/Signal-Konfiguration persistiert; es entsteht
+keine konkurrierende Datenhaltung. Ältere Entwürfe bleiben lesbar und können vor
+erneuter Verwendung eine Herkunftsprüfung benötigen. Die Anzeige allein ändert
+weder das bestehende Modell noch startet sie Quellenanalyse oder Planung.

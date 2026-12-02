@@ -1073,7 +1073,13 @@ def _materialize_reference_bindings(reference, spec, changes, existing, ensure, 
         role = communication.get('role') or ('COMMAND' if any(by_device[key]['kind'] == 'ACTUATOR' for key in communication['consumer_device_ids'])
                 else 'MEASUREMENT' if by_device[communication['producer_device_id']]['kind'] == 'SENSOR'
                 else 'FEEDBACK' if by_device[communication['producer_device_id']]['kind'] == 'ACTUATOR' else 'FUNCTION_OUTPUT')
-        signal.setdefault('configuration', {}).update(reference_design={**stamp, 'communication_id': key}, generation_role=role)
+        from backend.nis.agent.orchestration.project_intake import _reference_digest
+        origin_review = reference.get('value_origin_review')
+        if not isinstance(origin_review, dict) or not communication.get('value_origin_ref'):
+            raise ValueError('Aktueller Referenzwert benötigt eine gespeicherte Herkunftsprüfung.')
+        value_origin_stamp = {'value_origin_ref': communication['value_origin_ref'],
+                              'value_origin_review_sha256': _reference_digest(origin_review)}
+        signal.setdefault('configuration', {}).update(reference_design={**stamp, 'communication_id': key, **value_origin_stamp}, generation_role=role)
         if technology in DIRECT_IO_TECHNOLOGIES:
             if len(consumers) != 1:
                 raise ValueError('Direktes I/O benötigt eine explizite einzelne Zielbindung je Leitung.')
@@ -1111,7 +1117,7 @@ def _materialize_reference_bindings(reference, spec, changes, existing, ensure, 
         message_config = message.setdefault('configuration', {})
         if config.get('reference_identifier_design'):
             message_config['reference_identifier_design'] = deepcopy(config['reference_identifier_design'])
-        message_config['reference_design'] = {**stamp, 'communication_id': key}
+        message_config['reference_design'] = {**stamp, 'communication_id': key, **value_origin_stamp}
         message_config['communication_contract'] = {'version': 2, 'scope': communication['scope'], 'role': 'DEVICE_STATUS' if role == 'STATUS' else role,
             'basis': 'Geprüfter NIS-Referenzentwurf; keine Quellenbehauptung', 'producer_ref': source,
             'consumer_refs': consumers, 'transmission': transmission}

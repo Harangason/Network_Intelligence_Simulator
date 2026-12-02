@@ -752,6 +752,15 @@ def single_profile_part(candidate, prefix='0_'):
         for key, rows in candidate.items()}
 
 
+def assert_only_unplanned_primary_measurements(proposal):
+    # These fixtures deliberately contain no communication. Native parameter
+    # qualification remains independent; a missing primary stays a real gate.
+    expected = {('REFERENCE_PRIMARY_MEASUREMENT_UNPLANNED', row['id'])
+                for row in proposal['devices'] if row['kind'] == 'SENSOR'}
+    assert {(row['code'], row['target_ref']) for row in proposal['unresolved']} == expected
+    assert len(proposal['unresolved']) == len(expected)
+
+
 def test_internal_profile_feedback_keeps_complete_original_but_final_validation_requires_all():
     prepared, candidate = profiled_fixture()
     partial = single_profile_part(candidate)
@@ -759,7 +768,7 @@ def test_internal_profile_feedback_keeps_complete_original_but_final_validation_
     checked = intake.validate_reference_design_profile(partial, prepared, profile)
     assert checked['validation_scope'] == 'PROFILE_ONLY'
     assert checked['source_profile'] == profile
-    assert checked['proposal']['unresolved'] == []
+    assert_only_unplanned_primary_measurements(checked['proposal'])
     assert len(checked['coverage']['function_fact_ids']) == 3
     assert checked['source_evidence'] == prepared['source_evidence']
     assert checked['fact_id_map'] == prepared['fact_id_map']
@@ -824,7 +833,7 @@ def test_missing_evidence_is_separate_qualification_with_the_unmodified_native_f
     assert result['qualification'] == 'UNVERIFIED' and result['hardware_evidence'] is False
     assert result['processing_evidence'] == 'NONE' and result['timing_evidence'] == 'NONE'
     assert all(row['qualification'] == 'UNVERIFIED' and row['hardware_evidence'] is False for row in result['qualification_findings'])
-    assert not result['proposal']['unresolved']
+    assert_only_unplanned_primary_measurements(result['proposal'])
     assert candidate['ports'][0]['parameters'] == parameters
 
 
@@ -849,7 +858,8 @@ def test_invalid_configuration_is_never_relabelled_as_missing_hardware_proof(pre
 
 def test_existing_native_parameter_aliases_keep_configurable_values_as_assumptions(prepared):
     result = intake.validate_reference_design(with_reference_port(fixture_design(prepared), 'ethernet', {'bitrate': 1000000000}), prepared)
-    assert not result['proposal']['unresolved'] and result['qualification_findings'] == []
+    assert_only_unplanned_primary_measurements(result['proposal'])
+    assert result['qualification_findings'] == []
     assert result['proposal']['ports'][0]['parameters'] == {'bitrate': 1000000000}
     assert result['qualification'] == 'UNVERIFIED' and result['hardware_evidence'] is False
 
@@ -910,7 +920,7 @@ def test_same_instance_label_uses_existing_scoped_identity_and_profile_specific_
     prepared = intake.prepare_reference_design(prepared['request'])
     partial = single_profile_part(candidate)
     checked = intake.validate_reference_design_profile(partial, prepared, ['054. Roboterbeispiel'])
-    assert checked['proposal']['unresolved'] == []
+    assert_only_unplanned_primary_measurements(checked['proposal'])
     assert checked['protected_fields']['commands'] == {'1_Ventil': wire()}
     partial['devices'][0]['name'] = 'LostOriginalScopedIdentity'
     with pytest.raises(ValueError, match='Instanzidentität'):

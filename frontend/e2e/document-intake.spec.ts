@@ -107,7 +107,7 @@ test('document network failure retains the complete attachment and permits only 
   const dialog = page.getByRole('dialog', { name: 'Engineering-Auftrag erstellen' });
   await dialog.locator('#engineering-project-name').fill('Dokument mit Transportabbruch');
   const description = dialog.getByPlaceholder('Was soll dieses Projekt leisten?');
-  const notes = dialog.getByPlaceholder('Optional: besondere Protokolle, Safety, Timing oder Herstellerlogik ...');
+  const notes = dialog.getByRole('textbox', { name: 'Weitere Hinweise', exact: true });
   await description.fill('Vollständige Anlage prüfen.');
   await notes.fill('Freigaben erst nach vollständiger Prüfung.');
   await dialog.locator('fieldset.agent-project-name-step input[type=file]').setInputFiles({
@@ -442,6 +442,8 @@ test('source totals reach a reviewable plan through explicit actions and retain 
   // clients included accepted proposal metadata in the quantity source key.
   // This is a draft migration contract, never a native/model/simulation PASS.
   await restored.getByRole('button',{name:'Wizard schließen',exact:true}).click();
+  // Closing flushes the revisioned draft asynchronously; do not race that write.
+  await expect(restored).toHaveCount(0);
   const projectId = new URL(page.url()).searchParams.get('project')!;
   const beforeMigration = await page.request.get('/api/engineering/agent/wizard-intake?mode=full', {
     headers:{'X-Project-ID':projectId},
@@ -916,7 +918,10 @@ test('catalog readiness does not move the equipment step under an in-flight clic
     await page.mouse.up();
 
     await expect(equipment).toHaveClass(/active/);
-    await expect(dialog.getByRole('row', { name: /Sensoren Konkrete Geräte 3 Verbindlich 3/ })).toBeVisible();
+    const sensorCountCard = dialog.locator('.agent-basis-card').filter({ has: dialog.getByRole('heading', { name: 'Sensoren', exact: true }) });
+  await expect(sensorCountCard).toContainText('Erkannt');
+  await expect(sensorCountCard.locator('dd')).toHaveText('3');
+  await expect(sensorCountCard.getByRole('spinbutton', { name: 'Sensoren: verbindliche Anzahl', exact: true })).toHaveValue('3');
     const cluster = dialog.locator('.agent-equipment-clusters');
     await expect(cluster.getByRole('listitem').filter({ hasText: /Temperatursensor/ })).toHaveCount(3);
     for (let index = 1; index <= 3; index++) {

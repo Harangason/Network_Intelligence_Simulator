@@ -17,6 +17,20 @@ from backend.nis.agent.orchestration.local_reasoner import (
 from backend.tests.test_reference_design import fixture_request, fixture_design, wire, reference
 
 
+
+def only_authored_feedback_requires_review(result):
+    # This fixture authors an unbacked request/feedback channel. The new source
+    # contract must keep precisely that channel open, never approve or erase it.
+    expected = {row['id'] for row in result['proposal']['communication']
+                if row['signal_name'] == 'request' and row.get('role') == 'FEEDBACK'
+                and row.get('value_origin_ref') is None}
+    actual = result['proposal']['unresolved']
+    assert expected
+    assert len(actual) == len(expected)
+    assert all(row['code'] == 'REFERENCE_VALUE_ORIGIN_UNKNOWN' for row in actual)
+    assert {row['target_ref'] for row in actual} == expected
+    return True
+
 def native_existing_bindings(rows):
     """Private keyed wire; never deduplicate an invalid authored identity list."""
     assert len({row['device_id'] for row in rows}) == len(rows)
@@ -123,6 +137,7 @@ def reasoner_with_transport(monkeypatch, *, family='qwen3', truncate=False, capt
     prepared = intake.prepare_reference_design(request or fixture_request())
     design = design_factory(prepared)
     observed = []
+    fixture_message_ids = {}
     monkeypatch.setenv('LOCAL_AI_MODEL', 'qwen3.8:27b')
     monkeypatch.setenv('LOCAL_AI_CONTEXT_TOKENS', '131072')
     def handler(request):
@@ -175,6 +190,17 @@ def reasoner_with_transport(monkeypatch, *, family='qwen3', truncate=False, capt
                 row['source_port_id'] = port_mapping[row['source_port_id']]
             if 'consumer_port_ids' in row:
                 row['consumer_port_ids'] = [port_mapping.get(key, key) for key in row['consumer_port_ids']]
+        reservations = content.get('communication_identity_slots')
+        if reservations is not None:
+            # Encode the already authored fixture identities, including forward
+            # references. This chooses no hardware, source or transport value.
+            mapping_ids = {row['id']:(reservations['all_primary'][row['producer_device_id']]
+                if row.get('role')=='MEASUREMENT' and row['producer_device_id'] in reservations['all_primary']
+                else 'extra:'+row['id']) for row in active['communication']}
+            for row in active['communication']:
+                row['id']=mapping_ids[row['id']]
+                if row.get('request_communication_id'):
+                    row['request_communication_id']=mapping_ids.get(row['request_communication_id'],'extra:'+row['request_communication_id'])
         candidate = {key: deepcopy(value) for key, value in active.items() if key in allowed}
         def use_offered_new_ids(rows, existing):
             wire = payload['format']['properties']['inventory_choices']
@@ -371,10 +397,42 @@ def reasoner_with_transport(monkeypatch, *, family='qwen3', truncate=False, capt
                     seen[key] -= 1
                 else:
                     pending.append(row)
-            limit = payload['format']['properties']['communication_choices']['maxItems']
-            candidate['communication_choices'] = deepcopy(pending[:limit])
+            required = payload['format']['properties'].get('primary_measurement_slots', {}).get('required', [])
+            slots = {}
+            for identity in required:
+                matches = [row for row in pending if row['producer_device_id'] == identity and row.get('role') == 'MEASUREMENT']
+                if len(matches) == 1:
+                    authored = matches[0]; pending.remove(authored)
+                    reserved = content.get('communication_identity_slots')
+                    if reserved is not None:
+                        fixture_message_ids[authored['id']] = reserved['primary'][identity]
+                    slots[identity] = {key: deepcopy(value) for key, value in authored.items()
+                        if key not in ({'producer_device_id', 'role', 'value_origin_ref', 'id'} if reserved is not None
+                                       else {'producer_device_id', 'role', 'value_origin_ref'})}
+                # Invalid/duplicate/foreign authored primary rows stay invalid;
+                # never invent a slot to make a negative fixture pass.
+            if required:
+                candidate['primary_measurement_slots'] = slots
+            reserved = content.get('communication_identity_slots')
+            limit = (payload['format']['properties']['communication_by_id']['maxProperties'] if reserved is not None
+                     else payload['format']['properties']['communication_choices']['maxItems'])
+            selected = deepcopy(pending[:limit])
+            for row in selected:
+                row.setdefault('value_origin_ref', None)
+                if row.get('request_communication_id'):
+                    row['request_communication_id'] = fixture_message_ids.get(row['request_communication_id'], row['request_communication_id'])
             candidate['communication_complete'] = len(pending) <= limit
             candidate['communication'] = []
+            if reserved is None:
+                candidate['communication_choices'] = selected
+            elif len({row['id'] for row in selected}) != len(selected):
+                # Preserve deliberately invalid repeated identities; never let
+                # a Python dictionary silently collapse a negative fixture.
+                candidate['communication_choices'] = selected
+                candidate['communication_by_id'] = {}
+            else:
+                candidate['communication_choices'] = []
+                candidate['communication_by_id'] = {row['id'][6:] if row['id'].startswith('extra:') else row['id']:{key:value for key,value in row.items() if key!='id'} for row in selected}
         native_content = (' \n' if wire_padding else '') + json.dumps(candidate) + ('\n ' if wire_padding else '')
         return httpx.Response(200, json={'message': {'content': native_content}, 'done': True, 'done_reason': 'length' if truncate else 'stop',
                                        'prompt_eval_count': 500, 'eval_count': 500})
@@ -387,6 +445,11 @@ def reasoner_with_transport(monkeypatch, *, family='qwen3', truncate=False, capt
 
 def native_communication_rows(value):
     """Expose the authored rows in either old or current test wire framing."""
+    if 'communication_by_id' in value:
+        primary = [{**deepcopy(row), 'id':'__primary__'+identity,
+                    'producer_device_id':identity, 'role':'MEASUREMENT'}
+                   for identity,row in value.get('primary_measurement_slots',{}).items()]
+        return primary + [{**deepcopy(row),'id':'extra:'+identity} for identity,row in value['communication_by_id'].items() if row is not None]
     if 'communication_choices' in value:
         choices = value['communication_choices']
         return choices if isinstance(choices, list) else [row for row in choices.values() if row is not None]
@@ -395,6 +458,24 @@ def native_communication_rows(value):
 
 def replace_native_communication_rows(value, rows, *, complete=None):
     """Encode authored mutations without dropping an invalid extra record."""
+    if 'communication_by_id' in value:
+        primary_keys=set(value.get('primary_measurement_slots',{}))
+        primary,extras={},[]
+        for row in rows:
+            identity=row.get('producer_device_id')
+            if identity in primary_keys and row.get('id')=='__primary__'+identity:
+                entry={key:deepcopy(item) for key,item in row.items() if key not in {'id','producer_device_id','role'}}
+                if row.get('role')!='MEASUREMENT':entry['role']=row.get('role')
+                primary[identity]=entry
+            else:extras.append(row)
+        value['primary_measurement_slots']=primary
+        if len({row['id'] for row in extras})!=len(extras):
+            value['communication_choices']=extras  # Invalid framing, no hidden duplicate collapse.
+            value['communication_by_id']={}
+        else:
+            value['communication_by_id']={row['id'][6:] if row['id'].startswith('extra:') else row['id']:{key:deepcopy(item) for key,item in row.items() if key!='id'} for row in extras}
+        if complete is not None:value['communication_complete']=complete
+        return value
     if 'communication_choices' in value:
         if isinstance(value['communication_choices'], list):
             value['communication_choices'] = rows
@@ -595,7 +676,7 @@ def test_io_stages_cover_exact_participants_and_preserve_whole_native_result(mon
     assert all(len(row['device_ids_for_this_stage']) == 1 for row in stages)
     assert len(result['proposal']['ports']) == 3
     assert len(result['proposal']['measurements']) == len(result['proposal']['commands']) == 1
-    assert result['proposal']['unresolved'] == [] and result['canonical_writes'] is False
+    assert only_authored_feedback_requires_review(result) and result['canonical_writes'] is False
 
 
 @pytest.mark.parametrize('field', ['ports', 'measurements', 'commands'])
@@ -690,7 +771,7 @@ def test_full_profile_repair_reuses_bounded_phases_and_complete_source(monkeypat
     monkeypatch.setattr(intake, 'validate_reference_design_profile', require_repair)
     reasoner, prepared, observed = reasoner_with_transport(monkeypatch)
     result = run_reference(reasoner, prepared)
-    assert len(checks) == 2 and result['proposal']['unresolved'] == []
+    assert len(checks) == 2 and only_authored_feedback_requires_review(result)
     assert sum(row['inventory_target_for_this_stage'] is not None for row in observed) == 4
     assert sum(row['derivation_fact_ids_for_this_stage'] is not None for row in observed) == 2
     assert len(result['declared_inventory_compilation']) == 2  # Same source declaration rechecked for both profile attempts.
@@ -769,7 +850,7 @@ def test_inventory_is_native_bounded_and_complete_before_first_port(monkeypatch)
     assert all(len(row['current_candidate']['devices']) == index + 1 for index, row in enumerate(inventory))
     assert len(result['declared_inventory_compilation']) == 1
     assert result['declared_inventory_compilation'][0]['native_model_call'] is False
-    assert result['proposal']['unresolved'] == []
+    assert only_authored_feedback_requires_review(result)
     schema = _reference_schema_for_stage(prepared, {'devices'}, inventory_target=inventory[0]['inventory_target_for_this_stage'])
     assert schema['properties']['devices']['maxItems'] == 0
     assert schema['properties']['inventory_choices']['maxItems'] == 1
@@ -806,7 +887,7 @@ def test_native_type_members_are_planned_separately_before_io(monkeypatch):
     assert [row['member'] for row in targets] == ['Temperatur links', 'Temperatur rechts', None]
     first_port = next(row for row in observed if row['device_ids_for_this_stage'])
     assert len(first_port['current_candidate']['devices']) == 4
-    assert result['proposal']['unresolved'] == []
+    assert only_authored_feedback_requires_review(result)
     assert len(result['proposal']['measurements']) == 2
     assert result['source_evidence'] == prepared['source_evidence']
 
@@ -831,7 +912,7 @@ def test_unquantified_category_can_continue_beyond_two_native_participants(monke
     assert len(sensor_targets[1]['current_candidate']['devices']) == 2  # Compiled controller plus first sensor.
     assert len(result['proposal']['devices']) == 5
     assert len(result['proposal']['measurements']) == 3
-    assert result['proposal']['unresolved'] == []
+    assert only_authored_feedback_requires_review(result)
     assert 'inventory_complete' not in result['proposal']  # Internal planning protocol grants no public approval.
 
 
@@ -866,7 +947,7 @@ def test_one_explicit_controller_can_continue_for_separately_derived_sensors(mon
     assert len(stages[1]['current_candidate']['devices']) == 4  # Literal C/S/A plus first derived sensor.
     assert sum(anchor_id in row['source_fact_ids'] for row in result['proposal']['devices']) == 1
     assert len(result['proposal']['measurements']) == 3
-    assert result['proposal']['unresolved'] == []
+    assert only_authored_feedback_requires_review(result)
     assert len(result['coverage']['derived_device_bindings']) == 1
 
 
@@ -907,7 +988,7 @@ def test_invalid_native_inventory_prefix_is_corrected_before_accumulation(monkey
     assert len(first_valid_next_stage) == 1
     assert first_valid_next_stage[0]['owner_device_id'] is None
     assert first_valid_next_stage[0]['source_member_bindings'] == {}
-    assert result['proposal']['unresolved'] == []
+    assert only_authored_feedback_requires_review(result)
     assert result['source_evidence'] == prepared['source_evidence']
 
 
@@ -1216,7 +1297,7 @@ def test_full_reference_protocol_reuses_existing_id_without_echoing_identity(mon
     assert set(native_binding_schemas(native['format'])[old['id']][0]['properties']) == {
         'source_fact_ids', 'rationale', 'field_references', 'following'}
     assert all('choice_kind' not in row for row in result['proposal']['devices'])
-    assert result['proposal']['unresolved'] == [] and result['canonical_writes'] is False
+    assert only_authored_feedback_requires_review(result) and result['canonical_writes'] is False
 
 
 def overlapping_inventory_request():
@@ -1492,11 +1573,13 @@ def test_reference_profile_replan_discards_stale_downstream_stage_outputs(monkey
                 choice = json.loads(body['message']['content'])
                 # Keep endpoint validation valid; only the final cross-message
                 # forward-reference check can reject this authored mutation.
-                communication = next((item for item in native_communication_rows(choice)
+                rows = native_communication_rows(choice)
+                communication = next((item for item in rows
                     if item['transmission_mode'] == 'ON_REQUEST' and item['request_source'] == 'bus_message'), None)
                 if communication is not None:
                     omitted = True
-                    communication['request_communication_id'] = 'missing-forward-request'
+                    communication['request_communication_id'] = 'extra:missing-forward-request'
+                    replace_native_communication_rows(choice, rows)
                     return httpx.Response(200, json={**body, 'message': {'content': json.dumps(choice)}})
         return response
 
@@ -1608,7 +1691,7 @@ def test_derived_hardware_scopes_cover_every_fact_with_full_source_context(monke
     first_io = next(index for index, row in enumerate(observed) if row['device_ids_for_this_stage'])
     assert all(observed.index(row) < first_io for row in stages)
     assert set(result['coverage']['function_fact_ids']) | set(result['coverage']['requirement_fact_ids']) == set(expected)
-    assert result['proposal']['unresolved'] == [] and result['canonical_writes'] is False
+    assert only_authored_feedback_requires_review(result) and result['canonical_writes'] is False
 
 
 def test_derived_hardware_late_scopes_can_extend_existing_identity_bindings(monkeypatch):
@@ -1653,7 +1736,7 @@ def test_repeated_early_hardware_additions_do_not_skip_remaining_fact_scopes(mon
     assert {key for scope in scopes for key in scope} == {
         key for key, fact in prepared['facts'].items() if fact['kind'] in {'FUNCTION', 'REQUIREMENT'}}
     assert len(result['proposal']['measurements']) == 4
-    assert result['proposal']['unresolved'] == []
+    assert only_authored_feedback_requires_review(result)
 
 
 @pytest.mark.parametrize('failure', ['no_progress', 'timeout'])

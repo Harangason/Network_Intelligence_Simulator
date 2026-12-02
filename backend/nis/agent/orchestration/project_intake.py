@@ -2320,6 +2320,8 @@ class ReferenceCommand(_ReferenceChoice):
 class ReferenceCommunication(_ReferenceChoice):
     id: str = Field(min_length=1, max_length=120)
     producer_device_id: str
+    # Internal origin selector; null is explicitly unresolved, never approval.
+    value_origin_ref: str | None = Field(default=None, min_length=1, max_length=160)
     consumer_device_ids: list[str] = Field(min_length=1, max_length=1000)
     producer_fact_id: str | None = None
     consumer_fact_ids: list[str] = Field(default_factory=list, max_length=1000)
@@ -2423,6 +2425,10 @@ def _reference_digest(value) -> str:
                                      separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
 
 
+# Semantic reference-planning contract, independent of application or UI version.
+REFERENCE_PLANNING_CONTRACT_REVISION = 'value-origin-message-keys-v3'
+
+
 def prepare_reference_design(arguments: dict) -> dict:
     """Validate full primary evidence and field-scoped supplements without writes."""
     import hashlib
@@ -2462,6 +2468,7 @@ def prepare_reference_design(arguments: dict) -> dict:
         raise ValueError('Der vorhandene Messgrößenkatalog ist nicht verfügbar.')
     _reference_unique(catalog['measurements'], 'id', 'Messgrößenkatalog')
     catalog.update(DEFAULT_TECHNOLOGY_REGISTRY.catalog_binding())
+    catalog['reference_planning_contract_revision'] = REFERENCE_PLANNING_CONTRACT_REVISION
     catalog['source_technology_decisions'] = deepcopy(evidence['technology_decisions'])
     catalog['source_quantity_decisions'] = deepcopy(evidence['quantity_decisions'])
     catalog_digest = _reference_digest(catalog)
@@ -2615,9 +2622,152 @@ def validate_reference_communication_binding(item: dict, devices: dict, measurem
             raise ValueError(f"Kommunikation {item['id']}, Sender {item['producer_device_id']}: Kommunikationskodierung passt nicht zur gewählten Messgröße {measurement or 'unbekannt'}.")
 
 
+def reference_primary_measurement_origin(producer_id: str, devices: dict, measurements: list, catalog: dict, *, project_id: str, source_sha256: str, request_sha256: str) -> str | None:
+    """Derive a stable producer/profile selector; never infer origin from a role."""
+    producer = devices.get(producer_id)
+    if not producer or producer.get('kind') != 'SENSOR':
+        return None
+    matches = [row for row in measurements if row.get('device_id') == producer_id]
+    if len(matches) > 1:
+        raise ValueError('Messauswahl des Senders ist nicht eindeutig.')
+    aliases = catalog.get('name_aliases', {})
+    def identity(name):
+        return aliases.get(name, name.casefold())
+    measurement_id = matches[0]['measurement_id'] if matches else next(
+        (choice for name, choice in catalog.get('confirmed_measurements', {}).items()
+         if identity(name) == identity(producer['name'])), None)
+    profiles = [row for row in catalog['measurements'] if row['id'] == measurement_id]
+    if len(profiles) > 1:
+        raise ValueError('Messprofilidentität ist nicht eindeutig.')
+    if not profiles:
+        return None
+    return 'measurement:' + _reference_digest({'producer_device_id': producer_id,
+        'measurement_id': measurement_id, 'measurement_profile': profiles[0],
+        'project_id': project_id, 'source_sha256': source_sha256, 'request_sha256': request_sha256})
+
+
+def validate_reference_primary_value_origin(item: dict, devices: dict, measurements: list, commands: list,
+                                            catalog: dict, *, project_id: str, source_sha256: str, request_sha256: str) -> bool:
+    """Check an explicit existing primary origin using the ordinary final wire predicate.
+
+    False means unknown; it is never evidence for accepting a second channel.
+    Additional user-reviewed channels require the still-unimplemented receipt path.
+    """
+    from copy import deepcopy
+    selected = item.get('value_origin_ref')
+    if selected is None:
+        return False
+    expected = reference_primary_measurement_origin(item['producer_device_id'], devices, measurements,
+        catalog, project_id=project_id, source_sha256=source_sha256, request_sha256=request_sha256)
+    if expected is None or selected != expected:
+        raise ValueError('Kommunikationswertherkunft ist nicht an die aktuelle Messentscheidung gebunden.')
+    if item.get('role') not in (None, 'MEASUREMENT'):
+        raise ValueError('Die gewählte Messherkunft benötigt eine ausdrückliche Korrektur der Kommunikationsrolle.')
+    checked = deepcopy(item)
+    checked['role'] = 'MEASUREMENT'
+    validate_reference_communication_binding(checked, devices, measurements, commands, catalog)
+    return True
+
+
+def reference_existing_nonmeasurement_origins(producer_id, devices, commands, dependencies, catalog, *, project_id, source_sha256, request_sha256):
+    """Offer existing actuator-command and function-output identities, never defaults."""
+    if producer_id not in devices:
+        raise ValueError('Wertherkunft benötigt einen vorhandenen Sender.')
+    choices = {}
+    aliases = catalog.get('name_aliases', {})
+    def identity(name):
+        return aliases.get(name, name.casefold())
+    for device_id, device in devices.items():
+        if device.get('kind') != 'ACTUATOR' or device.get('owner_device_id') != producer_id:
+            continue  # Other routes need their own explicit, reviewed relationship.
+        matches = [row['definition'] for row in commands if row.get('device_id') == device_id]
+        if len(matches) > 1:
+            raise ValueError('Stellgrößenauswahl ist nicht eindeutig.')
+        definition = matches[0] if matches else next((value for name, value in catalog.get('confirmed_commands', {}).items()
+            if identity(name) == identity(device['name'])), None)
+        if definition is not None:
+            payload = {'kind':'COMMAND','project_id':project_id,'source_sha256':source_sha256,
+                       'request_sha256':request_sha256,'producer_id':producer_id,'target_id':device_id,'definition':definition}
+            choices['command:' + _reference_digest(payload)] = {'kind':'COMMAND','target_id':device_id,'definition':definition}
+    for dependency in dependencies:
+        if dependency.get('executor_device_id') != producer_id:
+            continue
+        payload = {'kind':'FUNCTION_OUTPUT','project_id':project_id,'source_sha256':source_sha256,
+                   'request_sha256':request_sha256,'producer_id':producer_id,'dependency':dependency}
+        choices['function:' + _reference_digest(payload)] = {'kind':'FUNCTION_OUTPUT','dependency':dependency}
+    return choices
+
+
+def validate_reference_value_origin(item, devices, measurements, commands, dependencies, catalog, *, project_id, source_sha256, request_sha256):
+    """Validate chosen value origin independently of role; None remains UNKNOWN."""
+    from copy import deepcopy
+    selected = item.get('value_origin_ref')
+    if selected is None:
+        return False
+    if selected.startswith('measurement:'):
+        return validate_reference_primary_value_origin(item, devices, measurements, commands, catalog,
+            project_id=project_id, source_sha256=source_sha256, request_sha256=request_sha256)
+    choices = reference_existing_nonmeasurement_origins(item['producer_device_id'], devices, commands, dependencies,
+        catalog, project_id=project_id, source_sha256=source_sha256, request_sha256=request_sha256)
+    chosen = choices.get(selected)
+    if not chosen:
+        raise ValueError('Wertherkunft ist kein aktueller kanonischer Wertebezug.')
+    if item.get('role') != chosen['kind']:
+        raise ValueError('Wertherkunft widerspricht der angegebenen Kommunikationsrolle.')
+    if chosen['kind'] == 'COMMAND':
+        if chosen['target_id'] not in item['consumer_device_ids']:
+            raise ValueError('Stellwertherkunft benötigt ihren tatsächlichen Aktorempfänger.')
+        checked = deepcopy(item); checked['role'] = 'COMMAND'
+        validate_reference_communication_binding(checked, devices, measurements, commands, catalog)
+    else:
+        dependency = chosen['dependency']
+        if (item.get('producer_fact_id') != dependency['producer_fact_id']
+                or set(item.get('consumer_fact_ids', [])) != set(dependency['consumer_fact_ids'])
+                or not _reference_wire_compatible(dependency['encoding'], item['encoding'])):
+            raise ValueError('Funktionsoutput benötigt dieselbe belegte Funktions- und Wiredefinition.')
+    return True
+
+
+def reference_unambiguous_existing_origin(item, devices, measurements, commands, dependencies, catalog, *, project_id, source_sha256, request_sha256):
+    """Bind a unique existing compatible value definition; never infer status."""
+    from copy import deepcopy
+    if item.get('value_origin_ref') is not None:
+        return None
+    if item.get('role') == 'MEASUREMENT':
+        origin = reference_primary_measurement_origin(item['producer_device_id'], devices, measurements, catalog,
+            project_id=project_id, source_sha256=source_sha256, request_sha256=request_sha256)
+        if origin is None:
+            return None
+        candidate = deepcopy(item); candidate['value_origin_ref'] = origin
+        try:
+            validate_reference_primary_value_origin(candidate, devices, measurements, commands, catalog,
+                project_id=project_id, source_sha256=source_sha256, request_sha256=request_sha256)
+        except (ValueError, KeyError, TypeError):
+            return None
+        return origin
+    if item.get('role') not in {'COMMAND','FUNCTION_OUTPUT'}:
+        return None
+    options = reference_existing_nonmeasurement_origins(item['producer_device_id'], devices, commands, dependencies,
+        catalog, project_id=project_id, source_sha256=source_sha256, request_sha256=request_sha256)
+    matches = []
+    for key, choice in options.items():
+        if choice['kind'] != item['role']:
+            continue
+        candidate = deepcopy(item); candidate['value_origin_ref'] = key
+        try:
+            validate_reference_value_origin(candidate, devices, measurements, commands, dependencies, catalog,
+                project_id=project_id, source_sha256=source_sha256, request_sha256=request_sha256)
+        except (ValueError, KeyError, TypeError):
+            continue
+        matches.append(key)
+    return matches[0] if len(matches) == 1 else None
+
+
 def validate_reference_communication_endpoints(item: dict, devices: dict, ports: dict) -> None:
     """Share the exact final LOCAL_IO owner and physical port checks."""
     consumers = item['consumer_device_ids']
+    if any(key not in devices for key in [item['producer_device_id'], *consumers]):
+        raise ValueError('Referenzkommunikation benötigt tatsächlich vorhandene Geräteidentitäten.')
     if item['scope'] == 'LOCAL_IO':
         owners = {key if devices[key]['kind'] in {'CONTROLLER', 'GATEWAY'} else devices[key]['owner_device_id']
                   for key in [item['producer_device_id'], *consumers]}
@@ -2630,6 +2780,19 @@ def validate_reference_communication_endpoints(item: dict, devices: dict, ports:
     for consumer, port_id in zip(consumers, item['consumer_port_ids']):
         if port_id not in ports or ports[port_id]['device_id'] != consumer:
             raise ValueError('Kommunikation benötigt den tatsächlichen Empfängeranschluss.')
+
+
+def validate_reference_communication_request(item: dict, communication: list[dict], *, allow_pending=False) -> None:
+    """Use the same actual request relationship before checkpoint and final approval."""
+    if item['transmission_mode'] != 'ON_REQUEST' or item['request_source'] != 'bus_message':
+        return
+    request = next((row for row in communication if row['id'] == item['request_communication_id']), None)
+    if request is None and allow_pending:
+        return  # A partial page is not a complete relationship or approval proof.
+    if (request is None or request['id'] == item['id']
+            or item['producer_device_id'] not in request['consumer_device_ids']
+            or request['producer_device_id'] not in item['consumer_device_ids']):
+        raise ValueError('Busantwort benötigt die zugehörige tatsächliche Anfrage im selben Kommunikationsmodell.')
 
 
 def validate_reference_communication_release(item: dict) -> None:
@@ -2662,15 +2825,187 @@ def reference_transmission_contract(item: dict, *, message_refs: dict | None = N
     return contract
 
 
-def validate_reference_design(result: dict, prepared: dict) -> dict:
-    return _validate_reference_design(result, prepared)
+def _reconcile_reference_primary_findings(value, prepared, devices, ports):
+    """Refresh only derived primary findings using the same actual wire/port rules."""
+    findings = value['unresolved']
+    for device_id, device in devices.items():
+        if device.get('kind') != 'SENSOR':
+            continue
+        origin = reference_primary_measurement_origin(device_id, devices, value['measurements'], prepared['catalog'],
+            project_id=prepared['project_id'], source_sha256=prepared['source_sha256'], request_sha256=prepared['request_sha256'])
+        if origin is None:
+            continue  # Do not silently remove an existing open finding.
+        matches = [row for row in value['communication']
+                   if row.get('producer_device_id') == device_id and row.get('value_origin_ref') == origin]
+        if matches:
+            for row in matches:
+                _validate_reference_wire(row['encoding'])
+                validate_reference_communication_endpoints(row, devices, ports)
+                validate_reference_communication_release(row)
+                validate_reference_primary_value_origin(row, devices, value['measurements'], value['commands'], prepared['catalog'],
+                    project_id=prepared['project_id'], source_sha256=prepared['source_sha256'], request_sha256=prepared['request_sha256'])
+            findings[:] = [row for row in findings if not (row.get('code') == 'REFERENCE_PRIMARY_MEASUREMENT_UNPLANNED'
+                                                            and row.get('target_ref') == device_id)]
+        elif not any(row.get('code') == 'REFERENCE_PRIMARY_MEASUREMENT_UNPLANNED' and row.get('target_ref') == device_id for row in findings):
+            findings.append({'code':'REFERENCE_PRIMARY_MEASUREMENT_UNPLANNED','target_ref':device_id,
+                'message':'Die ausgewählte primäre Messgröße benötigt eine eigene geprüfte Kommunikationsentscheidung.'})
 
 
-def validate_reference_design_profile(result: dict, prepared: dict, profile) -> dict:
+def reference_value_origin_review(prepared, proposal, decisions, review_sources, binding):
+    """Normalize explicit human choices; caller owns authenticated project transaction."""
+    import hashlib
+    from copy import deepcopy
+    from backend.nis.agent.context.limits import MAX_REQUIREMENT_LENGTH
+    if binding != prepared.get('value_origin_binding') or any(binding.get(key) != prepared.get(key) for key in ('project_id','source_sha256','request_sha256')):
+        raise ValueError('Herkunftsprüfung gehört nicht zur aktuellen Projekt- und Quellrevision.')
+    if not binding.get('design_id') or not isinstance(binding.get('revision'), int) or binding['revision'] < 1:
+        raise ValueError('Herkunftsprüfung benötigt einen aktuellen Referenzentwurf.')
+    if _reference_digest(proposal) != binding.get('proposal_sha256'):
+        raise ValueError('Herkunftsprüfung gehört zu einem anderen Referenzvorschlag.')
+    if not isinstance(review_sources, list) or not isinstance(decisions, list):
+        raise ValueError('Herkunftsprüfung benötigt strukturierte Auswahl und Belege.')
+    sources = deepcopy(prepared['reference_sources'])
+    new_sources = []
+    for raw in review_sources:
+        source = ReferenceSource.model_validate(raw)
+        if (source.role != 'USER_CLARIFICATION' or source.allowed_fields != ['communication']
+                or source.id in sources or not source.id.strip() or not source.name.strip()
+                or hashlib.sha256(source.text.encode('utf-8')).hexdigest() != source.source_sha256):
+            raise ValueError('Zusatzkanal benötigt eine eindeutige aktuelle Nutzerquelle für Kommunikation.')
+        sources[source.id] = source.model_dump(mode='json')
+        new_sources.append(source.model_dump(mode='json'))
+    if sum(len(row['text']) for row in new_sources) > MAX_REQUIREMENT_LENGTH:
+        raise ValueError('Die zusätzlichen Reviewquellen überschreiten die Quellenbegrenzung.')
+    value = ReferenceDesignProposal.model_validate(proposal).model_dump(mode='json')
+    devices = _reference_unique(value['devices'], 'id', 'Teilnehmer')
+    rows = _reference_unique(value['communication'], 'id', 'Kommunikation')
+    # Re-derive existing deterministic origins before any review receipt is
+    # hashed. The immutable input/proposal binding was checked above.
+    for row in rows.values():
+        if row.get('value_origin_ref') is None:
+            row['value_origin_ref'] = reference_unambiguous_existing_origin(row, devices, value['measurements'],
+                value['commands'], value['functional_dependencies'], prepared['catalog'],
+                project_id=binding['project_id'], source_sha256=binding['source_sha256'], request_sha256=binding['request_sha256'])
+    seen, entries, discarded = set(), [], set()
+    for decision in decisions:
+        if not isinstance(decision, dict) or set(decision) - {'communication_id','action','reference_source_id','source_quote'}:
+            raise ValueError('Ungültige Wertherkunftsentscheidung.')
+        identity, action = decision.get('communication_id'), decision.get('action')
+        if identity not in rows or identity in seen:
+            raise ValueError('Wertherkunft benötigt genau eine vorhandene Kommunikationsidentität.')
+        seen.add(identity)
+        row = rows[identity]
+        if action == 'DISCARD':
+            if (row.get('value_origin_ref') is not None or row.get('producer_fact_id') or row.get('consumer_fact_ids')
+                    or row.get('field_references', {}).get('communication')
+                    or row.get('role') == 'MEASUREMENT'
+                    or (row.get('role') is None and devices[row['producer_device_id']]['kind'] == 'SENSOR')
+                    or any(other.get('request_communication_id') == identity for other in value['communication'])):
+                raise ValueError('Belegte oder für andere Kommunikationswerte benötigte Nachricht darf nicht verworfen werden.')
+            if decision.get('reference_source_id') is not None or decision.get('source_quote') is not None:
+                raise ValueError('Verwerfen benötigt keine fremde Quellenentscheidung.')
+            discarded.add(identity)
+            entries.append({'communication_id':identity, 'action':action, 'row_sha256':_reference_digest(row)})
+            continue
+        if action == 'PRIMARY_MEASUREMENT':
+            if decision.get('reference_source_id') is not None or decision.get('source_quote') is not None:
+                raise ValueError('Primärmessung verwendet ihre bestehende Messentscheidung.')
+            origin = reference_primary_measurement_origin(row['producer_device_id'], devices, value['measurements'],
+                prepared['catalog'], project_id=binding['project_id'], source_sha256=binding['source_sha256'], request_sha256=binding['request_sha256'])
+            if origin is None:
+                raise ValueError('Für diesen Sender ist keine eindeutige Primärmessung vorhanden.')
+            old_role = row.get('role')
+            row['role'], row['value_origin_ref'] = 'MEASUREMENT', origin
+            validate_reference_primary_value_origin(row, devices, value['measurements'], value['commands'], prepared['catalog'],
+                project_id=binding['project_id'], source_sha256=binding['source_sha256'], request_sha256=binding['request_sha256'])
+            entries.append({'communication_id':identity, 'action':action, 'previous_role':old_role,
+                            'origin_ref':origin, 'row_sha256':_reference_digest(row)})
+            continue
+        if action != 'CONFIRM_ADDITIONAL':
+            raise ValueError('Unbekannte Wertherkunftsentscheidung.')
+        source = sources.get(decision.get('reference_source_id'))
+        quote = decision.get('source_quote')
+        if (not source or source.get('role') != 'USER_CLARIFICATION' or 'communication' not in source.get('allowed_fields', [])
+                or not isinstance(quote, str) or not quote.strip() or quote not in source['text']):
+            raise ValueError('Zusätzlicher Wertekanal benötigt ein wörtliches Zitat einer konkreten Nutzerklärung.')
+        identity_payload = {'binding':binding, 'communication_id':identity, 'producer_device_id':row['producer_device_id'],
+                            'source_port_id':row['source_port_id'], 'encoding_sha256':_reference_digest(row['encoding']),
+                            'role':row.get('role'), 'reference_source_id':source['id'],
+                            'reference_source_sha256':source['source_sha256'], 'source_quote':quote}
+        origin = 'review:' + _reference_digest(identity_payload)
+        row['value_origin_ref'] = origin
+        entries.append({'communication_id':identity, 'action':action, 'origin_ref':origin,
+                        'row_sha256':_reference_digest(row), 'identity_payload':identity_payload})
+    value['communication'] = [row for row in value['communication'] if row['id'] not in discarded]
+    value['unresolved'] = [row for row in value['unresolved'] if not (row.get('code') == 'REFERENCE_VALUE_ORIGIN_UNKNOWN' and row.get('target_ref') in seen)]
+    _reconcile_reference_primary_findings(value, prepared, devices, _reference_unique(value['ports'], 'id', 'Anschlüsse'))
+    receipt = {'binding':deepcopy(binding), 'review_sources':new_sources, 'entries':entries,
+               'accepted_proposal_sha256':_reference_digest(value)}
+    return value, receipt
+
+
+def _reference_value_origin_receipt_entries(prepared, proposal, receipt):
+    """Re-derive exact trusted record binding; never trust a naked origin label."""
+    import hashlib
+    if receipt is None:
+        return {}
+    binding = prepared.get('value_origin_binding')
+    if not isinstance(receipt, dict) or not isinstance(binding, dict) or receipt.get('binding') != binding:
+        raise ValueError('Wertherkunft ist nicht an den aktuellen Serverentwurf gebunden.')
+    if any(binding.get(key) != prepared.get(key) for key in ('project_id','source_sha256','request_sha256')):
+        raise ValueError('Wertherkunft gehört zu einem anderen Projekt oder einer anderen Quelle.')
+    if receipt.get('accepted_proposal_sha256') != _reference_digest(proposal):
+        raise ValueError('Referenzvorschlag wurde nach der Herkunftsprüfung verändert.')
+    sources = dict(prepared['reference_sources'])
+    for raw in receipt.get('review_sources', []):
+        source = ReferenceSource.model_validate(raw)
+        if (source.role != 'USER_CLARIFICATION' or source.allowed_fields != ['communication'] or source.id in sources
+                or hashlib.sha256(source.text.encode('utf-8')).hexdigest() != source.source_sha256):
+            raise ValueError('Zusätzliche Reviewquelle ist ungültig oder veraltet.')
+        sources[source.id] = source.model_dump(mode='json')
+    rows = _reference_unique(proposal['communication'], 'id', 'Kommunikation')
+    verified = {}
+    for entry in receipt.get('entries', []):
+        identity = entry.get('communication_id')
+        if identity in verified:
+            raise ValueError('Doppelte Wertherkunftsentscheidung.')
+        if entry.get('action') == 'DISCARD':
+            if identity in rows:
+                raise ValueError('Verworfene Kommunikation ist noch vorhanden.')
+            verified[identity] = entry
+            continue
+        row = rows.get(identity)
+        if not row or _reference_digest(row) != entry.get('row_sha256') or row.get('value_origin_ref') != entry.get('origin_ref'):
+            raise ValueError('Kommunikationswert wurde nach seiner Reviewentscheidung geändert.')
+        if entry.get('action') == 'CONFIRM_ADDITIONAL':
+            payload = entry.get('identity_payload') or {}
+            source = sources.get(payload.get('reference_source_id'))
+            if (payload.get('binding') != binding or payload.get('communication_id') != identity
+                    or payload.get('producer_device_id') != row['producer_device_id']
+                    or payload.get('source_port_id') != row['source_port_id']
+                    or payload.get('encoding_sha256') != _reference_digest(row['encoding'])
+                    or payload.get('role') != row.get('role')
+                    or not source or source.get('role') != 'USER_CLARIFICATION'
+                    or 'communication' not in source.get('allowed_fields', [])
+                    or payload.get('reference_source_sha256') != source['source_sha256']
+                    or not payload.get('source_quote') or payload['source_quote'] not in source['text']
+                    or row['value_origin_ref'] != 'review:' + _reference_digest(payload)):
+                raise ValueError('Zusätzliche Wertherkunft ist nicht an ihre ursprüngliche Nutzerprüfung gebunden.')
+        elif entry.get('action') != 'PRIMARY_MEASUREMENT':
+            raise ValueError('Unbekannte gespeicherte Wertherkunftsentscheidung.')
+        verified[identity] = entry
+    return verified
+
+
+def validate_reference_design(result: dict, prepared: dict, *, value_origin_review=None) -> dict:
+    return _validate_reference_design(result, prepared, value_origin_review=value_origin_review)
+
+
+def validate_reference_design_profile(result: dict, prepared: dict, profile, *, value_origin_review=None) -> dict:
     """Internal planner feedback only; final acceptance always validates all profiles."""
     if not isinstance(profile, (list, tuple)) or any(not isinstance(value, str) for value in profile):
         raise ValueError('Profilprüfung benötigt eine ursprüngliche Systemidentität.')
-    return _validate_reference_design(result, prepared, profile=tuple(profile))
+    return _validate_reference_design(result, prepared, profile=tuple(profile), value_origin_review=value_origin_review)
 
 
 def reference_inventory_source_names(prepared: dict, fact_id: str) -> list[str]:
@@ -2890,7 +3225,7 @@ def validate_reference_port_parameters(port: dict) -> tuple[list[dict], list[dic
     return findings, qualification_findings
 
 
-def _validate_reference_design(result: dict, prepared: dict, *, profile=None, inventory_only=False, partial_inventory=False) -> dict | list[dict]:
+def _validate_reference_design(result: dict, prepared: dict, *, profile=None, inventory_only=False, partial_inventory=False, value_origin_review=None) -> dict | list[dict]:
     """Stamp a detached review candidate; no approval, model writes or readiness."""
     from copy import deepcopy
     from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY
@@ -2923,6 +3258,9 @@ def _validate_reference_design(result: dict, prepared: dict, *, profile=None, in
                 if aliases.get(name, name.casefold()) in identities}
     value = ReferenceDesignProposal.model_validate(result).model_dump(mode='json')
     _reference_digest(value)  # Reject non-JSON or nonfinite nested data as well.
+    if value_origin_review is not None:
+        current['value_origin_binding'] = prepared.get('value_origin_binding')
+    verified_origins = _reference_value_origin_receipt_entries(current, value, value_origin_review)
     facts, sources = current['facts'], current['reference_sources']
     source_names = {key: reference_inventory_source_names(current, key)
                     for key, fact in facts.items() if fact['kind'] == 'INSTANCE'}
@@ -3163,15 +3501,25 @@ def _validate_reference_design(result: dict, prepared: dict, *, profile=None, in
             raise ValueError('Funktionaler Empfänger passt nicht zum bestätigten Referenzausführer.')
         validate_reference_communication_endpoints(item, devices, ports)
         validate_reference_communication_release(item)
-        if item['transmission_mode'] == 'ON_REQUEST' and item['request_source'] == 'bus_message':
-            request = next((row for row in value['communication'] if row['id'] == item['request_communication_id']), None)
-            if (request is None or request['id'] == item['id']
-                    or item['producer_device_id'] not in request['consumer_device_ids']
-                    or request['producer_device_id'] not in consumers):
-                raise ValueError('Busantwort benötigt die zugehörige tatsächliche Anfrage im selben Kommunikationsmodell.')
+        validate_reference_communication_request(item, value['communication'])
         _validate_reference_wire(item['encoding'])
         validate_reference_communication_binding(item, devices, value['measurements'], value['commands'], current['catalog'])
+        origin_review = verified_origins.get(item['id'])
+        # Only a single matching already-validated command/function definition
+        # can supply an absent origin; status and feedback never use this path.
+        if item.get('value_origin_ref') is None and value_origin_review is None:
+            item['value_origin_ref'] = reference_unambiguous_existing_origin(item, devices, value['measurements'], value['commands'],
+                value['functional_dependencies'], current['catalog'], project_id=current['project_id'],
+                source_sha256=current['source_sha256'], request_sha256=current['request_sha256'])
+        if origin_review and origin_review['action'] == 'CONFIRM_ADDITIONAL':
+            pass  # The exact trusted user/source/wire decision was revalidated above.
+        elif not validate_reference_value_origin(item, devices, value['measurements'], value['commands'], value['functional_dependencies'], current['catalog'],
+                project_id=current['project_id'], source_sha256=current['source_sha256'], request_sha256=current['request_sha256']):
+            if not any(row.get('code') == 'REFERENCE_VALUE_ORIGIN_UNKNOWN' and row.get('target_ref') == item['id'] for row in findings):
+                findings.append({'code':'REFERENCE_VALUE_ORIGIN_UNKNOWN','target_ref':item['id'],
+                    'message':'Wertherkunft dieses Kommunikationswerts benötigt eine konkrete Prüfung.'})
         stamp(item, ['communication'], item['id'], producer['source_fact_ids'])
+    _reconcile_reference_primary_findings(value, current, devices, ports)
     for item in value['functional_dependencies']:
         validate_reference_function_dependency(item, functions, devices, facts)
         stamp(item, ['communication'], item['id'], [item['producer_fact_id'], *item['consumer_fact_ids']])

@@ -16,7 +16,23 @@ from backend.tests.test_reference_design import fixture_request, fixture_design
 def marker(record):
     return drafts.REFERENCE_DESIGN_MARKER + json.dumps({key: record[key] for key in (
         'schema_version', 'design_id', 'revision', 'request_sha256', 'source_sha256',
-        'status', 'proposal', 'fact_id_map', 'decision_evidence', 'protected_fields')}, ensure_ascii=False)
+        'status', 'proposal', 'fact_id_map', 'decision_evidence', 'protected_fields', 'value_origin_review')}, ensure_ascii=False)
+
+
+def reviewable_source_fixture(prepared):
+    """Explicit positive scenario: primary temperature and cyclic owned actuator command.
+
+    This revision/isolation fixture does not test a bus request exchange or an
+    invented feedback channel. Those have their own positive/negative tests.
+    """
+    from backend.tests.test_reference_reasoner import complete_design
+    value = complete_design(prepared)
+    value['communication'] = [row for row in value['communication'] if row['role'] in {'MEASUREMENT','COMMAND'}]
+    for row in value['communication']:
+        if row['role']=='COMMAND':
+            row.update(transmission_mode='CYCLIC',request_source=None,request_communication_id=None,
+                       min_interval_ms=None,response_processing_ms=None)
+    return value
 
 
 @pytest.fixture(params=['EXAMPLE_PROJECT', 'REAL_PROJECT'])
@@ -25,7 +41,7 @@ def reference(monkeypatch, request):
     calls = []
     async def unit_inference(_self, prepared):
         calls.append(prepared['request_sha256'])
-        return intake.validate_reference_design(fixture_design(prepared), prepared)
+        return intake.validate_reference_design(reviewable_source_fixture(prepared), prepared)
     monkeypatch.setattr(LocalEngineeringReasoner, 'plan_reference_design', unit_inference)
     authority = ToolAuthority('reference-draft-' + uuid4().hex, 'local-human')
     request = {**fixture_request(), 'mode': mode, 'source_request_id': uuid4().hex}
@@ -226,8 +242,8 @@ def test_accepted_plan_cannot_bypass_new_validation_findings(reference, monkeypa
     accepted = run(authority, drafts.accept_reference_design,
                    {key: record[key] for key in ('design_id', 'revision', 'request_sha256')}).data
     original = intake.validate_reference_design
-    def newly_required(proposal, prepared):
-        checked = original(proposal, prepared)
+    def newly_required(proposal, prepared, **kwargs):
+        checked = original(proposal, prepared, **kwargs)
         checked['proposal']['unresolved'].append({'code': 'NEW_REQUIRED_CONFIGURATION',
             'target_ref': 'PC', 'message': 'New mandatory configuration remains unresolved'})
         return checked

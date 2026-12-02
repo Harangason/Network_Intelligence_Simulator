@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.2 – 2026-12-02
+
+- Primärmessungen behalten ihre bestätigte Messgröße, ihren Sender und ihre eigene Nachrichtenidentität. Zusätzliche Nachrichten verwenden getrennte technische Schlüssel; doppelte Identitäten überschreiben keine vorhandenen Werte.
+- Empfänger und Anschlüsse werden aus dem tatsächlich vorhandenen Geräteplan gewählt. Anfragebezüge bleiben bei mehreren Planungsseiten erhalten und werden vor einer vollständigen Übernahme geprüft.
+- Die Herkunft zusätzlicher Daten lässt sich mit verständlichen Formularen ausdrücklich prüfen. Entscheidungen bleiben an Projekt, Quelle und Entwurfsrevision gebunden und werden über die bestehenden Review- und Speicherwege übernommen.
+- Gespeicherte ältere Entwürfe bleiben lesbar. Fehlende Herkunftsbelege bleiben sichtbar; eine unveränderte Anzeige erteilt keine neue Freigabe und startet keine Analyse.
+
 ## 1.2.1 – 2026-12-01
 
 - Quellenmengen verwenden auch bei getrennt geschriebenen Gerätenamen und zusammengesetzten Gatewaynamen denselben neutralen Katalog. Zusätzliche Rechenknoten bleiben erhalten; ausdrücklich enthaltene Mengen bleiben zur Klärung offen.

@@ -172,9 +172,13 @@ def _structured_tool_payload(payload):
 
 
 def _reference_fresh_inventory_id(prepared, kind, available, existing_ids):
+    return _reference_fresh_choice_id(kind, [prepared['fact_id_map'][key] for key in available], existing_ids)
+
+
+def _reference_fresh_choice_id(kind, source_identities, existing_ids):
     """Allocate mechanical native-choice identity, never hardware semantics."""
     import hashlib
-    seed = json.dumps([kind, sorted(prepared['fact_id_map'][key] for key in available),
+    seed = json.dumps([kind, sorted(source_identities),
                        sorted(existing_ids)], ensure_ascii=False, separators=(',', ':'))
     base = 'derived-' + hashlib.sha256(seed.encode('utf8')).hexdigest()[:24]
     candidate, suffix = base, 0
@@ -278,17 +282,119 @@ def _reference_communication_choice_schema(definition):
     return {'anyOf': alternatives}
 
 
-def _reference_expand_communication_page(decoded):
-    """Decode bounded native array; preserve each authored ID and value."""
+def _reference_primary_slot_bindings(prepared, current, producer_ids):
+    """Select only missing existing sensor measurement identities; never assign ports."""
+    from backend.nis.agent.orchestration.project_intake import reference_primary_measurement_origin
+    devices = {row['id']: row for row in current['devices']}
+    if len(devices) != len(current['devices']) or len(set(producer_ids)) != len(producer_ids):
+        raise ValueError('Primärmessauswahl benötigt eindeutige Teilnehmer.')
+    selected = {}
+    for identity in producer_ids:
+        device = devices.get(identity)
+        if device is None:
+            raise ValueError('Primärmessauswahl enthält unbekannten Sender.')
+        if device['kind'] != 'SENSOR':
+            continue
+        origin = reference_primary_measurement_origin(identity, devices, current['measurements'], prepared['catalog'],
+            project_id=prepared['project_id'], source_sha256=prepared['source_sha256'], request_sha256=prepared['request_sha256'])
+        if origin is None or any(row.get('producer_device_id') == identity and row.get('value_origin_ref') == origin for row in current['communication']):
+            continue
+        if not any(row.get('device_id') == identity for row in current['ports']):
+            continue  # Final validation retains a concrete unresolved primary finding.
+        selected[identity] = origin
+    return selected
+
+
+def _reference_communication_slot_ids(prepared, current, producer_ids, page, primary_slots, all_primary_slots=None):
+    """Reserve confirmed primary identities; retain free explicit forward-reference IDs."""
+    from backend.nis.agent.orchestration.project_intake import _reference_unique
+    _reference_unique(current['communication'], 'id', 'Kommunikation')
+    if (type(page) is not int or page < 0 or len(set(producer_ids)) != len(producer_ids)
+            or not set(primary_slots) <= set(producer_ids)
+            or len(primary_slots) > _REFERENCE_COMMUNICATION_PAGE_LIMIT):
+        raise ValueError('Kommunikationsplätze benötigen eine eindeutige aktuelle Senderauswahl und Seite.')
+    used = {row['id'] for row in current['communication']}
+    seed = [prepared['source_sha256'], prepared['request_sha256'], str(page), *producer_ids]
+    all_primary = {identity:_reference_fresh_choice_id('communication-primary',
+        [prepared['source_sha256'],prepared['request_sha256'],identity,origin], ())
+        for identity,origin in (all_primary_slots if all_primary_slots is not None else primary_slots).items()}
+    if not set(primary_slots) <= set(all_primary) or len(set(all_primary.values())) != len(all_primary):
+        raise ValueError('Primärmessidentitäten sind widersprüchlich.')
+    primary = {identity:all_primary[identity] for identity in primary_slots}
+    if set(primary.values()) & used:
+        raise ValueError('Eine neue Primärmessung kollidiert mit einer vorhandenen Nachricht.')
+    used.update(all_primary.values())
+    occupied = sorted(used)
+    additional = []
+    for index in range(_REFERENCE_COMMUNICATION_PAGE_LIMIT - len(primary)):
+        fresh = _reference_fresh_choice_id('communication-additional', [*seed, str(index)], used)
+        additional.append(fresh)
+        used.add(fresh)
+    return {'primary':primary, 'all_primary':all_primary, 'occupied':occupied, 'additional':additional}
+
+
+def _reference_additional_communication_id(key):
+    """Encode a private native key, never rename an authored canonical message."""
+    import re
+    if not isinstance(key, str) or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,193}', key) is None:
+        raise ValueError('Zusatznachrichten benötigen einen eindeutigen technischen Schlüssel mit höchstens 194 Zeichen.')
+    return 'extra:' + key
+
+
+def _reference_expand_communication_page(decoded, primary_slots=None, communication_ids=None):
+    """Decode private reserved slots; retain each independently authored value."""
     if decoded.get('communication', []) != []:
         raise ValueError('Kommunikationsseiten liefern ausschließlich communication_choices; communication bleibt leer.')
     choices = decoded.pop('communication_choices', None)
+    if communication_ids is not None:
+        if choices != []:
+            raise ValueError('Bei reservierten Nachrichtenplätzen bleibt communication_choices leer.')
+        primary_ids = communication_ids['primary']
+        additional_ids = communication_ids['additional']
+        all_ids = [*primary_ids.values(), *additional_ids]
+        if (set(primary_ids) != set(primary_slots or {}) or len(all_ids) != len(set(all_ids))
+                or len(all_ids) != _REFERENCE_COMMUNICATION_PAGE_LIMIT):
+            raise ValueError('Reservierte Nachrichtenidentitäten sind widersprüchlich.')
+        values = decoded.pop('communication_by_id', None)
+        if (not isinstance(values, dict) or len(values) > len(additional_ids)
+                or {_reference_additional_communication_id(key) for key in values} & set(communication_ids['occupied'])):
+            raise ValueError('Zusatznachrichten benötigen eindeutige neue Identitäten innerhalb der Seitengrenze.')
+        if any(value is not None and (not isinstance(value, dict) or 'id' in value) for value in values.values()):
+            raise ValueError('Zusatznachrichten dürfen keine eigene Nachrichtenidentität vorgeben.')
+        choices = [{**value, 'id':_reference_additional_communication_id(key)} for key, value in values.items() if value is not None]
+        unused = {_reference_additional_communication_id(key) for key,value in values.items() if value is None}
+        if any(row.get('request_communication_id') in unused for row in choices):
+            raise ValueError('Eine Busantwort darf keinen ausdrücklich ungenutzten Anfrageplatz referenzieren.')
+    elif 'communication_by_id' in decoded:
+        raise ValueError('Nicht angeforderte reservierte Nachrichtenplätze sind nicht zulässig.')
     complete = decoded.pop('communication_complete', None)
     if not isinstance(choices, list) or len(choices) > _REFERENCE_COMMUNICATION_PAGE_LIMIT:
         raise ValueError('Kommunikationsseite benötigt ein Array mit höchstens vier Nachrichten.')
     if type(complete) is not bool:
         raise ValueError('Kommunikationsseite benötigt eine ausdrückliche communication_complete-Entscheidung.')
-    rows = choices
+    expected = primary_slots or {}
+    slots = decoded.pop('primary_measurement_slots', None)
+    if expected:
+        if not isinstance(slots, dict) or set(slots) != set(expected):
+            raise ValueError('Für jede ausgewählte Primärmessung ist genau ein eigener Slot erforderlich.')
+        if any(not isinstance(value, dict) or set(value) & ({'producer_device_id','role','value_origin_ref','id'} if communication_ids is not None else {'producer_device_id','role','value_origin_ref'}) for value in slots.values()):
+            raise ValueError('Primärslots dürfen Sender, Rolle und Herkunft nicht ersetzen.')
+        rows = [{**value, **({'id':communication_ids['primary'][identity]} if communication_ids is not None else {}), 'producer_device_id': identity, 'role':'MEASUREMENT', 'value_origin_ref':expected[identity]}
+                for identity, value in slots.items()] + choices
+    else:
+        if slots not in (None, {}):
+            raise ValueError('Nicht angeforderte Primärslots sind nicht zulässig.')
+        rows = choices
+    if len(rows) > _REFERENCE_COMMUNICATION_PAGE_LIMIT:
+        raise ValueError('Primärslots und Zusatznachrichten überschreiten gemeinsam die Seitengrenze.')
+    if communication_ids is not None:
+        for row in rows:
+            if row.get('transmission_mode') == 'ON_REQUEST' and row.get('request_source') == 'bus_message':
+                reference = row.get('request_communication_id')
+                if reference not in communication_ids['occupied']:
+                    if not isinstance(reference,str) or not reference.startswith('extra:'):
+                        raise ValueError('Eine neue Busanfrage benötigt eine bekannte ID oder extra:<Zusatzschlüssel>.')
+                    _reference_additional_communication_id(reference[6:])
     if not complete and not rows:
         raise ValueError('Kommunikationsfortsetzung ohne neue Nachricht ist kein Fortschritt; offene Entscheidungen in unresolved benennen.')
     decoded['communication'] = rows
@@ -321,7 +427,7 @@ def _reference_communication_identity_correction(known, proposed, producer_ids, 
             'Keine vorhandene Nachricht erneut ausgeben, ändern, umbenennen oder unter neuer ID kopieren. '
             'Bearbeite ausschließlich noch tatsächlich fehlende neue Nachrichten der ausgewählten Sender. '
             'Wenn deren fachlicher Bedarf mit den vorhandenen Nachrichten vollständig gedeckt ist, '
-            'liefere communication_choices=[] und communication_complete=true. '
+            'lasse sämtliche communication_by_id-Zusatzplätze null und setze communication_complete=true. '
             'Andernfalls nur tatsächlich neue Nachrichten mit bisher unbenutzten IDs liefern; '
             'weitere notwendige Seiten mit communication_complete=false offenhalten. '
             'Echte fehlende Fachentscheidungen bleiben unresolved; complete ist keine Freigabe. '
@@ -330,7 +436,116 @@ def _reference_communication_identity_correction(known, proposed, producer_ids, 
     }
 
 
-def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=(), port_intent=False, port_groups=False, device_ids=(), producer_ids=(), inventory_target=None, derivation_fact_ids=None, existing_devices=(), owner_ids=(), existing_ports=None, existing_functions=None):
+def _reference_bound_communication_schema(release_schema, wire_schema, context, producer_ids, catalog, prepared=None, communication_state=None):
+    """Bind only selected producers, owned ports and the existing measurement predicate."""
+    from copy import deepcopy
+    from typing import get_args, get_origin, Literal
+    from backend.nis.agent.orchestration.project_intake import ReferenceCommunication
+    role_annotation = ReferenceCommunication.model_fields['role'].annotation
+    role_literal = next((part for part in get_args(role_annotation) if get_origin(part) is Literal), None)
+    if role_literal is None:
+        raise ValueError('Kanonischer Kommunikationsrollenvertrag ist nicht verfügbar.')
+    general_roles = [role for role in get_args(role_literal) if role != 'MEASUREMENT']
+    if not producer_ids or len(producer_ids) != len(set(producer_ids)) or set(context) != set(producer_ids):
+        raise ValueError('Kommunikationsschema benötigt die exakte vorhandene Senderauswahl.')
+    alternatives = []
+    aliases = catalog.get('name_aliases', {})
+    def name_identity(name):
+        return aliases.get(name, name.casefold())
+    for producer_id in producer_ids:
+        view = context[producer_id]
+        producer = view['producer_device']
+        if producer.get('id') != producer_id:
+            raise ValueError('Kommunikationsschema benötigt unveränderte Senderidentität.')
+        ports = view['producer_actual_ports']
+        port_ids = [port.get('id') for port in ports]
+        if any(not isinstance(key, str) or not key for key in port_ids) or len(set(port_ids)) != len(port_ids) or any(port.get('device_id') != producer_id for port in ports):
+            raise ValueError('Kommunikationsschema benötigt eindeutige sendereigene Anschlüsse.')
+        if not port_ids:
+            continue  # Empty page and unresolved remain possible; never invent a port.
+        choice = view.get('actual_sensor_measurement_choice')
+        measurement_id = choice.get('measurement_id') if choice is not None else None
+        if choice is not None and choice.get('device_id') != producer_id:
+            raise ValueError('Messauswahl gehört nicht zum gewählten Sender.')
+        if measurement_id is None:
+            measurement_id = next((value for name, value in catalog.get('confirmed_measurements', {}).items()
+                                   if name_identity(name) == name_identity(producer['name'])), None)
+        profiles = [row for row in catalog['measurements'] if row['id'] == measurement_id]
+        if len(profiles) > 1:
+            raise ValueError('Messprofilidentität ist nicht eindeutig.')
+        profile = profiles[0] if profiles else None
+        for original in release_schema['anyOf']:
+            base = deepcopy(original)
+            base['properties']['producer_device_id'] = {'type': 'string', 'enum': [producer_id]}
+            base['properties']['source_port_id'] = {'type': 'string', 'enum': port_ids}
+            if communication_state is not None:
+                # Enumerate identities only, never choose a peer or infer a link.
+                peers = [row['id'] for row in communication_state['devices']
+                         if row['kind'] in {'CONTROLLER','GATEWAY','SENSOR','ACTUATOR'} and row['id'] != producer_id]
+                peer_ports = [row['id'] for row in communication_state['ports'] if row['device_id'] in peers]
+                base['properties']['consumer_device_ids']['items'] = {'type':'string','enum':peers}
+                base['properties']['consumer_port_ids']['items'] = {'type':'string','enum':peer_ports}
+            sensor = producer['kind'] == 'SENSOR'
+            general = deepcopy(base)
+            general['properties']['role'] = {'enum': general_roles + ([] if sensor else [None])}
+            if prepared is not None:
+                general['properties']['value_origin_ref'] = {'type': 'null'}
+                general['required'] = list(dict.fromkeys([*general.get('required', []), 'value_origin_ref']))
+            if sensor:
+                general['required'] = list(dict.fromkeys([*general.get('required', []), 'role']))
+            alternatives.append(general)
+            if prepared is not None and communication_state is not None:
+                from backend.nis.agent.orchestration.project_intake import reference_existing_nonmeasurement_origins
+                options = reference_existing_nonmeasurement_origins(producer_id,
+                    {row['id']: row for row in communication_state['devices']}, communication_state['commands'],
+                    communication_state['functional_dependencies'], catalog, project_id=prepared['project_id'],
+                    source_sha256=prepared['source_sha256'], request_sha256=prepared['request_sha256'])
+                for option_kind in ('COMMAND', 'FUNCTION_OUTPUT'):
+                    option_ids = [identity for identity, option in options.items() if option['kind'] == option_kind]
+                    if not option_ids:
+                        continue
+                    authored = deepcopy(base)
+                    authored['properties']['role'] = {'enum':[option_kind]}
+                    authored['properties']['value_origin_ref'] = {'type':'string','enum':option_ids}
+                    authored['required'] = list(dict.fromkeys([*authored.get('required', []), 'role','value_origin_ref']))
+                    alternatives.append(authored)
+            if not sensor or profile is None:
+                continue
+            # Identical unit, semantic kind and optional size checks as the final
+            # validator. Preserve every other authored wire field and option.
+            semantic_types = ([profile['semanticType']] if 'semanticType' in profile else
+                              ['STATE', 'ENUM', 'BOOLEAN', 'FLAG'] if profile['unit'] in {'code', 'state'} else ['NUMERIC'])
+            wires = []
+            for wire in wire_schema['anyOf']:
+                allowed = wire['properties']['semantic']['properties']['semantic_type']['enum']
+                intersection = [item for item in allowed if item in semantic_types]
+                if not intersection:
+                    continue
+                wire = deepcopy(wire)
+                wire['properties']['unit'] = {'type': 'string', 'enum': [profile['unit']]}
+                wire['properties']['semantic']['properties']['semantic_type']['enum'] = intersection
+                if 'payloadBytes' in profile:
+                    bits = profile['payloadBytes'] * 8
+                    wire['properties']['length_bits'] = {'type': 'integer', 'enum': [bits]}
+                wires.append(wire)
+            if wires:
+                measurement = deepcopy(base)
+                measurement['properties']['role'] = {'enum': ['MEASUREMENT', None]}
+                measurement['properties']['encoding'] = {'anyOf': wires}
+                if prepared is not None:
+                    from backend.nis.agent.orchestration.project_intake import reference_primary_measurement_origin
+                    choices = [choice] if choice is not None else []
+                    origin = reference_primary_measurement_origin(producer_id, {producer_id: producer}, choices, catalog,
+                        project_id=prepared['project_id'], source_sha256=prepared['source_sha256'], request_sha256=prepared['request_sha256'])
+                    if origin is None:
+                        continue
+                    measurement['properties']['value_origin_ref'] = {'type': 'string', 'enum': [origin]}
+                    measurement['required'] = list(dict.fromkeys([*measurement.get('required', []), 'value_origin_ref']))
+                alternatives.append(measurement)
+    return {'anyOf': alternatives} if alternatives else {'type': 'object'}
+
+
+def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=(), port_intent=False, port_groups=False, device_ids=(), producer_ids=(), inventory_target=None, derivation_fact_ids=None, existing_devices=(), owner_ids=(), existing_ports=None, existing_functions=None, communication_context=None, communication_state=None, primary_slots=None, communication_ids=None):
     """Narrow the native decoder, without changing public proposal validation."""
     if inventory_target and inventory_target.get('proposed_names'):
         from backend.nis.agent.orchestration.project_intake import reference_inventory_source_names
@@ -451,12 +666,93 @@ def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=
         producer['enum'] = list(producer_ids)
         communication['properties'] = {'producer_device_id': producer, **properties}
         schema['$defs']['NisCommunicationPageItem'] = _reference_communication_choice_schema(communication)
+        if communication_context is not None:
+            schema['$defs']['NisCommunicationPageItem'] = _reference_bound_communication_schema(
+                schema['$defs']['NisCommunicationPageItem'], schema['$defs']['ReferenceWireDefinition'],
+                communication_context, producer_ids, prepared['catalog'], prepared, communication_state)
+        if primary_slots:
+            from copy import deepcopy
+            variants = schema['$defs']['NisCommunicationPageItem'].get('anyOf', [])
+            slots = {}
+            for identity, origin in primary_slots.items():
+                slot_variants = []
+                for variant in variants:
+                    props = variant['properties']
+                    if (props.get('producer_device_id', {}).get('enum') != [identity]
+                            or origin not in props.get('value_origin_ref', {}).get('enum', [])
+                            or 'MEASUREMENT' not in props.get('role', {}).get('enum', [])):
+                        continue
+                    item_copy = deepcopy(variant)
+                    for key in ('producer_device_id','role','value_origin_ref'):
+                        item_copy['properties'].pop(key, None)
+                    item_copy['required'] = [key for key in item_copy.get('required', []) if key not in {'producer_device_id','role','value_origin_ref'}]
+                    item_copy['additionalProperties'] = False
+                    slot_variants.append(item_copy)
+                if not slot_variants:
+                    raise ValueError('Die belegte Primärmessung besitzt kein zulässiges privates Slotformat.')
+                selected_view = (communication_context or {}).get(identity, {})
+                measurement = selected_view.get('actual_sensor_measurement_choice') or {}
+                profile = selected_view.get('actual_sensor_measurement_profile') or {}
+                description = ('Primäre Messquelle für ' + str(selected_view.get('producer_device', {}).get('name', identity))
+                    + ': ' + str(measurement.get('measurement_id', 'bestätigte Messgröße'))
+                    + '; Einheit ' + str(profile.get('unit', 'siehe bestätigtes Messprofil'))
+                    + '. Sensor und Messherkunft bleiben unverändert; nur eigene Ports verwenden.')
+                slots[identity] = {'description':description, 'anyOf':slot_variants}
+            schema['properties']['primary_measurement_slots'] = {'type':'object','properties':slots,
+                'required':list(primary_slots),'additionalProperties':False}
+            schema.setdefault('required', []).append('primary_measurement_slots')
+            # Primary slots already carry these exact obligations; the ordinary
+            # choice list cannot duplicate them as free role/identity rows.
+            schema['$defs']['NisCommunicationPageItem']['anyOf'] = [variant for variant in variants
+                if not any(variant['properties'].get('producer_device_id', {}).get('enum') == [identity]
+                    and origin in variant['properties'].get('value_origin_ref', {}).get('enum', [])
+                    for identity, origin in primary_slots.items())]
         schema['properties']['communication_choices'] = {'type': 'array',
             'items': {'$ref': '#/$defs/NisCommunicationPageItem'}, 'minItems': 0,
-            'maxItems': _REFERENCE_COMMUNICATION_PAGE_LIMIT}
+            'maxItems': (max(0, _REFERENCE_COMMUNICATION_PAGE_LIMIT - len(primary_slots or {})) if communication_context is None
+                         or 'anyOf' in schema['$defs']['NisCommunicationPageItem'] else 0)}
         schema['properties']['communication_complete'] = {'type': 'boolean'}
         schema.setdefault('required', []).extend(['communication_choices', 'communication_complete'])
         schema['properties']['communication'].update(minItems=0, maxItems=0)
+        if communication_ids is not None:
+            # IDs are allocated before decoding, as for inventory and port choices.
+            # The model authors values, not identities; distinct rows stay distinct.
+            primary_ids = communication_ids['primary']
+            if set(primary_ids) != set(primary_slots or {}):
+                raise ValueError('Primärmessplätze passen nicht zu ihren reservierten Identitäten.')
+            for entry in schema['properties'].get('primary_measurement_slots', {}).get('properties', {}).values():
+                for variant in entry['anyOf']:
+                    variant['properties'].pop('id', None)
+                    variant['required'] = [key for key in variant['required'] if key != 'id']
+            choice = deepcopy(schema['$defs']['NisCommunicationPageItem'])
+            variants = choice.get('anyOf', [])
+            for variant in variants:
+                variant['properties'].pop('id', None)
+                variant['required'] = [key for key in variant['required'] if key != 'id']
+                variant['additionalProperties'] = False
+            schema['$defs']['NisCommunicationPageItem'] = choice
+            optional = {'anyOf':[{'$ref':'#/$defs/NisCommunicationPageItem'}, {'type':'null'}]} if variants else {'type':'null'}
+            ids = communication_ids['additional']
+            schema['properties']['communication_by_id'] = {'type':'object',
+                'additionalProperties':optional, 'maxProperties':len(ids),
+                'description':'Private Zusatzschlüssel; NIS erzeugt daraus die Nachrichten-ID extra:<Schlüssel>. Kein id-Feld vorgeben.',
+                'propertyNames':{'type':'string','minLength':1,'maxLength':194,
+                                 'pattern':r'^[A-Za-z0-9][A-Za-z0-9_.:-]{0,193}$'}}
+            known_ids = [row['id'] for row in (communication_state or {}).get('communication', [])]
+            known_ids.extend(communication_ids['all_primary'].values())
+            request_id = {'anyOf':[
+                *([{'type':'string','enum':list(dict.fromkeys(known_ids))}] if known_ids else []),
+                {'type':'string','pattern':r'^extra:[A-Za-z0-9][A-Za-z0-9_.:-]{0,193}$'}]}
+            all_variants = [*variants, *[variant
+                for entry in schema['properties'].get('primary_measurement_slots',{}).get('properties',{}).values()
+                for variant in entry['anyOf']]]
+            for variant in all_variants:
+                properties=variant['properties']
+                if (properties['transmission_mode'].get('enum') == ['ON_REQUEST']
+                        and properties.get('request_source',{}).get('enum') == ['bus_message']):
+                    properties['request_communication_id']=deepcopy(request_id)
+            schema['properties']['communication_choices'].update(minItems=0, maxItems=0)
+            schema['required'].append('communication_by_id')
     if port_groups:
         # Selected participants express genuine gaps via nullable decisions, never unrelated global findings.
         schema['properties']['unresolved']['maxItems'] = 0
@@ -1876,6 +2172,8 @@ def _reference_context_messages(history, previous, current, system, maximum, *, 
                         current['registered_catalogs']['source_technologies'])
         if 'nis_current_selection' in packed and 'planning_phase_contract' in current:
             packed['nis_current_selection']['planning_phase_contract'] = deepcopy(current['planning_phase_contract'])
+        if 'nis_current_selection' in packed and current.get('communication_identity_slots') is not None:
+            packed['nis_current_selection']['communication_identity_slots'] = deepcopy(current['communication_identity_slots'])
         return json.dumps(packed, ensure_ascii=False, separators=(',', ':'))
 
     full = [{'role': 'system', 'content': system + protocol},
@@ -2875,11 +3173,11 @@ class LocalEngineeringReasoner:
                               + ('selected_owner_context zeigt nur die unveränderten ausgewählten offenen Geräte und vorhandene Controller/Gateways des aktuellen Profils samt ihren tatsächlichen Funktionen. Diese Lesesicht trifft keine Zuordnung. Für jede ausgewählte offene Sensor-/Aktor-ID owner_decisions explizit liefern. Bestehende bestätigte Zuordnungen sind bindend. Fehlende Owner dürfen anhand vollständiger Quelle, Funktionen und Hardware als begründete prüfbare Engineering-Vorschläge mit vorhandener Controller-/Gateway-ID desselben Profils vorgeschlagen werden, auch ohne wörtlich bestätigte Ownerzuordnung; dies bleibt eine Annahme bis zur regulären Prüfung und ist kein Originalbeleg. Bei tatsächlich unklarer oder fachlich nicht entscheidbarer Zuordnung owner_device_id null mit konkreter Begründung; dies bleibt eine offene Klärung. Keinen Owner allein wegen eines einzigen Controllers automatisch wählen, kein GLOBAL, keine Geräteidentität ändern. ' if owner_ids else '')
                               + ('Inventarstufen liefern inventory_choices und inventory_complete; devices und alle anderen Modelllisten bleiben leer, echte Rückfragen bleiben in unresolved zulässig. inventory_choices enthält gemeinsam neue Geräte ODER Bindungen an vorhandene Geräte. existing_inventory_for_this_stage verweist per JSON-Pointer auf current_candidate.devices mit dem vollständigen aktuellen Bestand einschließlich vorhandener Sensoren und Aktoren. Diese bleiben auch bei anderen Quellenbefunden physisch vorhanden; niemals unter NEW erneut definieren. Bereits vollständig gebundene Teilnehmer nicht wiederholen. Die Hardwareentscheidung knapp begründen. inventory_complete bewertet ausschließlich den Bedarf der aktuell ausgewählten Quellenbefunde; spätere Hardware-, IO-, Funktions- oder Kommunikationsstufen machen diese Auswahl nicht unvollständig. Diese späteren Stufen werden unabhängig vollständig ausgeführt und sind keine offenen Fachentscheidungen in unresolved. ' if inventory_stage else '')
                               + ('selected_communication_context zeigt unveränderte Daten der ausgewählten Sender und ihre vorhandenen Ports, Owner-Vorschläge, Messgrößen, eingehenden Aktorbefehle und bisherigen Nachrichten. Es ist keine automatische Empfängerwahl. Ein Aktoreingangsbefehl ist keine ausgehende Rückmeldung; bestehende Nachrichten nicht umbenennen oder mit anderen Teilnehmern wiederholen. Fehlende Angaben bleiben offen. ' if producer_ids else '')
-                              + ('Kommunikation über das communication_choices-Array mit höchstens vier Nachrichten liefern, communication bleibt []. '
+                              + ('Die verpflichtenden primary_measurement_slots je Sender vollständig ausfüllen; Sender, Rolle, Messherkunft und Primär-ID bleiben NIS-gebunden. all_primary enthält auch die Primär-IDs späterer Sender. In Primärslots und Zusatzwerten kein id-Feld vorgeben. Zusatzschlüssel in communication_by_id sind private Schlüssel, keine kanonischen IDs: 1–194 ASCII-Buchstaben/Ziffern sowie _ . : -; NIS erzeugt daraus die Nachrichten-ID extra:<Schlüssel>. Zusätzliche tatsächlich verschiedene Nachrichten brauchen verschiedene Schlüssel. Primärwerte nicht als zusätzliche Rückmeldung kopieren; unbelegte Zusatzwerte bleiben prüfpflichtig. Eigenen tatsächlichen Port, Empfänger, Wire- und Releaseangaben fachlich entscheiden. Für request_communication_id die tatsächliche bekannte ID, all_primary-ID oder extra:<Schlüssel> der tatsächlichen Zusatzanfrage verwenden. pending_additional_requests zeigt offene Vorwärtsschlüssel; die tatsächlich erforderliche Anfrage im passenden Senderabschnitt unter genau diesem Zusatzschlüssel ausarbeiten. Keine bestehende Nachricht wiederholen. Leere Zusatzwahl als {}; communication_choices und communication bleiben []. Vorwärtsbezüge bleiben bis zur Gesamtprüfung unbestätigt. '
                                  'Nur tatsächlich erforderliche neue Nachrichten liefern; keine bestehende Nachricht wiederholen und keine ID ändern. '
                                  'communication_complete gilt ausschließlich für die ausgewählten Sender. Wenn weitere Nachrichten fehlen, '
                                  'false setzen; NIS fragt die nächste Seite mit sämtlichen bereits angenommenen Nachrichten und unveränderten Quellen ab. '
-                                 'Ein leeres Array ist bei vollständiger Auswahl zulässig. Eine Fortsetzung benötigt mindestens eine neue Nachricht. '
+                                 'Bei vollständiger Auswahl dürfen alle Zusatzplätze null bleiben. Eine Fortsetzung benötigt mindestens eine neue Nachricht. '
                                  'Fehlende echte Entscheidungen weiter unresolved benennen; complete ist keine fachliche Freigabe. '
                                  'CYCLIC benötigt einen positiven Zyklus und keinen Ereignisauslöser; EVENT und MIXED benötigen '
                                  'einen Auslöser und positiven Mindestabstand; MIXED zusätzlich einen Zyklus. ON_REQUEST benötigt '
@@ -2954,6 +3252,23 @@ class LocalEngineeringReasoner:
                               + ('Prüfe jetzt die physische Hardware für die ausdrücklich angeforderten FUNCTION-/REQUIREMENT-FactIDs. Vollständige Quelle und sämtliche Nachbarfunktionen bleiben Konsistenzkontext; weitere Quellenbefunde werden in eigenen Hardwarestufen bearbeitet. Sensoren und Aktoren sind echte Teilnehmer, keine bloßen Werte im Controller. Vorhandene Geräte wiederverwenden oder fehlende Messquellen, Verarbeitung, Verbraucher und Aktoren ergänzen; unabhängige Messgrößen und Stellwirkungen berücksichtigen. Ports/Messgrößen/Befehle/Funktionen/Kommunikation folgen erst nach ALLEN Hardwarestufen und erzeugen KEINE Geräte mehr. Notwendige Peripherie dieses Quellenbereichs niemals in spätere IO-Schritte verschieben. source_fact_ids enthält nur passende angeforderte FUNCTION-/REQUIREMENT-FactIDs, jede höchstens einmal; keine neuen Bindungen an Quelleninventar. Alte Bindungen wiederverwendeter IDs bleiben serverseitig erhalten. Keine Originalmenge erhöhen oder Hardwarebelege/Defaults erfinden. Pro Antwort entweder höchstens ein wirklich neues Gerät ODER eine einzige EXISTING_BATCH-Auswahl. Deren bindings ist ein Knoten mit genau einer vorhandenen ID als Schlüssel. Sein Wert enthält source_fact_ids, rationale, field_references und following. following ist null oder der nächste solche Ein-ID-Knoten. Höchstens acht Knoten, jede ID nur einmal und in der Reihenfolge von existing_inventory_for_this_stage auswählen. Nach dem achten Knoten ist following zwingend null. Mehrere Quellenbelege derselben ID in derselben source_fact_ids-Liste bündeln; keine separaten EXISTING-Zeilen liefern. Niemals neue Hardware mit Bindungen mischen. Die Begründung jeweils in einem kurzen fachlichen Satz ohne Wiederholung des Auftrags formulieren. Mehrere passende Quellenbelege desselben Teilnehmers gemeinsam angeben. Nur tatsächlich benötigte Teilnehmer binden, nicht sämtliche Geräte mit sämtlichen Funktionen verbinden. Weiteren Hardwarebedarf mit inventory_complete=false für die normale nächste Antwort offenhalten; die Gesamtzahl notwendiger Geräte ist dadurch nicht begrenzt. inventory_complete bewertet ausschließlich den Bedarf der angeforderten FactIDs und wird erst true, wenn vorhandene plus ergänzte Hardware diesen vollständig abdeckt; ohne Ergänzungsbedarf inventory_choices=[] und true. False verlangt neue Geräte/Quellenbindungen. Unklare Fachentscheidungen konkret unresolved nennen. ' if derivation_fact_ids is not None else '')
                               + ('port_parameters ist ein Objekt mit genau jedem angeforderten Port-ID-Schlüssel einmal. Pro Schlüssel ausschließlich parameters, eine kurze rationale und field_references ausgeben; ports bleibt []. NIS übernimmt id, device_id, technology, role und network_scope exakt aus der bereits geplanten Portabsicht. Keine andere Technologie für einen Schlüssel auslegen. Alle bekannten Nachbaranschlüsse desselben Netzes konsistent berücksichtigen. Nur CONFIGURATION-Werte; niemals EVIDENCE/REFERENCE als Annahmen bestätigen. ' if port_ids else '')
                               + ('functions_by_fact ist ein Objekt mit genau jedem angeforderten Funktions-FactID-Schlüssel einmal. selected_function_context enthält die ausgewählten ursprünglichen Funktionen mit wörtlichen Quellen und die zulässigen aktuellen Ausführer mit Namen und Geräteart. eligible_executor_device_ids sind nur Kandidaten und keine bereits gewählten Ausführer. Bei DECISION_REQUIRED den fachlich passenden Ausführer ausdrücklich auswählen; nicht die ganze Kandidatenliste übernehmen. ATOMIC_SINGLE bedeutet einen fachlich ausgewählten Ausführer: executor_device_id ist genau eine einzelne ID, keine Liste. ATOMIC_DISTRIBUTED nur wählen, wenn die Funktion tatsächlich gemeinsam auf mehreren Ausführern läuft; executor_device_ids enthält dann ausschließlich diese ausdrücklich begründete verteilte Ausführung, niemals pauschal alle Kandidaten. COMPOSITE bindet stattdessen die tatsächlich realisierenden Teilfunktionen. Die konkrete ursprüngliche Funktionsquelle bestimmt den Ausführer, nicht die Anzahl der zulässigen Kandidaten. Nur passende CONTROLLER oder GATEWAY ausführen lassen; Sensoren und Aktoren sind keine logischen Funktionsausführer. confirmed_executor_device_ids bei CONFIRMED unverändert erhalten. Die konkrete Funktion begründen, keine frühere Inventarbegründung wiederholen. Seine Werte enthalten die vollständige Funktionsentscheidung außer source_fact_id; diese Identität bindet NIS unverändert. functions bleibt []. Abhängigkeiten nur mit diesen Senderfunktionen liefern. Andere ursprüngliche Funktions-FactIDs dürfen bewusste Empfänger oder COMPOSITE-Bestandteile sein. ' if function_ids else ''))}
+                primary_slots = _reference_primary_slot_bindings(prepared, current, producer_ids) if producer_ids and allowed == {'communication'} else {}
+                all_primary_slots = (_reference_primary_slot_bindings(prepared, {**current, 'communication':[]},
+                    tuple(row['id'] for row in current['devices'] if row['kind'] in {'CONTROLLER','GATEWAY','SENSOR','ACTUATOR'}))
+                    if producer_ids and allowed == {'communication'} else {})
+                communication_ids = (_reference_communication_slot_ids(prepared, current, producer_ids, communication_page, primary_slots, all_primary_slots)
+                                     if producer_ids and allowed == {'communication'} else None)
+                if communication_ids is not None:
+                    prompt['communication_identity_slots'] = communication_ids
+                    prompt['pending_additional_requests'] = [
+                        {'key':row['request_communication_id'][6:], 'response_id':row['id'],
+                         'request_producer_choices':row['consumer_device_ids'],
+                         'request_consumer':row['producer_device_id']}
+                        for row in current['communication']
+                        if row.get('request_source') == 'bus_message'
+                        and isinstance(row.get('request_communication_id'),str)
+                        and row['request_communication_id'].startswith('extra:')
+                        and not any(known['id']==row['request_communication_id'] for known in current['communication'])]
                 messages, full_messages, context_rebased = await token_budget.select(_reference_context_messages,
                     reference_messages, reference_prompt, prompt, system, self.context_tokens,
                     anchor=reference_anchor, anchors=reference_anchors[:-1])
@@ -3052,7 +3367,9 @@ class LocalEngineeringReasoner:
                                inventory_target=inventory_target, derivation_fact_ids=derivation_fact_ids,
                                existing_devices=current['devices'] if inventory_stage or function_ids or owner_ids else (), owner_ids=owner_ids,
                                existing_ports=current['ports'] if port_ids else None,
-                               existing_functions=current['functions'] if function_ids else None),
+                               existing_functions=current['functions'] if function_ids else None,
+                               communication_context=prompt.get('selected_communication_context') if producer_ids and allowed == {'communication'} else None,
+                               communication_state=current if producer_ids and allowed == {'communication'} else None, primary_slots=primary_slots, communication_ids=communication_ids),
                             'think': False, 'stream': True, 'keep_alive': self.keep_alive,
                            'options': {'temperature': 0, 'num_predict': 8192, 'num_ctx': self.context_tokens}}
                 payload['format'], inventory_codec = _reference_compact_inventory_schema(payload['format'])
@@ -3156,7 +3473,7 @@ class LocalEngineeringReasoner:
                             decoded = deepcopy(scope_repair_snapshot)
                             decoded['port_groups_by_device'] = repaired
                         original_decoded = deepcopy(decoded)
-                        communication_complete = _reference_expand_communication_page(decoded) if producer_ids else None
+                        communication_complete = _reference_expand_communication_page(decoded, primary_slots, communication_ids) if producer_ids else None
                         native_port_groups = None
                         port_page_complete = None
                         inventory_complete = decoded.pop('inventory_complete', None) if inventory_stage else None
@@ -3225,6 +3542,9 @@ class LocalEngineeringReasoner:
                                 selected_known_communication, result['communication'], producer_ids, communication_page)
                             _reference_unique([*current['communication'], *result['communication']],
                                               'id', 'Kommunikation')
+                            from backend.nis.agent.orchestration.project_intake import validate_reference_communication_request
+                            for related in [*current['communication'], *result['communication']]:
+                                validate_reference_communication_request(related, [*current['communication'], *result['communication']], allow_pending=True)
                             # An ID alone cannot make an exact repeated definition
                             # a new page. Keep every other field, including the
                             # authored rationale: distinct parallel exchanges must
@@ -3253,6 +3573,14 @@ class LocalEngineeringReasoner:
                                 validate_reference_communication_release(row)
                                 validate_reference_communication_binding(row, endpoint_devices,
                                     current['measurements'], current['commands'], prepared['catalog'])
+                                from backend.nis.agent.orchestration.project_intake import validate_reference_value_origin, reference_unambiguous_existing_origin
+                                if row.get('value_origin_ref') is None:
+                                    row['value_origin_ref'] = reference_unambiguous_existing_origin(row, endpoint_devices, current['measurements'],
+                                        current['commands'], current['functional_dependencies'], prepared['catalog'], project_id=prepared['project_id'],
+                                        source_sha256=prepared['source_sha256'], request_sha256=prepared['request_sha256'])
+                                validate_reference_value_origin(row, endpoint_devices, current['measurements'], current['commands'],
+                                    current['functional_dependencies'], prepared['catalog'], project_id=prepared['project_id'], source_sha256=prepared['source_sha256'],
+                                    request_sha256=prepared['request_sha256'])
                             result['communication_complete'] = communication_complete
                             calls[-1].update(communication_complete=communication_complete,
                                              communication_page=communication_page,
@@ -3648,10 +3976,26 @@ class LocalEngineeringReasoner:
                     candidate = namespace + ':' + before
                     item['network_scope'] = candidate if len(candidate) <= 120 else namespace + ':' + hashlib.sha256(before.encode()).hexdigest()
                     normalization_events.append({'field': 'network_scope', 'profile': list(profile), 'before': before, 'after': item['network_scope'], 'source': 'NIS_PROFILE_IDENTITY'})
+            from backend.nis.agent.orchestration.project_intake import validate_reference_value_origin, reference_primary_measurement_origin, reference_existing_nonmeasurement_origins
+            before_devices = {item['id']: item for item in current['devices']}
+            bound_messages = {}
+            for item in current['communication']:
+                if not validate_reference_value_origin(item, before_devices, current['measurements'], current['commands'],
+                        current['functional_dependencies'], prepared['catalog'], project_id=prepared['project_id'],
+                        source_sha256=prepared['source_sha256'], request_sha256=prepared['request_sha256']):
+                    continue
+                if item['value_origin_ref'].startswith('measurement:'):
+                    bound_messages[item['id']] = ('MEASUREMENT', None)
+                else:
+                    origins = reference_existing_nonmeasurement_origins(item['producer_device_id'], before_devices,
+                        current['commands'], current['functional_dependencies'], prepared['catalog'], project_id=prepared['project_id'],
+                        source_sha256=prepared['source_sha256'], request_sha256=prepared['request_sha256'])
+                    choice = origins[item['value_origin_ref']]
+                    bound_messages[item['id']] = (choice['kind'], choice.get('target_id') if choice['kind']=='COMMAND' else choice['dependency']['id'])
             devices = {item['id']: local_id('d', item['id']) for item in current['devices']}
             # Owner findings must continue to identify the same device after namespacing.
             for finding in current['unresolved']:
-                if finding['code'] == 'REFERENCE_OWNER_UNRESOLVED':
+                if finding['code'] in {'REFERENCE_OWNER_UNRESOLVED', 'REFERENCE_PRIMARY_MEASUREMENT_UNPLANNED'}:
                     finding['target_ref'] = devices.get(finding['target_ref'], finding['target_ref'])
             ports = {item['id']: local_id('p', item['id']) for item in current['ports']}
             for item in current['devices']:
@@ -3665,11 +4009,16 @@ class LocalEngineeringReasoner:
                 item['device_id'] = devices.get(item['device_id'], item['device_id'])
             for item in [*current['measurements'], *current['commands']]:
                 item['device_id'] = devices.get(item['device_id'], item['device_id'])
+            dependency_ids = {item['id']: local_id('f', item['id']) for item in current['functional_dependencies']}
             for item in current['functional_dependencies']:
-                item['id'] = local_id('f', item['id'])
+                item['id'] = dependency_ids[item['id']]
                 item['executor_device_id'] = devices.get(item['executor_device_id'], item['executor_device_id'])
             communications = {item['id']: local_id('c', item['id']) for item in current['communication']}
+            for finding in current['unresolved']:
+                if finding['code'] == 'REFERENCE_VALUE_ORIGIN_UNKNOWN':
+                    finding['target_ref'] = communications.get(finding['target_ref'], finding['target_ref'])
             for item in current['communication']:
+                previous_origin = bound_messages.get(item['id'])
                 item['id'] = communications[item['id']]
                 if item.get('request_communication_id'):
                     item['request_communication_id'] = communications.get(item['request_communication_id'], item['request_communication_id'])
@@ -3677,6 +4026,22 @@ class LocalEngineeringReasoner:
                 item['consumer_device_ids'] = [devices.get(value, value) for value in item['consumer_device_ids']]
                 item['source_port_id'] = ports.get(item['source_port_id'], item['source_port_id'])
                 item['consumer_port_ids'] = [ports.get(value, value) for value in item['consumer_port_ids']]
+                if previous_origin:
+                    new_devices = {row['id']: row for row in current['devices']}
+                    if previous_origin[0] == 'MEASUREMENT':
+                        item['value_origin_ref'] = reference_primary_measurement_origin(item['producer_device_id'], new_devices,
+                            current['measurements'], prepared['catalog'], project_id=prepared['project_id'],
+                            source_sha256=prepared['source_sha256'], request_sha256=prepared['request_sha256'])
+                    else:
+                        options = reference_existing_nonmeasurement_origins(item['producer_device_id'], new_devices,
+                            current['commands'], current['functional_dependencies'], prepared['catalog'], project_id=prepared['project_id'],
+                            source_sha256=prepared['source_sha256'], request_sha256=prepared['request_sha256'])
+                        target = devices.get(previous_origin[1], previous_origin[1]) if previous_origin[0] == 'COMMAND' else dependency_ids.get(previous_origin[1], previous_origin[1])
+                        matches = [key for key, option in options.items() if option['kind'] == previous_origin[0]
+                                   and (option.get('target_id') if option['kind']=='COMMAND' else option['dependency']['id']) == target]
+                        item['value_origin_ref'] = matches[0] if len(matches) == 1 else None
+                    if item['value_origin_ref'] is None:
+                        raise ValueError('Wertherkunft ging bei der Profilidentitätsbindung verloren.')
             for field in fields:
                 combined[field].extend(current[field])
         result = validate_reference_design(combined, prepared)

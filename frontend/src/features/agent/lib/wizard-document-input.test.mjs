@@ -137,6 +137,7 @@ test('analysis and planning function bodies never release restored execution pau
 test('analysis, planning and acceptance function bodies reach their real transport error paths without releasing passive execution', async () => {
   const component = readFileSync(new URL('../ui/agent-chat-core.tsx', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
   const { readDocumentIntakeResponse, documentRequestErrorMessage } = await import('./engineering-agent.ts');
+  const { valueOriginAcceptance, emptyValueOriginDraft } = await import('./reference-value-origin-review.ts');
   const { webcrypto } = await import('node:crypto');
   const compile = source => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
   const controlledFailure = message => new Response(JSON.stringify({ success: false, error: message }), {
@@ -196,7 +197,7 @@ test('analysis, planning and acceptance function bodies reach their real transpo
     '\n  }\n\n  function referenceResultReview',
   );
   assert.doesNotMatch(planSource, /setResumePassive/);
-  const runReference = async ({ accept, currentReference, blockedBasis = null }) => {
+  const runReference = async ({ accept, currentReference, blockedBasis = null, blockedOrigin = false }) => {
     const calls = [];
     const state = { busy: [], errors: [], design: [] };
     const context = {
@@ -204,6 +205,7 @@ test('analysis, planning and acceptance function bodies reach their real transpo
       communicationSystemReady: blockedBasis !== 'registry',
       effectiveBusy: false, activeDocumentEquipment: { source_sha256: 'a'.repeat(64) }, referenceExample: null,
       currentReference, referenceFiles: [], referenceClarification: '', communicationSystemCounts: [],
+      valueOriginAcceptance, referenceOriginDraft: emptyValueOriginDraft(),
       sourcePlanAttemptRef: { current: null }, referenceRequestRef: { current: null },
       invalidateRestoredReferenceFailure, restoredIntakeFailures: { current: { referenceSignature: 'old', referenceError: 'old', documentError: 'keep' } },
       referenceInput: { mode: 'REAL_PROJECT' },
@@ -236,6 +238,13 @@ test('analysis, planning and acceptance function bodies reach their real transpo
     }
     assert.equal(context.restoredIntakeFailures.current.documentError, 'keep');
     assert.equal(context.restoredIntakeFailures.current.referenceError, accept ? 'old' : '');
+    if (blockedOrigin) {
+      assert.deepEqual(calls.map(call => call.url), ['/api/engineering/agent/review-session']);
+      assert.deepEqual(state.busy, [true, false]);
+      assert.match(state.errors.at(-1), /Datenherkunft.*offen/);
+      assert.deepEqual(state.design, []);
+      return;
+    }
     assert.deepEqual(calls.map(call => call.url), [
       '/api/engineering/agent/review-session',
       accept ? '/api/engineering/agent/document-reference-design/accept' : '/api/engineering/agent/document-reference-design',
@@ -247,6 +256,7 @@ test('analysis, planning and acceptance function bodies reach their real transpo
     assert.deepEqual(state.design, []);
     if (accept) assert.deepEqual(JSON.parse(calls[1].init.body), {
       design_id: 'design-a', revision: 3, request_sha256: 'b'.repeat(64),
+      value_origin_decisions: [], value_origin_sources: [],
     });
     else {
       const body = JSON.parse(calls[1].init.body);
@@ -255,8 +265,15 @@ test('analysis, planning and acceptance function bodies reach their real transpo
       assert.equal(body.reference_sources.length, 0);
     }
   };
+  const reviewedReference = { schema_version: 1, project_id: 'project-a', design_id: 'design-a',
+    revision: 3, request_sha256: 'b'.repeat(64), source_sha256: 'a'.repeat(64), status: 'REVIEW_REQUIRED',
+    proposal: { devices: [], ports: [], measurements: [], communication: [], unresolved: [] } };
   await runReference({ accept: false, currentReference: null });
-  await runReference({ accept: true, currentReference: { design_id: 'design-a', revision: 3, request_sha256: 'b'.repeat(64) } });
+  await runReference({ accept: true, currentReference: reviewedReference });
+  const missingOrigin = structuredClone(reviewedReference);
+  missingOrigin.proposal.communication.push({ id: 'value', producer_device_id: 'sensor', role: 'FEEDBACK', value_origin_ref: null });
+  missingOrigin.proposal.unresolved.push({ code: 'REFERENCE_VALUE_ORIGIN_UNKNOWN', target_ref: 'value', message: 'Herkunft offen' });
+  await runReference({ accept: true, currentReference: missingOrigin, blockedOrigin: true });
   for (const blockedBasis of ['equipment','communication','registry']) {
     await runReference({ accept:false,currentReference:null,blockedBasis });
     await runReference({ accept:true,currentReference:{design_id:'design-a',revision:3,request_sha256:'b'.repeat(64)},blockedBasis });

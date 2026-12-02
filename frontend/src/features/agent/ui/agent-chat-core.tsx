@@ -11,6 +11,8 @@ import type { AssistantGraphState } from "@/shared/lib/index.ts";
 import type { ChatAttachment } from "@/features/agent/lib/chat-attachments";
 import { completeWizardDocumentText, MAX_CHAT_FILE_BYTES } from "@/features/agent/lib/chat-attachments";
 import { readDocumentIntakeResponse, documentRequestErrorMessage, referenceDesignMarker, type ReferenceDesignRecord, type ReferenceSource, type DocumentIntakeProposal } from '@/features/agent/lib/engineering-agent';
+import { emptyValueOriginDraft, restoreValueOriginDraft, legacyValueOriginReviewRequired, valueOriginReviewCanSubmit, valueOriginAcceptance, type ValueOriginDraft } from '@/features/agent/lib/reference-value-origin-review';
+import { ReferenceValueOriginReview } from './reference-value-origin-review';
 import { AgentChatComposer } from "./agent-chat-composer";
 import { ProjectDraftEditor, type ProjectDraftStatus } from '../../projects/ui/project-draft-editor';
 
@@ -1210,6 +1212,7 @@ export function EngineeringAgentWizard({
   const [referenceProgress, setReferenceProgress] = useState('');
   const [referenceError, setReferenceError] = useState('');
   const [referenceDesign, setReferenceDesign] = useState<{ signature: string; project: string; mode?: string; record: ReferenceDesignRecord } | null>(null);
+  const [referenceOriginDraft, setReferenceOriginDraft] = useState<ValueOriginDraft>(emptyValueOriginDraft);
   const [draftStorageError, setDraftStorageError] = useState('');
   const [draftSaveState, setDraftSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [resumePassive, setResumePassive] = useState(false);
@@ -1232,7 +1235,7 @@ export function EngineeringAgentWizard({
     referenceExample: boolean; referenceClarification: string;
     architectureAiProposal?: string; parameterMode?: typeof parameterMode; customParameters?: typeof customParameters;
     documentIntakeError?: string; referenceError?: string; referenceSignature?: string;
-    referenceDesign?: typeof referenceDesign; scope?: string[]; process?: string[];
+    referenceDesign?: typeof referenceDesign; referenceOriginDraft?: ValueOriginDraft; scope?: string[]; process?: string[];
     projectName?: string; projectNameBaseline?: string; linkedDraftId?: string;
   };
   const intakeStore = useMemo(() => new WizardIntakeStore<PersistedIntake>(projectId, mode), [projectId, mode]);
@@ -1294,7 +1297,7 @@ export function EngineeringAgentWizard({
   }, [projectId]);
   const currentReference = (referenceExample || referenceDesign?.record.request.mode === 'REAL_PROJECT')
     && referenceDesign?.project === projectId && referenceSignatureMatches(referenceDesign.signature, referenceInput, { project: referenceDesign.project, mode: referenceDesign.mode ?? '' }) ? referenceDesign.record : null;
-  const acceptedReference = currentReference?.status === 'ACCEPTED' ? currentReference : null;
+  const acceptedReference = currentReference?.status === 'ACCEPTED' && !legacyValueOriginReviewRequired(currentReference) ? currentReference : null;
   const referenceMarker = acceptedReference ? referenceDesignMarker(acceptedReference) : '';
   const taskSource = sourceTask + (referenceMarker ? '\n' + referenceMarker : '');
   const documentQuestions = documentDeviceQuestions(originalTaskSource, currentDocumentProposal);
@@ -1782,6 +1785,7 @@ export function EngineeringAgentWizard({
           setReferenceExample(stored.referenceExample);
           setReferenceClarification(stored.referenceClarification);
           setReferenceDesign(restoreReferenceDesignMode(stored.referenceDesign ?? null, mode));
+          setReferenceOriginDraft(restoreValueOriginDraft(stored.referenceOriginDraft));
           if (stored.scope) setScope(stored.scope);
           if (stored.process) setProcess(stored.process);
           setResumePassive(true);
@@ -1845,7 +1849,7 @@ export function EngineeringAgentWizard({
       referenceExample, referenceClarification,
       architectureAiProposal, parameterMode, customParameters,
       documentIntakeError, referenceError, referenceSignature,
-      referenceDesign, scope, process,
+      referenceDesign, referenceOriginDraft, scope, process,
       projectName, projectNameBaseline: projectNameBaselineRef.current, linkedDraftId,
     };
     intakeSnapshotRef.current = state;
@@ -1857,7 +1861,7 @@ export function EngineeringAgentWizard({
     communicationSystemEdits, equipmentClusterEdits, documentIntake, reviewedDocument, documentAnswers,
     documentTechnologyAnswers, documentFunctions, documentRoles, documentMinimum, referenceExample, referenceClarification,
     architectureAiProposal, parameterMode, customParameters, documentIntakeError, referenceError, referenceSignature,
-    referenceDesign, scope, process, intakeStore, projectName, linkedDraftId]);
+    referenceDesign, referenceOriginDraft, scope, process, intakeStore, projectName, linkedDraftId]);
 
   async function persistIntake(state: PersistedIntake) {
     setDraftSaveState('saving');
@@ -2759,12 +2763,14 @@ export function EngineeringAgentWizard({
       const session = await sessionResponse.json();
       if (controller.signal.aborted || referenceRequestRef.current !== controller || readActiveProjectId() !== projectId) return;
       if (accept && !currentReference) throw new Error('Der aktuelle Referenzentwurf fehlt.');
+      const originReview = accept ? await valueOriginAcceptance(currentReference!, referenceOriginDraft, sha) : {};
+      if (controller.signal.aborted || readActiveProjectId() !== projectId) return;
       const response = await fetchReviewMutation('/api/engineering/agent/document-reference-design' + (accept ? '/accept' : ''), {
         signal: controller.signal,
         method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/x-ndjson', 'X-Project-ID': projectId,
           'X-Human-Review': 'confirmed', 'X-Review-CSRF': session.csrf_token },
         body: JSON.stringify(accept ? { design_id: currentReference!.design_id, revision: currentReference!.revision,
-          request_sha256: currentReference!.request_sha256 } : { mode, prompt: `- Generierungsmodus: ${mode}\n`
+          request_sha256: currentReference!.request_sha256, ...originReview } : { mode, prompt: `- Generierungsmodus: ${mode}\n`
             + sourceTask + (notes ? '\n' + notes : '')
             + `\n- Kommunikationssystem-Sollwerte: ${JSON.stringify(communicationSystemCounts)}`,
           source_request_id: crypto.randomUUID(), reference_sources: sources }),
@@ -2812,8 +2818,9 @@ export function EngineeringAgentWizard({
             <h4>Logische Daten innerhalb eines Controllers</h4><ul>{currentReference.proposal.functional_dependencies.map(row => <li key={row.id}>{row.producer_fact_id} → {row.consumer_fact_ids.join(', ')} · {row.signal_name} · {row.rationale}</li>)}</ul>
             <EngineeringValueDetails title="Vollständiger Entwurf und Herkunft aller Felder" value={currentReference} />
           </details>
+          <ReferenceValueOriginReview record={currentReference} draft={referenceOriginDraft} disabled={effectiveBusy} onChange={setReferenceOriginDraft} />
           {currentReference.proposal.unresolved.length > 0 && <ul role="alert">{currentReference.proposal.unresolved.map((row, index) => <li key={index}>{row.message}</li>)}</ul>}
-          {currentReference.status === 'REVIEW_REQUIRED' && <button type="button" className="button secondary" disabled={effectiveBusy || currentReference.proposal.unresolved.length > 0}
+          {(currentReference.status === 'REVIEW_REQUIRED' || legacyValueOriginReviewRequired(currentReference)) && <button type="button" className="button secondary" disabled={effectiveBusy || !valueOriginReviewCanSubmit(currentReference, referenceOriginDraft)}
             onClick={() => void referenceAction(true)}>{sourcePlan ? 'Geprüften Geräteplan übernehmen' : 'Geprüfte Referenzannahmen übernehmen'}</button>}
         </>}
     </>;
