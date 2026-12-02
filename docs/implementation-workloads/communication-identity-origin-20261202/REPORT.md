@@ -73,3 +73,133 @@ Diese Vorprüfungen sind keine übertragene Abnahme des jetzt gebündelten
 Quellstands. Kanonischer Nachlauf, vollständiges neues Releasegate, alle zwölf
 unveränderten Originalprojekte bis zur erfolgreichen Simulation und aktuellen
 Results sowie exakte Produktivübernahme und Push bleiben verpflichtend.
+
+
+## Tatsächlicher Browserbefund zur Entwurfsspeicherung
+
+Der zweite vollständige Gate des Commitstands 7ff20eea bestand die komplette
+Backendprüfung mit 23.542 PASS, drei ausdrücklichen SKIP und 97 bestandenen
+Subtests. Die Browserrunde wies anschließend einen Produktvertragsfehler nach:
+Der konkrete UI-Speicherzustand enthält immer referenceOriginDraft, auch als
+leeren Entwurf. Dieses Feld fehlte in der strikten serverseitigen Feldliste.
+Die tatsächlichen normalen PUT-Anfragen wurden mit HTTP409 abgewiesen; dadurch
+blieben Quellenannahme und Navigation blockiert. Beide Aufrufseiten werden
+über den bestehenden revisionierten Intake-Service verbunden. Unbekannte
+Felder oder fremde Projekte werden dadurch nicht allgemein zugelassen.
+
+Die Prüfung bindet die realen serialisierten UI-Feldnamen an den Serververtrag
+und verwendet zusätzlich zwei tatsächliche Browser-PUT-Inhalte als isolierte
+API-Gegenprobe. Herkunftsentscheidungen bleiben bearbeitbare Eingaben, keine
+serverseitige Fachfreigabe. Positiv-/Negativnachweise zu CSRF, Projektgrenze,
+Wiederholung, Konfliktkontrolle, Reload und unveränderter Annahmeautorität werden
+getrennt vom Browser-, Modell-, Simulations- und Releaseergebnis geführt.
+
+Ein separater großer Browserfall erreichte die reale Simulation, überschritt
+jedoch seine unveränderte 20-Minuten-Gesamtfrist. Der Readiness-Poll begann erst
+1196,74 Sekunden nach Fallstart; ein Fehler der regulären 120-Sekunden-
+Bereitschaftsfrist ist damit nicht bewiesen. Die Ursache der vorangehenden langen
+API-Aufrufe bleibt bis zu einer konkreten Laufzeitzuordnung UNKNOWN. Weder
+Zeitgrenzen noch Fachprüfungen werden zur Herstellung eines PASS gelockert.
+
+Die vollständige Browserrunde endete mit 67 PASS und 71 FAIL. 67 Fehler zeigen
+die gleiche Speicherablehnung im Seitenzustand; drei weitere sind durch die
+tatsächlichen Netzwerkaufzeichnungen derselben Ursache zugeordnet. Dazu gehört
+die Wiederaufnahme: Der leere Anfangsentwurf wurde angenommen, spätere normale
+Speicherungen mit dem zusätzlichen Feld wurden abgewiesen. Der unabhängige
+große Lauf scheiterte an der Gesamtfrist. Alle drei großen getrennten
+Parameter-Rückkehrprüfungen bestanden; das ersetzt keinen Gesamtabschluss.
+
+Die gezielte isolierte API-/SQL-Gegenprobe reproduzierte acht Fehler bei acht
+bestandenen Negativfällen. Mit derselben gebundenen Reparaturkopie bestanden
+alle 16 Fälle, ohne Fehler oder SKIP. Darin enthalten sind zwei echte erfasste
+Browser-PUT-Inhalte. Beide eigenen Testdatenbanken wurden danach positiv als
+entfernt bestätigt; kanonische Quellen blieben unverändert. Dies ist ein
+API-/Servicebeleg, kein neuer Browser-, Originalprojekt- oder Release-PASS.
+
+Die frische vollständige Abnahme des korrigierten Stands bleibt offen.
+Kein Produktiv-PASS.
+
+
+## Kanonische Speicherprüfung und Laufzeitbefund
+
+Die Speicherkorrektur bestand 66 kanonische Backendtests in neun Dateien sowie
+874 Frontendtests, TypeScript und die Diffprüfung. Ein durch das automatische
+Codex-App-Update unterbrochener Backendlauf blieb als Original erhalten; sein
+eigener tmpfs-PostgreSQL wurde regulär gestoppt und positiv als entfernt geprüft.
+Der anschließende Backendnachlauf endete ohne Fehler oder SKIP.
+
+Der unveränderte große Routing-/Kapazitätsfall bestand separat. Die erste
+Profilaufzeichnung fehlte wegen einer abweichenden pytest-Kennung; ihr
+Instrumentfehler bleibt getrennt vom fachlichen PASS erhalten. Die korrigierte,
+vor Testbeginn an Datei und Funktion gebundene Aufzeichnung bestand ebenfalls.
+Sie erfasste 106.853 SQL-Ausführungen und umfangreiche tiefe Kopien. Die
+Profilzeiten enthalten Instrumentierungsaufwand und sind kein Hardwarebenchmark.
+
+Die Metadatenoptimierung verwendet vorhandene getrennte Profilfeld-Abfragen.
+Ein zunächst untersuchter defensiver Default-Memo-Fastpath wurde trotz bestandener
+Inhaltsgegenproben nach der echten Größenmessung wieder verworfen: Die letzten
+Projektsnapshots enthielten 117 beziehungsweise 141 MB, der Defaultkatalog nur
+4.427 Bytes. Der zusätzliche Gesamtgraph-Guard kostete etwa zwei beziehungsweise
+drei Sekunden. Diese Aufzeichnung begründet keine behauptete Katalogursache
+für die gesamte Browser-Zeitüberschreitung.
+
+Neun explizite Snapshotfälle prüfen Projektbytes, Manifest, FunctionBlock,
+Quellenhash und Originalschutz. Eine getrennte technische Kopier-/Abrufgegenprobe
+bleibt außerhalb der kanonischen Tests. Zwei falsche Fixture-Erwartungen
+über zusätzliche Katalogkeys wurden anhand des bestehenden Identitätsvertrags
+korrigiert; die ursprünglichen Fehler bleiben erhalten. Die gebundene F-
+Gesamtregression bestand 134 Fälle ohne Fehler oder SKIP, einschließlich
+bestehender Registry-, physischer Anschluss-, Wizard-, Export-/Restore- und
+Snapshotprüfungen.
+
+Ein sicherer unveränderter Ersatz der sequenziellen Routingfreigabe durch
+Batchanlage wurde nicht belegt: Spätere Routen könnten frühere Prüfungen
+beeinflussen und die Auditfolge ändern. Deshalb bleibt dieser Ablauf bestehen.
+Kanonischer Nachlauf des Optimierungsbündels, die vollständige Browserrunde,
+alle zwölf Originalsimulationen, exakte Produktivlieferung und Push bleiben offen.
+
+
+## Einmalig erzeugter Export ohne zusätzliche Vollkopie
+
+Das vorherige kanonische Bündel bestand 149 Fälle ohne Fehler oder SKIP,
+einschließlich des unveränderten großen Modells. Die messende Beobachtung
+änderte keine Testausgabe; sie erfasste nur Größen und Zeitaufwand. Die
+Fallzeit von 459,365 Sekunden gegenüber einem früheren unprofilierten Lauf
+von 476,05 Sekunden ist kein kontrollierter Hardwarevergleich.
+
+RequestUnit.finish erzeugt seinen Export unmittelbar vor dem Staging frisch
+und verwendet ihn einmalig. Die interne Projektionsmethode darf ausschließlich
+dieses eigene Exportobjekt konsumieren. Die öffentliche stage_snapshot-Methode
+behält ihre vollständige defensive Kopie und verwendet danach denselben
+Projektionskörper. Hash, Pfade, Manifest, FunctionBlock, Transaktion und
+Wiederherstellung bleiben im bestehenden Speicherweg; es gibt keinen Cache,
+keinen zweiten Store und kein neues Dateiformat.
+
+Die neuen echten isolierten SQL-Gegenproben müssen die Objektidentität mit
+dem tatsächlichen Export, die Gleichheit mit der öffentlichen defensiven
+Projektion sowie unveränderte Datenbank-/Workflowquellen und Rollback prüfen.
+Dieser letzte interne Nachlauf und die vollständige Release-/Original-/
+Produktivabnahme stehen vor der Auslieferung noch aus.
+
+
+## Finaler lokaler Nachlauf des internen Exportpfads
+
+Der kanonische Nachlauf bestand nach einer korrigierten Testadapterannahme
+alle 60 Fälle ohne Fehler oder SKIP. Die erste Runde mit 59 PASS und einem
+FAIL bleibt erhalten: Der In-Memory-Stageadapter gab POSIX-Pfade zurück,
+während der echte Windows-Speicherweg native relative Pfade erzeugt. Die
+Projektbytes und ihr Hash waren bereits gleich. Der Adapter verwendet jetzt
+denselben vorhandenen Pfadvalidator; keine Gleichheitsassertion wurde entfernt.
+
+Der erfolgreiche Nachlauf prüft echte Exportobjektidentität, die defensive
+öffentliche Projektion, FunctionBlock-/Manifest-/Dateiinhalt, unveränderte
+Datenbank- und Workflowquellen, Wiederherstellung sowie Fehlerrollback.
+Sein eigener PostgreSQL wurde positiv als entfernt bestätigt. Die 874
+Frontendtests und TypeScript betreffen die unveränderten UI-Bytes dieser
+Fassung; die vollständige Releaseprüfung wiederholt die vorgeschriebenen
+Prüfungen am abschließenden Commit.
+
+Dieser lokale Stand ist weiterhin kein Browser-, Originalprojekt-,
+Release- oder Produktiv-PASS. Alle zwölf unveränderten Originalfälle
+einschließlich neu 9, gespeicherte erfolgreiche ALL-Simulation und aktuelle
+Results, exakte PASS-Image-Übernahme sowie Commit/Push bleiben verpflichtend.

@@ -8,6 +8,12 @@ Auswahlen und letzter Wizardschritt werden dort über serverseitige Projektrecht
 CSRF-Sitzung, Transaktion und Audit gespeichert. Operations-ID und erwartete Revision
 verhindern doppelte Wirkungen und stilles Überschreiben durch andere Fenster.
 Ein Eingabeentwurf erteilt keine Modell-/Vorschlagsfreigabe und startet keinen Worker.
+Auch bearbeitete Herkunftsentscheidungen gehören in diesen Entwurf. Der Speicherweg
+prüft ihre bekannte Feldstruktur, Projekt-/Quellenbindung und Nachrichtenzugehörigkeit.
+Eine gespeicherte Auswahl ist keine Annahme eines Referenzentwurfs: Der vorhandene
+Annahmebefehl prüft weiterhin den aktuellen serverseitigen Entwurf, seine Revision,
+Quellen und Fachbefunde. Wohlgeformte alte Eingaben bleiben zur erneuten Prüfung
+lesbar; sie erteilen keine Freigabe für einen neueren Entwurf.
 Nach START bleiben Ausführung und Revision ausschließlich über die bestehenden
 Wizardkommandos autoritativ; spätere editierbare Eingaben sind zusätzlich an diese
 Anforderungsrevision gebunden. Verspätetes Speichern vor START darf sie nicht ersetzen.

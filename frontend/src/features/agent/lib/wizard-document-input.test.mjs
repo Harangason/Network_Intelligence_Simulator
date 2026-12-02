@@ -389,3 +389,41 @@ test('confirmation of one wizard step cannot rebind the other step values', () =
     assert.deepEqual(writes[0][1],scope==='devices'?{source:'new devices',values:{gateways:'0',sensors:'2'}}:{source:'new networks',values:{registered:'3'}});
   }
 });
+
+
+test('serialized wizard autosave properties are admitted by the backend state contract', () => {
+  const component = readFileSync(new URL('../ui/agent-chat-core.tsx', import.meta.url), 'utf8');
+  const backend = readFileSync(new URL('../../../../../backend/nis/agent/tools/wizard_intake.py', import.meta.url), 'utf8');
+  const file = ts.createSourceFile('agent-chat-core.tsx', component, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const snapshots = [];
+  function visit(node) {
+    if (ts.isVariableDeclaration(node) && node.type && ts.isTypeReferenceNode(node.type)
+        && ts.isIdentifier(node.type.typeName) && node.type.typeName.text === 'PersistedIntake'
+        && node.initializer && ts.isObjectLiteralExpression(node.initializer)) snapshots.push(node.initializer);
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  assert.equal(snapshots.length, 1, 'expected exactly one concrete PersistedIntake initializer');
+  const serialized = snapshots[0].properties.map(property => {
+    assert.ok(ts.isShorthandPropertyAssignment(property) || ts.isPropertyAssignment(property),
+      'autosave fields must have statically determinable wire names');
+    const name = property.name;
+    assert.ok(name && (ts.isIdentifier(name) || ts.isStringLiteral(name)),
+      'computed and spread autosave names require explicit contract coverage');
+    return name.text;
+  });
+  assert.equal(new Set(serialized).size, serialized.length, 'duplicate autosave names');
+  const declaration = /^STATE_FIELDS\s*=\s*\{([^{}]*)\}\s*$/m.exec(backend);
+  assert.ok(declaration, 'expected one literal STATE_FIELDS set');
+  const block = declaration[1].replace(/#[^\r\n]*/g, '');
+  const members = block.split(',').map(value => value.trim()).filter(Boolean);
+  assert.ok(members.length > 0);
+  const allowed = members.map(value => {
+    const match = /^(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)")$/.exec(value);
+    assert.ok(match, `nonliteral STATE_FIELDS member: ${value}`);
+    return match[1] ?? match[2];
+  });
+  assert.equal(new Set(allowed).size, allowed.length, 'duplicate backend state fields');
+  assert.deepEqual(serialized.filter(name => !allowed.includes(name)), [],
+    'frontend autosave fields missing from the backend allowlist');
+});

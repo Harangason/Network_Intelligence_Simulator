@@ -137,7 +137,7 @@ class RequestUnit:
                             from backend.nis.engineering.projects.project_bundle import ProjectBundleService
                             from backend.nis.infrastructure.storage.saved_storage import ProjectArtifactStore
                             bundle = ProjectBundleService().export(self.project_id)
-                            ProjectArtifactStore(self.project_id).stage_snapshot(bundle)
+                            ProjectArtifactStore(self.project_id)._stage_owned_snapshot(bundle)
                         for resource in resources.values():
                             resource.prepare()
                     except Exception as error:

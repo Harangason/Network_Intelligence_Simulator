@@ -247,7 +247,8 @@ def technology_ids_from_task(text: str) -> list[dict[str, str]]:
             resolved, _ = _registered_technology(raw.removeprefix("detected:"))
             if resolved and not any(item["id"] == resolved for item in found):
                 found.append({"id": resolved, "source": "structured:network_technologies", "evidence": raw})
-    for profile in DEFAULT_TECHNOLOGY_REGISTRY.profiles():
+    for profile in DEFAULT_TECHNOLOGY_REGISTRY.profiles(
+            fields=('id', 'knowledge_origin', 'label', 'aliases')):
         if profile.get("knowledge_origin") != "GENERATED_TECHNOLOGY_PACK":
             continue
         for candidate in [profile["id"], profile.get("label"), *(profile.get("aliases") or [])]:

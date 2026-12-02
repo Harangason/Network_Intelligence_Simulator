@@ -22,6 +22,7 @@ STATE_FIELDS = {
     'documentFunctions', 'documentRoles', 'documentMinimum', 'referenceExample',
     'referenceClarification', 'referenceDesign', 'architectureAiProposal', 'parameterMode',
     'customParameters', 'documentIntakeError', 'referenceError', 'referenceSignature',
+    'referenceOriginDraft',
     'scope', 'process',
     'projectName', 'projectNameBaseline', 'linkedDraftId',
 }
@@ -55,6 +56,50 @@ def inspect(arguments=None):
     return deepcopy(draft)
 
 
+def _validate_reference_origin_draft(value):
+    """Validate editable UI state only; it is never a review or approval."""
+    from backend.nis.agent.orchestration.project_intake import document_response_json
+    from backend.nis.engineering.projects.project_context import normalize_context_project_id
+
+    if (not isinstance(value, dict) or set(value) - {'binding', 'choices', 'invalid'}
+            or not isinstance(value.get('binding'), str)
+            or not isinstance(value.get('choices'), dict)
+            or ('invalid' in value and type(value['invalid']) is not bool)):
+        raise ValueError('Ungültiger Entwurf der Datenherkunft.')
+    choices, binding = value['choices'], value['binding']
+    if value.get('invalid') and (binding or choices):
+        raise ValueError('Beschädigte Herkunftsentscheidungen müssen vor der Auswahl erneut geprüft werden.')
+    for identity, choice in choices.items():
+        if (not isinstance(identity, str) or not identity
+                or not isinstance(choice, dict)
+                or set(choice) != {'action', 'sourceText', 'sourceName'}
+                or choice.get('action') not in ('', 'PRIMARY_MEASUREMENT', 'CONFIRM_ADDITIONAL', 'DISCARD')
+                or not isinstance(choice.get('sourceText'), str)
+                or not isinstance(choice.get('sourceName'), str)):
+            raise ValueError('Ungültige bearbeitbare Herkunftsentscheidung.')
+    if not binding:
+        if choices:
+            raise ValueError('Herkunftsentscheidungen benötigen eine Projekt- und Quellenbindung.')
+        return
+    try:
+        bound = document_response_json(binding)
+    except (ValueError, TypeError) as error:
+        raise ValueError('Ungültige Bindung der Herkunftsentscheidungen.') from error
+    if (not isinstance(bound, list) or len(bound) != 6 or not isinstance(bound[0], str)
+            or not bound[0].strip() or normalize_context_project_id(bound[0]) != current_project_id()
+            or not isinstance(bound[1], str) or not bound[1]
+            or type(bound[2]) is not int or bound[2] < 1
+            or any(not isinstance(item, str) or len(item) != 64
+                   or any(ch not in '0123456789abcdef' for ch in item) for item in bound[3:5])
+            or not isinstance(bound[5], dict) or not isinstance(bound[5].get('communication'), list)):
+        raise ValueError('Herkunftsentscheidungen besitzen keine gültige Projekt- und Quellenbindung.')
+    identities = [row.get('id') for row in bound[5]['communication'] if isinstance(row, dict)]
+    if (len(identities) != len(bound[5]['communication']) or any(not isinstance(key, str) or not key for key in identities)
+            or len(set(identities)) != len(identities) or not set(choices) <= set(identities)):
+        raise ValueError('Herkunftsentscheidungen müssen zu den gebundenen Nachrichten gehören.')
+
+
+
 def save(arguments):
     command = IntakeCommand.model_validate({key: value for key, value in arguments.items() if not key.startswith('_')})
     value = deepcopy(command.state)
@@ -67,6 +112,8 @@ def save(arguments):
     initial = set(value) == {'taskText', 'taskFiles', 'step'}
     if initial and value != {'taskText': '', 'taskFiles': [], 'step': 0}:
         raise ValueError('Ein leerer Anfangsentwurf muss am ersten Schritt beginnen.')
+    if 'referenceOriginDraft' in value:
+        _validate_reference_origin_draft(value['referenceOriginDraft'])
     if not initial:
         for key in ('projectName', 'projectNameBaseline', 'linkedDraftId'):
             if key in value and (not isinstance(value[key], str) or len(value[key]) > 160):

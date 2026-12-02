@@ -266,7 +266,9 @@ def _supersede_previous(proposal_type, identity, rows, replacement):
 def _technology_contract(interface_type: str) -> dict:
     """Resolve wizard vocabulary through the central registry without protocol switches."""
     technology_id = DEFAULT_TECHNOLOGY_REGISTRY.normalize_id(interface_type)
-    profile = DEFAULT_TECHNOLOGY_REGISTRY.profile(technology_id)
+    profile = DEFAULT_TECHNOLOGY_REGISTRY.profile(technology_id, fields=(
+        'default_stack', 'layer', 'transport_unit', 'hardware_interface',
+        'implementation_status', 'capacity_evidence', 'capabilities'))
     stack = tuple(profile.get('default_stack') or (technology_id,))
     resolved = DEFAULT_TECHNOLOGY_REGISTRY.resolve_stack(stack)
     return {
@@ -583,7 +585,7 @@ def generate_parameters(arguments: dict) -> dict:
         protocol = str((route.get('source') or {}).get('protocol') or '')
         try:
             technology_id = DEFAULT_TECHNOLOGY_REGISTRY.normalize_id(protocol)
-            DEFAULT_TECHNOLOGY_REGISTRY.profile(technology_id)
+            DEFAULT_TECHNOLOGY_REGISTRY.profile(technology_id, fields=())
         except (KeyError, ValueError):
             continue
         if technology_id not in technology_ids:

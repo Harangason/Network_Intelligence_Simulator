@@ -253,7 +253,10 @@ class ProjectArtifactStore:
 
     def stage_snapshot(self, bundle):
         from copy import deepcopy
-        document = deepcopy(bundle)
+        return self._stage_owned_snapshot(deepcopy(bundle))
+
+    def _stage_owned_snapshot(self, document):
+        """Consume an exclusively owned fresh export; never pass shared state."""
         document.pop('generated_at', None)
         parameters = ((document.get('workflow') or {}).get('parameters') or {})
         defaults = {key:parameters.pop(key) for key in ('technology_defaults', 'defaults_source') if key in parameters}

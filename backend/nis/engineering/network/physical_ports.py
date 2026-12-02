@@ -16,7 +16,7 @@ from backend.nis.engineering.naming import is_ethernet
 def technology_id(value):
     normalized = DEFAULT_TECHNOLOGY_REGISTRY.normalize_id(str(value or ''))
     if normalized == 'canopen':
-        profile = DEFAULT_TECHNOLOGY_REGISTRY.profile(normalized)
+        profile = DEFAULT_TECHNOLOGY_REGISTRY.profile(normalized, fields=('default_stack',))
         return str(profile['default_stack'][0])
     return 'ethernet' if normalized == 'automotive_ethernet' else normalized
 
@@ -271,7 +271,7 @@ def materialize_physical_ports(topology, hardware, interfaces, networks, *, rout
                     canonical[identifier].update(data)
                 else:
                     identifier = '$physical-channel-' + digest
-                    profile = DEFAULT_TECHNOLOGY_REGISTRY.profile(key[1])
+                    profile = DEFAULT_TECHNOLOGY_REGISTRY.profile(key[1], fields=('capabilities',))
                     original = canonical.get(str(port.get('hardwareInterfaceId') or ''))
                     if (original and str(original.get('hardware_node_id')) == hardware_id
                             and technology_id(original.get('technology')) == key[1]):
