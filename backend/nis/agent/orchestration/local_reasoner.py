@@ -746,6 +746,11 @@ def _reference_schema_for_stage(prepared, allowed, *, port_ids=(), function_ids=
             key_limit = _reference_additional_communication_key_limit()
             key_pattern = rf'[A-Za-z0-9][A-Za-z0-9_.:-]{{0,{key_limit - 1}}}'
             schema['properties']['communication_by_id'] = {'type':'object',
+                # Accepted extra identities are read-only, including in the
+                # provider grammar. Null reminders do not redeclare a message.
+                'properties':{identity[len('extra:'):]:{'type':'null'}
+                    for identity in communication_ids['occupied']
+                    if identity.startswith('extra:') and re.fullmatch(key_pattern, identity[len('extra:'):])},
                 'additionalProperties':optional, 'maxProperties':len(ids),
                 'description':'Private Zusatzschlüssel; NIS erzeugt daraus die Nachrichten-ID extra:<Schlüssel>. Kein id-Feld vorgeben.',
                 'propertyNames':{'type':'string','minLength':1,'maxLength':key_limit,

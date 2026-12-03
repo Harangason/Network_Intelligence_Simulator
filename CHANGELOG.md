@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.4 – 2026-12-03
+
+- Bereits vergebene Zusatznachrichten sind auch im Antwortschema der lokalen KI schreibgeschützt. Neue Nachrichten und seitenübergreifende Anfragebezüge bleiben erhalten.
+
 ## 1.2.3 – 2026-12-03
 
 - Die lokale KI erhält konkrete Korrekturhinweise zu bereits vorhandenen Nachrichten auch dann, wenn sie ein optionales leeres Modellfeld weglässt.
