@@ -346,3 +346,42 @@ der bestehenden öffentlichen Kommunikationskapazität begrenzt. Dies ändert ni
 die Grenze für ursprüngliche Quelldokumente. Jede einzelne Erklärung behält
 ihren wörtlichen Text, ihre Identität und Prüfsumme; die gemeinsame Textgrenze
 sowie Projekt-, Quell-, Request-, Wire- und Revisionskontrollen gelten weiter.
+
+
+### Quellenintention und bestätigte Typenlisten (03.12.2026)
+
+Die Quellenmengenrevision inventory-source-v4 verwendet tatsächlich als Geräte
+klassifizierte Originalfundstellen für positive Bestandsmengen. Normative
+Wiederholungen, Zweckabsätze und Beispiele bleiben mit ihren Zitaten erhalten,
+erzeugen aber keine zweite installierte Population. Eigenständig belegte Geräte,
+ausdrückliche Null und getrennte Compute-Familien bleiben erhalten. Die bereits
+bestehende belegte passive Controller-Funktionsträgerregel bleibt maßgeblich.
+
+Eine Aufzählung benannter Typen unter einer Gerätefamilie ist keine automatische
+Einzelinstanz und keine zusätzliche Gesamtmenge. Der bestehende Reviewweg bietet
+eine Abdeckung nur bei eindeutig gleicher Familie, Rolle, Elternmenge und
+Systembereich als Kandidat an. Die ausdrückliche Auswahl bindet Eltern- und
+Mitgliedsbeleg, vollständigen Quellenhash, Parserrevision und aktuelles Projekt.
+Der Server erzeugt die Kandidaten erneut und weist fremde, veraltete, mehrdeutige
+oder unbestätigte Entscheidungen ab. Getrennte zusätzliche Gerätefamilien werden
+nicht durch die Elternmenge ersetzt. Ungeklärte Mitglieder bleiben UNKNOWN.
+
+Diese Entscheidungen werden im vorhandenen Wizardentwurf gespeichert und im
+normalen Dokument-/Referenzpfad erneut validiert. Ein abgedecktes Listenmitglied
+muss an dieselben tatsächlichen Teilnehmer der bestätigten Elternmenge gebunden
+sein; fehlende Mitglieder bleiben blockierende Befunde. Es entstehen keine neue
+Fachpersistenz, automatische Freigabe, räumliche Zuordnung oder Cluster allein
+aus einer Mengeneingabe.
+
+Bei einer Kommunikationsseite ohne neue Nachricht und ohne Abschluss erhält die
+lokale KI ausschließlich für diesen typisierten Fehler begrenzte Rückmeldung zu
+ausgewählten Sendern, Seite und akzeptiertem Bestand. Originalquelle, Senderwahl,
+Zwischenergebnis, Versuchslimit und abschließende Fachprüfung bleiben unverändert.
+Eine leere Fortsetzung wird nicht automatisch in einen Abschluss umgewandelt.
+
+Die Frontenddarstellung verwendet für generische Inventarüberschriften dieselbe
+Notations- und Rollenbasis wie der Backend-Quellenbereich. Benannte Anlagen,
+Controller und Gatewaystandorte bleiben getrennte Identitäten. Eindeutige
+wörtliche Funktionszuordnungen dürfen nicht an einer bloßen Inventarüberschrift
+scheitern. Zahlwörter stammen in beiden Laufzeiten aus dem vorhandenen gemeinsamen
+Vokabular; daraus folgt keine automatische Mengen- oder Funktionsfreigabe.

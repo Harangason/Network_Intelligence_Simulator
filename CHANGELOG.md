@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.5 – 2026-12-03
+
+- Frontend und Backend ordnen generische Inventarüberschriften demselben Quellenbereich zu. Benannte Anlagen bleiben getrennt; eindeutige Geräte- und Funktionszuordnungen werden erhalten.
+- Die Mengenauflösung verwendet die belegte Gerätequelle. Zweckbeschreibungen, Beispielzahlen und normative Wiederholungen werden von installiertem Bestand getrennt; alle Originalzitate bleiben erhalten.
+- Typenlisten lassen sich nach ausdrücklicher Prüfung einer bestehenden Gerätemenge zuordnen. Projekt-, Quellen- und Revisionsbindung werden beim Übernehmen erneut geprüft; getrennte Rechenknoten bleiben erhalten.
+- Die lokale KI erhält bei einer leeren Kommunikationsfortsetzung einen konkreten Hinweis auf die ausgewählten Sender und bereits akzeptierten Nachrichten. Prüfung und begrenzte Wiederholung bleiben verbindlich.
+
 ## 1.2.4 – 2026-12-03
 
 - Bereits vergebene Zusatznachrichten sind auch im Antwortschema der lokalen KI schreibgeschützt. Neue Nachrichten und seitenübergreifende Anfragebezüge bleiben erhalten.

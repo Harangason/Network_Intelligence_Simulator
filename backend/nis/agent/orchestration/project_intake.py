@@ -347,6 +347,7 @@ def document_source_contexts(source: str):
     offsets, contexts, markdown_path, numbered_path = [0], [[]], [], []
     offset = 0
     inventory_caption = None
+    semantic_caption = None
     for line in source.splitlines(keepends=True):
         text = line.strip()
         markdown = re.match(r'^(#{1,6})\s+(.+?)(?:\s+#+)?$', text)
@@ -357,6 +358,7 @@ def document_source_contexts(source: str):
         next_item = next((item.strip() for item in source[offset+len(line):].splitlines() if item.strip()), '') if inventory_candidate else ''
         plain_inventory = bool(inventory_candidate and re.match(r'^[-*]\s+\S', next_item))
         if plain_inventory:
+            semantic_caption = None
             inventory_caption = text
             offsets.append(offset + len(line))
             contexts.append([entry[1] for entry in [*markdown_path, *numbered_path]] + [text])
@@ -366,12 +368,33 @@ def document_source_contexts(source: str):
             inventory_caption = None
             offsets.append(offset)
             contexts.append([entry[1] for entry in [*markdown_path, *numbered_path]])
+        plain_semantic = (not markdown and not (heading and _document_context_heading(text))
+                          and document_chapter_kind(text) is not None
+                          and (text.endswith(':') or document_chapter_kind(text) != 'inventory'))
+        if plain_semantic:
+            inventory_caption = None
+            semantic_caption = text
+            offsets.append(offset + len(line))
+            contexts.append([entry[1] for entry in [*markdown_path, *numbered_path]] + [text])
+            offset += len(line)
+            continue
+        if (semantic_caption is not None and not markdown
+                and not (heading and _document_context_heading(text))
+                and text.endswith(':') and document_chapter_kind(text) is None):
+            # An unknown plain caption ends the inferred semantic paragraph.
+            # It remains literal source, without inventing a named system.
+            semantic_caption = None
+            inventory_caption = None
+            offsets.append(offset)
+            contexts.append([entry[1] for entry in [*markdown_path, *numbered_path]])
         if markdown:
+            semantic_caption = None
             level = len(markdown[1])
             markdown_path = [entry for entry in markdown_path if entry[0] < level]
             markdown_path.append((level, markdown[2]))
             numbered_path = []
         elif heading and _document_context_heading(text):
+            semantic_caption = None
             identifier = heading[1]
             numbered_path = [entry for entry in numbered_path if identifier.startswith(entry[0] + '.')]
             numbered_path.append((identifier, text))
@@ -399,6 +422,10 @@ def _document_inventory_caption_role(caption: str) -> str | None:
     from backend.nis.agent.tools.inventory_quantities import canonical_quantity_line, NUMBER
     value = canonical_quantity_line(caption.rstrip(':').strip())
     value = re.sub(r'^' + NUMBER + r'\s+', '', value, count=1)
+    # Extend only generic existing vocabulary families, never infer a device count.
+    for key, role in (('ecus','CONTROLLER'), ('gateways','GATEWAY')):
+        if re.fullmatch(VOCABULARY['roles'][key]['generic'], value):
+            return role
     for key, role in (('sensors', 'SENSOR'), ('actuators', 'ACTUATOR')):
         rule = VOCABULARY['roles'][key]
         if re.fullmatch(rule['nouns'], value) and re.fullmatch(rule['generic'], value):
@@ -415,6 +442,14 @@ def _document_inventory_member_role(text: str, context: list[str]) -> str | None
         return None
     from backend.nis.agent.tools.inventory_quantities import NUMBER, canonical_quantity_line, mask_invalid_quantity_tokens
     normalized = canonical_quantity_line(mask_invalid_quantity_tokens(text))
+    if role in {'CONTROLLER', 'GATEWAY'}:
+        caption = canonical_quantity_line(context[-1].rstrip(':').strip())
+        noun = caption[:-1] if caption.endswith('s') else caption
+        label = re.sub(r'^\s*[-*]\s*', '', normalized).strip()
+        if (not re.match(r'^\s*[-*]\s+', text) or not re.fullmatch(r'(?:[\w-]+\s+)*' + re.escape(noun), label, re.I)
+                or re.search(r'\b(?:optional(?:e[rsnm]?)?|additional|zusaetzlich|beispiel\w*|examples?|alternativ\w*|oder|or|must|shall|muss|steuert|controls|sendet|misst|of)\b', label, re.I)):
+            return None
+        return role
     counted = re.fullmatch(NUMBER + r'\s+([^,;]+)', normalized, re.I) if re.match(r'^\s*[-*]\s+', text) else None
     if counted:
         if counted[1] == '0' or re.search(r'\b(?:optional(?:e[rsnm]?)?|optionally|maximal|maximum|mindestens|minimum|hoechstens|at most|at least|bis zu|up to|beispiel\w*|examples?|alternativ\w*|oder|or|\w*typ(?:en)?|\w*types?|muss|must|shall)\b', normalized, re.I):
@@ -456,6 +491,8 @@ def _document_inventory_member_policy(text: str, context: list[str]):
     role = _document_inventory_member_role(text, context)
     if not role:
         return None
+    if role in {'CONTROLLER', 'GATEWAY'}:
+        return {'kind': 'CATEGORY', 'role': role, 'quantity': None}
     base = document_component_policy(text)
     from backend.nis.agent.tools.inventory_quantities import NUMBER, WORDS, canonical_quantity_line, mask_invalid_quantity_tokens
     counted = re.match(r'^' + NUMBER + r'\s+', canonical_quantity_line(mask_invalid_quantity_tokens(text)), re.I)
@@ -477,7 +514,7 @@ def document_source_scope(context: list[str]) -> list[str]:
     if not context:
         return []
     chapter = document_chapter_kind(context[-1])
-    if chapter in {'architecture', 'functions', 'requirements', 'interfaces', 'overview'} or _document_inventory_caption_role(context[-1]) is not None:
+    if chapter in {'architecture', 'functions', 'requirements', 'interfaces', 'overview', 'purpose'} or _document_inventory_caption_role(context[-1]) is not None:
         return context[:-1]
     return context[:]
 
@@ -536,6 +573,7 @@ def document_component_sources(rows: list, *, scope_prefix=''):
         heading = re.match(r'^(\d+(?:\.\d+)*)[.)]?\s+(.+)', logical)
         structural = heading[2] if heading else logical
         chapter = document_chapter_kind(structural)
+        bare_caption_boundary = row_policy is None and text.endswith(':')
         if markdown:
             level = len(markdown[1])
             markdown_path = [entry for entry in markdown_path if entry[0] < level]
@@ -592,14 +630,25 @@ def document_component_sources(rows: list, *, scope_prefix=''):
         illustration_header = chapter == 'illustration'
         if illustration_header:
             illustration_section = heading[1] if heading else ''
-        elif chapter is not None:
+        elif chapter is not None or bare_caption_boundary:
             illustration_section = None
         if (illustration_section is not None and function_section is None
-                and (row_policy is None or row_policy['kind'] == 'CATEGORY')):
+                and not (row_policy and row_policy['kind'] == 'FUNCTION')):
             row_policy = {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
             normative_row = True
-        if (any(document_chapter_kind(item) == 'illustration' for item in source_context)
+        if (not bare_caption_boundary and any(document_chapter_kind(item) == 'illustration' for item in source_context)
                 and not (row_policy and row_policy['kind'] == 'FUNCTION')):
+            row_policy = {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
+            normative_row = True
+        # A declared system purpose describes behavior; it does not install
+        # an additional controller/sensor merely because a device noun occurs.
+        # Explicit instance declarations retain their independent hardware claim.
+        purpose_scope = any(document_chapter_kind(caption) == 'purpose' for caption in source_context)
+        if purpose_scope and not bare_caption_boundary and not (row_policy and row_policy['kind'] in {'INSTANCE', 'REQUIREMENT'}):
+            row_policy = {'kind': 'FUNCTION', 'role': 'OTHER', 'quantity': None}
+        if any(document_chapter_kind(caption) == 'requirements' for caption in source_context):
+            # The public validator already treats this exact original context
+            # as normative. The output grammar must not force hardware there.
             row_policy = {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
             normative_row = True
         assurance_header = chapter in {'assurance', 'engineering_process'}
@@ -626,7 +675,7 @@ def document_component_sources(rows: list, *, scope_prefix=''):
         if (requirement_section is not None or requirement_lead) and not requirement_header:
             row_policy = {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
             normative_row = True
-        if re.match(r'^(?:Index|Inhaltsverzeichnis|Contents|Table of contents|Testfälle|Test cases|Verifikation|Verification|Varianten|Variants|Erweiterungen|Erweiterungsmöglichkeiten|Extensions|Systemkontext|System context|Zweck|Purpose|Betriebsmodi|Operating modes|(?:Safety|Security|Sicherheit)(?=\s*:?\s*$)|Software[- ]?Schnittstellen|Software interfaces|ROS2 Topics|Services)\b', structural, re.I):
+        if re.match(r'^(?:Index|Inhaltsverzeichnis|Contents|Table of contents|Testfälle|Test cases|Verifikation|Verification|Varianten|Variants|Erweiterungen|Erweiterungsmöglichkeiten|Extensions|Systemkontext|System context|Betriebsmodi|Operating modes|(?:Safety|Security|Sicherheit)(?=\s*:?\s*$)|Software[- ]?Schnittstellen|Software interfaces|ROS2 Topics|Services)\b', structural, re.I):
             excluded_section = heading[1] if heading else ''
             excluded_normative = bool(re.match(r'^(?:Index|Inhaltsverzeichnis|Contents|Table of contents|Testfälle|Test cases|Verifikation|Verification)\b', structural, re.I))
         elif heading and excluded_section is not None and (not excluded_section or not heading[1].startswith(excluded_section + '.')):
@@ -684,12 +733,14 @@ def document_component_sources(rows: list, *, scope_prefix=''):
                 if _document_inventory_member_role(item, prospective_context):
                     inventory_has_members = True
                     break
-        if function_header or (inventory_caption and inventory_has_members and not (row_policy and row_policy['kind'] == 'INSTANCE')):
+        if chapter == 'purpose' or function_header or (inventory_caption and inventory_has_members and not (row_policy and row_policy['kind'] == 'INSTANCE')):
             continue  # Listed members cover this caption; an empty category stays open.
         # Markdown headings and two-column numbered index rows navigate the
         # document; they do not declare additional installed hardware.
         if (markdown and not (inventory_caption and not inventory_has_members)) or re.match(r'^\|\s*\d+\s*\|[^|]+\|\s*$', text):
             continue
+        if text.endswith(':') and row_policy is None:
+            continue  # A bare unclassified caption is context, not hardware.
         if platform_section is not None and not normative_row:
             continue  # Platform metadata stays literal source context, not an executable function.
         if not normative_row and re.match(r'^(?:Direkte?\s+|Direct\s+)?(?:Sensorlinks?|sensor links?|Punkt-zu-Punkt-Links|point-to-point links?)\b', text, re.I):
@@ -783,6 +834,8 @@ def document_component_sources(rows: list, *, scope_prefix=''):
         split = len(clauses) > 1 and not normative_row and not function_table and (function_list or prefix or architecture_section is not None or explicit_installed_clause or ((mixed_hardware or counted_hardware_list) and not re.search(r'Funktion|Function|Anforderung|REQ|Testf', text, re.I)))
         for index, clause in enumerate(clauses if split else [text]):
             policy = row_policy if normative_row or function_table else (_document_inventory_member_policy(clause, source_context) or document_component_policy(clause))
+            if purpose_scope and not bare_caption_boundary and not (policy and policy['kind'] in {'INSTANCE', 'REQUIREMENT'}):
+                policy = {'kind': 'FUNCTION', 'role': 'OTHER', 'quantity': None}
             if function_section is not None and not (policy and policy['kind'] == 'REQUIREMENT'):
                 policy = {'kind': 'FUNCTION', 'role': 'OTHER', 'quantity': None}
             required = bool(_document_inventory_member_role(clause, source_context) or function_table or architecture_section is not None or split or in_functions or required_body or re.match(r'^(?:Funktionen?|Functions?)\s*:', text, re.I)
@@ -803,7 +856,7 @@ def document_component_sources(rows: list, *, scope_prefix=''):
                            'text': clause, **({'source_quote': text} if function_list else {}), 'policy': policy, 'required': required,
                            'source_context': source_context,
                            'inventory_role': _document_inventory_member_role(text, source_context),
-                           'source_intent': ('ILLUSTRATION' if illustration_section is not None or any(document_chapter_kind(item) == 'illustration' for item in source_context) else 'REQUIREMENT' if requirement_section is not None or requirement_lead or assurance_section is not None else 'INVENTORY' if _document_inventory_member_role(text, source_context) else 'OTHER'),
+                           'source_intent': ('ILLUSTRATION' if illustration_section is not None or any(document_chapter_kind(item) == 'illustration' for item in source_context) else 'PURPOSE' if purpose_scope else 'REQUIREMENT' if requirement_section is not None or requirement_lead or assurance_section is not None else 'INVENTORY' if _document_inventory_member_role(text, source_context) else 'OTHER'),
                            'function_scope': function_section is not None,
                            'function_heading': bool(function_section is not None and (heading or function_header))})
     # Adjacent normative rows form a bounded literal citation, rather than
@@ -1540,11 +1593,12 @@ def validate_document_interpretation(value, source: str, *, context_aliases=None
             positions.append(technology_context_values[bisect_right(technology_context_offsets, len(scope_prefix) + position) - 1])
             position = source.find(technology.source_quote, position + 1)
         allowed_contexts = {tuple(context) for context in positions}
-        if technology.source_context and tuple(technology.source_context) not in allowed_contexts:
-            semantic_errors.append(f'{technology.name}: unbelegter oder veralteter Technologie-Abschnittskontext.')
-        elif not technology.source_context and len(allowed_contexts) == 1:
+        if 'source_context' in technology.model_fields_set:
+            if tuple(technology.source_context) not in allowed_contexts:
+                semantic_errors.append(f'{technology.name}: unbelegter oder veralteter Technologie-Abschnittskontext.')
+        elif len(allowed_contexts) == 1:
             technology.source_context = list(next(iter(allowed_contexts)))
-        elif not technology.source_context and len(allowed_contexts) > 1:
+        elif len(allowed_contexts) > 1:
             semantic_errors.append(f'{technology.name}: Abschnittskontext fehlt bei mehrdeutigem Technologiezitat.')
     citation_errors = []
     quote_suggestions = {}
@@ -1654,11 +1708,12 @@ def validate_document_interpretation(value, source: str, *, context_aliases=None
             contexts.append(technology_context_values[bisect_right(technology_context_offsets, len(scope_prefix) + position) - 1])
             position = source.find(technology.source_quote, position + 1)
         unique_contexts = {tuple(context) for context in contexts}
-        if not technology.source_context and len(unique_contexts) == 1:
-            technology.source_context = list(next(iter(unique_contexts)))
-        elif not technology.source_context and len(unique_contexts) > 1:
-            semantic_errors.append(f'{technology.name}: Abschnittskontext fehlt bei mehrdeutiger Quellenangabe.')
-        if technology.source_context and technology.source_context not in contexts:
+        if 'source_context' not in technology.model_fields_set:
+            if len(unique_contexts) == 1:
+                technology.source_context = list(next(iter(unique_contexts)))
+            elif len(unique_contexts) > 1:
+                semantic_errors.append(f'{technology.name}: Abschnittskontext fehlt bei mehrdeutiger Quellenangabe.')
+        if tuple(technology.source_context) not in unique_contexts:
             semantic_errors.append(f'{technology.name}: unbelegter oder veralteter Abschnittskontext.')
     expected_transport_evidence = {
         (row['technology_id'], row['source_quote'], tuple(row['source_context']))
@@ -1733,11 +1788,15 @@ def validate_document_interpretation(value, source: str, *, context_aliases=None
             for item in result.components:
                 if item.source_context == unit['source_context'] and item.source_quote == unit.get('source_quote', unit['text']) and (item.kind != unit['policy']['kind'] or item.role != unit['policy']['role'] or item.quantity != unit['policy']['quantity']):
                     semantic_errors.append('Quellenangabe benötigt die belegte Einordnung ' + str(unit['policy']) + ': ' + unit['text'][:100])
-    for line in eligible_source.splitlines():
-        if document_device_aliases(line) and not re.search(r'^\s*REQ\b|\b(?:muss|müssen|must|shall)\b', line, re.I):
-            if not any(item.kind == 'INSTANCE' and item.role in {'CONTROLLER', 'GATEWAY'} and line.strip() in item.source_quote
+    for unit in document_component_sources(original_rows, scope_prefix=scope_prefix):
+        policy = unit['policy']
+        if (policy and policy['kind'] == 'INSTANCE' and policy['role'] in {'CONTROLLER', 'GATEWAY'}
+                and document_device_aliases(unit['text'])):
+            literal = unit.get('source_quote', unit['text'])
+            if not any(item.kind == 'INSTANCE' and item.role == policy['role']
+                       and literal in item.source_quote and item.source_context == unit['source_context']
                        for item in result.components):
-                semantic_errors.append('Konkret benannten Controller aus seiner eigenen Deklaration als INSTANCE erfassen: ' + line.strip())
+                semantic_errors.append('Konkret benannten Controller aus seiner eigenen Deklaration als INSTANCE erfassen: ' + literal)
     for component in result.components:
         if component.kind in {'INSTANCE', 'CATEGORY'} and re.search(r'\bcontroller\b', normalized_label(component.name)) and component.role not in {'CONTROLLER', 'GATEWAY'}:
             semantic_errors.append(f'{component.name}: ausdrücklich als Controller benannt; role CONTROLLER erforderlich.')
@@ -1911,18 +1970,64 @@ def document_fact_identity(fact: dict) -> str:
                       ensure_ascii=False, separators=(',', ':'))
 
 
-DOCUMENT_QUANTITY_PARSER_VERSION = 'inventory-source-v2'
+DOCUMENT_QUANTITY_PARSER_VERSION = 'inventory-source-v4'
 
 _DOCUMENT_QUANTITY_ROLES = {'sensors':'SENSOR','actuators':'ACTUATOR','ecus':'CONTROLLER','gateways':'GATEWAY'}
 
-def _quantity_roles_with_unquantified_category(components, evidence):
+_BLOCK = re.compile(r"\b(?:optional(?:e[rsnm]?)?|additional|zus(?:aetz|ätz)lich(?:e[rsnm]?)?|beispiel\w*|examples?|alternativ\w*|oder|or|type|typen?|arten|muss|must|shall)\b",re.I)
+_ROLE = {'sensors':'SENSOR','actuators':'ACTUATOR','ecus':'CONTROLLER','gateways':'GATEWAY'}
+
+def _document_coverage_candidates(source, components, evidence, units, *, parser_version, fact_identity, system_scope):
+    """Derive candidates only; never confirm coverage or alter quantity authority."""
+    import hashlib, json
+    from backend.nis.agent.tools.inventory_quantities import canonical_quantity_line
+    source_hash=hashlib.sha256(source.encode('utf-8')).hexdigest()
+    facts={fact_identity(f):f for f in components}
+    candidates=[]
+    for child_id,child in facts.items():
+        if child.get('kind')!='CATEGORY' or child.get('quantity') is not None:continue
+        context=child.get('source_context') or []
+        if not context:continue
+        caption=context[-1].strip().rstrip(':').strip()
+        family=canonical_quantity_line(caption)
+        quote=child.get('source_quote','')
+        if _BLOCK.search(caption) or _BLOCK.search(quote):continue
+        noun=family[:-1] if family.endswith('s') else family
+        label=canonical_quantity_line(re.sub(r'^\s*[-*]\s*','',quote).strip())
+        if not re.fullmatch(r'(?:[\w-]+\s+)*'+re.escape(noun),label,re.I):continue
+        matches=[u for u in units if u.get('text','').strip()==quote.strip() and u.get('source_context',[])==context
+                 and u.get('source_intent')=='INVENTORY' and u.get('inventory_role')==child.get('role')]
+        if len(matches)!=1:continue
+        scope=system_scope(context)
+        parents=[]
+        for row in evidence:
+            if row.get('basis')!='EXPLICIT_QUANTITY' or row.get('source_context')!=scope or row.get('family')!=family:continue
+            if _ROLE.get(row.get('role'))!=child.get('role') or type(row.get('quantity')) is not int or row['quantity']<1:continue
+            ids=row.get('fact_ids') or []
+            for parent_id in ids:
+                parent=facts.get(parent_id)
+                if parent and parent.get('kind')=='INSTANCE' and parent.get('role')==child.get('role') and parent.get('quantity')==row['quantity'] and system_scope(parent.get('source_context',[]))==scope:
+                    parents.append((parent_id,row['id']))
+        if len(parents)!=1:continue
+        parent_id,evidence_id=parents[0]
+        body={'source_sha256':source_hash,'parser_version':parser_version,'scope':scope,'family':family,
+              'role':child['role'],'parent_fact_id':parent_id,'parent_evidence_id':evidence_id,'member_fact_id':child_id, 'parent_name':facts[parent_id]['name']}
+        group_id=hashlib.sha256(json.dumps(body,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+        candidates.append({'id':group_id,**body})
+    return candidates
+
+
+def _quantity_roles_with_unquantified_category(components, evidence, covered_fact_ids=(), candidate_fact_ids=()):
     """Categories need their existing review unless a same-scope total covers them."""
     roles=set()
     for fact in components:
-        if fact.get('kind') != 'CATEGORY' or fact.get('quantity') is not None:
+        if fact.get('kind') != 'CATEGORY' or fact.get('quantity') is not None or document_fact_identity(fact) in covered_fact_ids:
             continue
         role=next((key for key,value in _DOCUMENT_QUANTITY_ROLES.items() if value==fact.get('role')),None)
         if role is None:
+            continue
+        if document_fact_identity(fact) in candidate_fact_ids:
+            roles.add(role)
             continue
         scope=document_system_scope(fact.get('source_context',[]))
         rule=VOCABULARY['roles'][role]
@@ -1933,8 +2038,8 @@ def _quantity_roles_with_unquantified_category(components, evidence):
             roles.add(role)
     return roles
 
-def _mark_category_unknown(resolved, components, evidence):
-    for role in _quantity_roles_with_unquantified_category(components,evidence):
+def _mark_category_unknown(resolved, components, evidence, covered_fact_ids=(), candidate_fact_ids=()):
+    for role in _quantity_roles_with_unquantified_category(components,evidence,covered_fact_ids,candidate_fact_ids):
         # Do not suppress a prior real conflict or a distinct scope ambiguity.
         state=resolved['roles'][role]
         if state['state']=='KNOWN' or (state['state']=='UNKNOWN' and not state['evidence_ids']):
@@ -2002,14 +2107,13 @@ def document_quantity_analysis(source: str, components=()):
         policies=policy_by_ref.get(rows[index]['source_ref'],[])
         if not policies or all(unit.get('source_intent') in {'ILLUSTRATION','TYPE','OPTIONAL'} for unit in policies):
             continue
-        base=document_component_policy(row['source_quote'].strip())
         zero=row['quantity']==0 and explicit_zero_quantity(row['source_quote'])
         matching_units=[unit for unit in policies if unit.get('policy')
                         and unit['policy'].get('kind')=='INSTANCE'
                         and unit['policy'].get('role')==_DOCUMENT_QUANTITY_ROLES[row['role']]
                         and unit['policy'].get('quantity')==row['quantity']]
         normative_host = None
-        if not zero and not matching_units and not (base and base['kind']=='INSTANCE' and base['role']==_DOCUMENT_QUANTITY_ROLES[row['role']]):
+        if not zero and not matching_units:
             normative_host = _document_normative_controller_host(row, policies)
             if normative_host is None:
                 continue
@@ -2067,7 +2171,8 @@ def document_quantity_analysis(source: str, components=()):
             if (not has_total and any(row['basis']=='REVIEWABLE_INVENTORY_MEMBER' for row in rows_in_scope)
                     and any(row['basis']=='EXPLICIT_QUANTITY' for row in rows_in_scope)):
                 resolved['roles'][role].update(state='UNKNOWN',quantity=None)
-    _mark_category_unknown(resolved,components,evidence)
+    coverage_groups=_document_coverage_candidates(source,components,evidence,units,parser_version=DOCUMENT_QUANTITY_PARSER_VERSION,fact_identity=document_fact_identity,system_scope=document_system_scope)
+    _mark_category_unknown(resolved,components,evidence,candidate_fact_ids={g['member_fact_id'] for g in coverage_groups})
     questions=[]
     groups=[group for group in resolved['conflicts'] if resolved['roles'][group['role']]['state']=='CONFLICT']
     # UNKNOWN never offers a made-up resolution; it remains a blocking question.
@@ -2101,15 +2206,31 @@ def document_quantity_analysis(source: str, components=()):
             'members':[{'id':row['id'],'name':row['name'],'source_quote':row['source_quote'],
                         'source_context':row['source_context_full'],'fact_ids':row['fact_ids']} for row in own_members]})
     return {'parser_version':DOCUMENT_QUANTITY_PARSER_VERSION,'source_sha256':digest,
-            'roles':resolved['roles'],'evidence':evidence,'questions':questions}
+            'roles':resolved['roles'],'evidence':evidence,'questions':questions,'coverage_groups':coverage_groups}
 
 def validate_document_quantity_answers(source: str, components: list[dict], questions, answers,
-                                       *, project_id=None, expected_project_id=None):
+                                       *, project_id=None, expected_project_id=None, coverage_answers=()):
     """Re-derive source authority; selections never grant model approval."""
     from copy import deepcopy
     from backend.nis.engineering.projects.project_context import normalize_context_project_id
     from backend.nis.agent.tools.inventory_quantities import resolve_quantity_evidence
     analysis=document_quantity_analysis(source,components)
+    groups={row['id']:row for row in analysis['coverage_groups']}
+    selected={}
+    if not isinstance(coverage_answers,(list,tuple)):
+        raise ValueError('Ungültige Abdeckungsentscheidungen.')
+    if coverage_answers and (not project_id or not expected_project_id or normalize_context_project_id(project_id)!=normalize_context_project_id(expected_project_id)):
+        raise ValueError('Abdeckungsentscheidung gehört nicht zum aktuellen Projekt.')
+    for answer in coverage_answers:
+        if not isinstance(answer,dict) or answer.get('coverage_confirmed') is not True: raise ValueError('Abdeckung benötigt ausdrückliche Bestätigung.')
+        group=groups.get(answer.get('coverage_group_id'))
+        if not group or answer.get('parent_fact_id')!=group['parent_fact_id'] or answer.get('member_fact_id')!=group['member_fact_id'] or answer.get('quantity')!=0 or answer.get('role')!=group['role']:
+            raise ValueError('Abdeckungsentscheidung ist nicht aktuell quellengebunden.')
+        child=next((fact for fact in components if document_fact_identity(fact)==group['member_fact_id']),None)
+        if not child or answer.get('label')!=child['name'] or answer.get('source_quote')!=child['source_quote'] or answer.get('source_context',[])!=child.get('source_context',[]):
+            raise ValueError('Abdeckungsentscheidung gehört nicht zum konkreten Mitglied.')
+        if group['member_fact_id'] in selected: raise ValueError('Mehrfache Abdeckungsentscheidung.')
+        selected[group['member_fact_id']]=group
     required=analysis['questions']
     if not isinstance(questions,list) or questions!=required:
         raise ValueError('Mengenfragen für Geräte gehören nicht zur aktuellen unveränderten Quelle.')
@@ -2164,13 +2285,16 @@ def validate_document_quantity_answers(source: str, components: list[dict], ques
                               for fid in row['fact_ids']})})
     dropped_facts-=retained_facts
     effective=[deepcopy(fact) for fact in components if document_fact_identity(fact) not in dropped_facts]
+    effective_ids={document_fact_identity(fact) for fact in effective}
+    if any(group['parent_fact_id'] not in effective_ids or group['member_fact_id'] not in effective_ids for group in selected.values()):
+        raise ValueError('Geräteabdeckung verweist auf einen ausgeschlossenen Mengenbefund.')
     retained_evidence=[row for row in analysis['evidence'] if row['id'] not in dropped_evidence]
     resolved=resolve_quantity_evidence(retained_evidence)
-    _mark_category_unknown(resolved,effective,retained_evidence)
+    _mark_category_unknown(resolved,effective,retained_evidence,selected,{g['member_fact_id'] for g in analysis['coverage_groups']})
     if resolved['conflicts'] or any(state['state'] != 'KNOWN' and state['evidence_ids'] and state.get('unknown_reason')!='UNQUANTIFIED_CATEGORY' for state in resolved['roles'].values()):
         raise ValueError('Die gewählten Gerätemengen lassen weiterhin einen Quellenkonflikt oder UNKNOWN offen.')
     return {'quantity_analysis':{**analysis,'roles':resolved['roles']},'quantity_decisions':decisions,
-            'effective_components':effective,'superseded_quantity_fact_ids':sorted(dropped_facts)}
+            'effective_components':effective,'superseded_quantity_fact_ids':sorted(dropped_facts), 'coverage_decisions':list(selected.values())}
 
 def _validate_source_device_quantities(devices: dict, evidence: dict, *, complete: bool):
     """Apply reviewed source counts to whole inventory, not each generation profile."""
@@ -2240,10 +2364,13 @@ def reviewed_document_evidence(prompt: str, *, include_source: bool = False, exp
         raise ValueError('Dokumententscheidungen gehören zu einem anderen Projekt.')
     technology_decisions = validate_document_technology_answers(
         interpretation['technologies'], technology_questions, technology_answers, digest, source)
+    raw_answers=value.get('answers', [])
+    if not isinstance(raw_answers,list): raise ValueError('Ungültige Dokumentantworten.')
+    coverage_answers=[answer for answer in raw_answers if isinstance(answer,dict) and answer.get('coverage_group_id') is not None]
     quantity_review = validate_document_quantity_answers(
         source, interpretation['components'], value.get('quantity_questions', []),
         value.get('quantity_answers', []), project_id=value.get('project_id'),
-        expected_project_id=expected_project_id)
+        expected_project_id=expected_project_id, coverage_answers=coverage_answers)
     if not current_quantity_review:
         # Legacy facts retain their ordinary source/instance validation, but
         # cannot silently acquire the newly introduced total-count authority.
@@ -2260,7 +2387,7 @@ def reviewed_document_evidence(prompt: str, *, include_source: bool = False, exp
             'source_sha256': digest, 'source_chars': len(source),
             **({'source_text': source} if include_source else {}),
             'components': interpretation['components'], 'technologies': interpretation['technologies'],
-            'questions': value.get('questions', []), 'answers': value.get('answers', []),
+            'questions': value.get('questions', []), 'answers': [a for a in raw_answers if not (isinstance(a,dict) and a.get('coverage_confirmed') and not a.get('coverage_group_id'))],
             'technology_conflicts': derived_questions, 'technology_answers': technology_answers,
             'technology_decisions': technology_decisions,
             **quantity_review,
@@ -2505,6 +2632,8 @@ def prepare_reference_design(arguments: dict) -> dict:
     catalog['reference_planning_contract_revision'] = REFERENCE_PLANNING_CONTRACT_REVISION
     catalog['source_technology_decisions'] = deepcopy(evidence['technology_decisions'])
     catalog['source_quantity_decisions'] = deepcopy(evidence['quantity_decisions'])
+    reverse_fact_ids = {original: key for key, original in fact_id_map.items()}
+    catalog['source_coverage_decisions'] = [{**deepcopy(group), 'parent_fact_ref': reverse_fact_ids[group['parent_fact_id']], 'member_fact_ref': reverse_fact_ids[group['member_fact_id']]} for group in evidence['coverage_decisions']]
     catalog_digest = _reference_digest(catalog)
     return {'request': payload, 'project_id': project_id,
             'request_sha256': _reference_digest({'project_id': project_id, 'request': payload, 'catalog': catalog_digest}),
@@ -3428,8 +3557,22 @@ def _validate_reference_design(result: dict, prepared: dict, *, profile=None, in
             actual_names = {name_identity(devices[key]['name']) for key in represented}
             if expected_names and (not actual_names <= expected_names if partial_inventory else actual_names != expected_names):
                 raise ValueError('Explizite ursprüngliche Instanzidentität muss im bestehenden quellenbezogenen Namenspfad erhalten bleiben.')
+    verified_coverage={entry['id']:entry for entry in current['source_evidence'].get('coverage_decisions',[])}
     for answer in current['source_evidence']['answers']:
         if answer.get('coverage_confirmed'):
+            decision=verified_coverage.get(answer.get('coverage_group_id'))
+            if not decision: raise ValueError('Geräteabdeckung besitzt keine serverseitig geprüfte Quellenbindung.')
+            id_lookup={original:key for key,original in current['fact_id_map'].items()}
+            parent=id_lookup.get(decision['parent_fact_id']); member=id_lookup.get(decision['member_fact_id'])
+            if parent is None or member is None:
+                raise ValueError('Geprüfte Geräteabdeckung besitzt keine aktuellen Quellenidentitäten.')
+            if member in facts and parent in facts:
+                member_devices=set(bound.get(member,[])); parent_devices=set(bound.get(parent,[]))
+                if member_devices - parent_devices:
+                    raise ValueError('Abgedecktes Listenmitglied muss an dieselben Teilnehmer der bestätigten Elternmenge gebunden sein.')
+                label=facts[member]['name'].strip().casefold()
+                if any(label not in devices[key]['name'].casefold() for key in member_devices):
+                    raise ValueError('Benanntes Listenmitglied benötigt seinen ursprünglichen Gerätenamen.')
             continue
         matching = [fact_id for fact_id, fact in facts.items() if fact['kind'] == 'CATEGORY'
                     and fact['name'] == answer.get('label')

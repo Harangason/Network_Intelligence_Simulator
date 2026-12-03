@@ -18,6 +18,7 @@ export type DocumentQuantityAnalysis = {
   parser_version: string; source_sha256: string;
   roles: Record<DocumentQuantityRole, { state: 'KNOWN' | 'UNKNOWN' | 'CONFLICT'; quantity: number | null; evidence_ids: string[] }>;
   questions: DocumentQuantityQuestion[];
+  coverage_groups?: { id: string; source_sha256: string; parser_version: string; scope: string[]; family: string; role: string; parent_fact_id: string; parent_name: string; parent_evidence_id: string; member_fact_id: string }[];
 };
 
 /** Transport contracts only. Engineering orchestration lives in Python Agent Core. */

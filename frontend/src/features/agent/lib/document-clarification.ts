@@ -4,7 +4,7 @@ import type { DocumentIntakeProposal, DocumentQuantityQuestion } from './enginee
 
 type DeviceRole = 'CONTROLLER' | 'GATEWAY' | 'SENSOR' | 'ACTUATOR';
 type DocumentFact = DocumentIntakeProposal['interpretation']['components'][number];
-export type DocumentDeviceQuestion = { id: string; label: string; role: DeviceRole | 'OTHER'; source_quote: string; source_context?: string[]; covered_by?: string[] };
+export type DocumentDeviceQuestion = { id: string; label: string; role: DeviceRole | 'OTHER'; source_quote: string; source_context?: string[]; covered_by?: string[]; coverage_group_id?: string; parent_fact_id?: string; member_fact_id?: string };
 export type DocumentTechnologyConflict = NonNullable<DocumentIntakeProposal['technology_conflicts']>[number];
 export type DocumentTechnologyDecision = { selected_evidence_id: string; scope_confirmation?: 'SAME_PROJECT_TOTAL'; quantity_meaning_confirmation?: 'NETWORK_COUNT' };
 export type ReviewedDocumentEquipment = {
@@ -157,6 +157,16 @@ export function documentDeviceQuestions(source: string, proposal?: DocumentIntak
     }
     if (complete && references.length) question.covered_by = [...new Set(references)];
   }
+  for (const question of result) {
+    const fact = proposal?.interpretation.components.find(item => item.kind === 'CATEGORY' && item.role === question.role
+      && item.source_quote === question.source_quote && item.name === question.label
+      && JSON.stringify(item.source_context ?? []) === JSON.stringify(question.source_context ?? []));
+    const groups = (proposal?.quantity_analysis?.coverage_groups ?? []).filter(group => fact && group.member_fact_id === documentFactIdentity(fact));
+    if (groups.length === 1) {
+      const group = groups[0]; question.covered_by = [group.parent_name];
+      question.coverage_group_id = group.id; question.parent_fact_id = group.parent_fact_id; question.member_fact_id = group.member_fact_id;
+    }
+  }
   return result;
 }
 
@@ -167,7 +177,10 @@ export function reviewDocumentEquipment(source: string, proposal: DocumentIntake
   const answers = documentDeviceQuestions(source, proposal).flatMap<ReviewedDocumentEquipment['answers'][number]>(question => {
     const value = values[question.id];
     if (value === undefined || value === '') return [];
-    if (value === 'covered' && question.role !== 'OTHER' && question.covered_by?.length) return [{ ...question, role: question.role, quantity: 0, minimum: false, coverage_confirmed: true }];
+    if (value === 'covered' && question.role !== 'OTHER' && question.covered_by?.length) {
+      if (question.coverage_group_id && values[`coverage-group:${question.id}`] !== question.coverage_group_id) throw new Error('Diese Geräteabdeckung bitte zur aktuellen Quellenrevision erneut bestätigen.');
+      return [{ ...question, role: question.role, quantity: 0, minimum: false, coverage_confirmed: true }];
+    }
     if (!/^\d+$/.test(value) || Number(value) > 1000) throw new Error(`Ungültige Anzahl für ${question.label}.`);
     if (question.role === 'OTHER' && value === '0') return [];
     const role = question.role === 'OTHER' ? roleAnswers[question.id] : question.role;
@@ -324,7 +337,7 @@ export function readReviewedDocumentEquipment(source: string): ReviewedDocumentE
     }
     if (answer.coverage_confirmed && (!Array.isArray(answer.covered_by) || !answer.covered_by.length || answer.quantity !== 0
       || JSON.stringify([...answer.covered_by].sort()) !== JSON.stringify([...(question.covered_by ?? [])].sort())
-      || !answer.covered_by.every(reference => equipment.devices.some(item => item.name === reference && sameDocumentSystem(item.source_context, answer.source_context))
+      || !answer.covered_by.every(reference => equipment.devices.some(item => item.name === reference && (Boolean(answer.coverage_group_id) || sameDocumentSystem(item.source_context, answer.source_context)))
         || equipment.questions.some(question => question.id === reference && question.id !== answer.id && sameDocumentSystem(question.source_context, answer.source_context))))) {
       throw new Error('Die Abdeckung der Gerätegruppe ist nicht belegt.');
     }
@@ -337,13 +350,32 @@ function documentChapterKind(caption: string) {
   return Object.entries(inventoryVocabulary.document_chapters).find(([, pattern]) => new RegExp(`^(?:${pattern})$`, 'iu').test(title))?.[0];
 }
 
+/** Match only generic source inventory captions using the same vocabulary and notation as the backend. */
+function documentInventoryCaption(caption: string): boolean {
+  const number = `(?:\\p{Nd}+|${Object.keys(inventoryVocabulary.count_words).join('|')})`;
+  const labels = Object.values(inventoryVocabulary.roles).map(rule => `(?:${rule.nouns})`).join('|')
+    + '|' + inventoryVocabulary.roles.ecus.additional_compute;
+  let value = caption.replace(/:+$/u, '').trim().toLowerCase()
+    .replace(/^\s*\p{Nd}+[.)]\s+/u, '')
+    .replace(/([a-zäöü]+)-\/([a-zäöü]+)/gu, '$1$2')
+    .replace(/ä/gu, 'ae').replace(/ö/gu, 'oe').replace(/ü/gu, 'ue').replace(/ß/gu, 'ss')
+    .replace(/[*_`]/gu, '').trim().replace(/^[-+]\s+/u, '');
+  const after = value.match(new RegExp(`^\\s*((?:(?:${inventoryVocabulary.modifiers})\\s+){0,3}(?:${labels}))\\s*[:=]\\s*(${number})\\s*$`, 'u'));
+  if (after) value = `${after[2]} ${after[1]}`;
+  value = value.replace(/[^a-z0-9]+/gu, ' ').trim().replace(new RegExp(`^${number}\\s+`, 'u'), '');
+  const matches = (pattern: string) => new RegExp(`^(?:${pattern})$`, 'u').test(value);
+  return matches(inventoryVocabulary.roles.ecus.generic) || matches(inventoryVocabulary.roles.gateways.generic)
+    || (matches(inventoryVocabulary.roles.sensors.nouns) && matches(inventoryVocabulary.roles.sensors.generic))
+    || (matches(inventoryVocabulary.roles.actuators.nouns) && matches(inventoryVocabulary.roles.actuators.generic));
+}
+
 export function documentSourceScope(context: string[]) {
   if (!context.length) return [];
-  return ['architecture', 'functions', 'requirements', 'interfaces', 'overview'].includes(documentChapterKind(context.at(-1)!) ?? '') ? context.slice(0, -1) : [...context];
+  return ['architecture', 'functions', 'requirements', 'interfaces', 'overview', 'purpose'].includes(documentChapterKind(context.at(-1)!) ?? '') || documentInventoryCaption(context.at(-1)!) ? context.slice(0, -1) : [...context];
 }
 
 export function documentSystemScope(context: string[]) {
-  const index = context.findIndex(label => documentChapterKind(label) !== undefined);
+  const index = context.findIndex(label => documentChapterKind(label) !== undefined || documentInventoryCaption(label));
   return index < 0 ? [...context] : context.slice(0, index);
 }
 

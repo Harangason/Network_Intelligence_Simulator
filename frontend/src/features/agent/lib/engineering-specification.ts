@@ -722,25 +722,7 @@ const PROSE_HARDWARE_LABEL_PATTERN =
 const DIRECT_CREATION_PATTERN =
   /\b(lege|leg|erstelle|erstell\w*|erzeuge|generiere|registriere|anlegen|aufbauen)\b/i;
 
-const COUNT_WORDS: Record<string, number> = {
-  ein: 1,
-  eine: 1,
-  einem: 1,
-  einen: 1,
-  einer: 1,
-  eins: 1,
-  zwei: 2,
-  drei: 3,
-  vier: 4,
-  fuenf: 5,
-  funf: 5,
-  sechs: 6,
-  sieben: 7,
-  acht: 8,
-  neun: 9,
-  zehn: 10,
-  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
-};
+const COUNT_WORDS: Record<string, number> = inventoryVocabulary.count_words;
 
 const COUNT_TOKEN = "(\\d+|" + Object.keys(COUNT_WORDS).join("|") + ")";
 

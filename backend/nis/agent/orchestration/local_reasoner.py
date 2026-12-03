@@ -350,6 +350,10 @@ def _reference_additional_communication_id(key):
     return 'extra:' + key
 
 
+class _ReferenceCommunicationNoProgress(ValueError):
+    """The selected producer page requests continuation without a new row."""
+
+
 def _reference_expand_communication_page(decoded, primary_slots=None, communication_ids=None):
     """Decode private reserved slots; retain each independently authored value."""
     if decoded.get('communication', []) != []:
@@ -406,9 +410,35 @@ def _reference_expand_communication_page(decoded, primary_slots=None, communicat
                         raise ValueError('Eine neue Busanfrage benötigt eine bekannte ID oder extra:<Zusatzschlüssel>.')
                     _reference_additional_communication_id(reference[6:])
     if not complete and not rows:
-        raise ValueError('Kommunikationsfortsetzung ohne neue Nachricht ist kein Fortschritt; offene Entscheidungen in unresolved benennen.')
+        raise _ReferenceCommunicationNoProgress('Kommunikationsfortsetzung ohne neue Nachricht ist kein Fortschritt; offene Entscheidungen in unresolved benennen.')
     decoded['communication'] = rows
     return complete
+
+
+def _reference_communication_progress_correction(known, producer_ids, page, devices):
+    """Describe the rejected page without inferring completion or authoring rows."""
+    producers = [row['id'] for row in devices
+                 if row.get('kind') in {'CONTROLLER', 'GATEWAY', 'SENSOR', 'ACTUATOR'}]
+    selected = set(producer_ids)
+    last_index = max((index for index, identity in enumerate(producers) if identity in selected), default=-1)
+    return {
+        'selected_producer_device_ids': list(producer_ids),
+        'communication_page': page,
+        'already_accepted_message_count': len(known),
+        'accepted_selected_sender_count': sum(row.get('producer_device_id') in selected for row in known),
+        'later_sender_count': sum(identity not in selected for identity in producers[last_index + 1:]),
+        'instruction': (
+            'Die abgelehnte Seite enthält keine neue Nachricht und wurde nicht übernommen. '
+            'communication_complete gilt nur für die aktuell ausgewählten Sender, nicht für später folgende Sender. '
+            'Prüfe deren tatsächlich noch erforderliche Nachrichten gegen vollständige Quelle, '
+            'Ports, Bestand und offene Entscheidungen. Wenn Nachrichten dieser Sender fehlen, '
+            'liefere mindestens einen neuen gültigen Wert und setze false nur bei weiterem Bedarf. '
+            'Nur wenn diese Sender fachlich vollständig bearbeitet sind, darf eine leere Auswahl true erhalten. '
+            'Spätere Sender folgen gesondert; offene Entscheidungen bleiben unresolved. '
+            'Keine Nachricht erfinden, ändern, kopieren oder allein aufgrund der Rückmeldung verwerfen. '
+            'Alle Quellen-, Wire-, Identitäts- und Fachprüfungen bleiben maßgeblich.'
+        ),
+    }
 
 
 def _reference_communication_identity_correction(known, proposed, producer_ids, page):
@@ -3785,6 +3815,11 @@ class LocalEngineeringReasoner:
                         if communication_identity_correction is not None:
                             correction += '\nnis_communication_correction=' + json.dumps(
                                 communication_identity_correction, ensure_ascii=False, separators=(',', ':'))
+                        if communication_ids is not None and isinstance(error, _ReferenceCommunicationNoProgress):
+                            correction += '\nnis_communication_progress_correction=' + json.dumps(
+                                _reference_communication_progress_correction(
+                                    selected_known_communication, producer_ids, communication_page, current['devices']),
+                                ensure_ascii=False, separators=(',', ':'))
                         if (inventory_target and inventory_target.get('proposed_names')
                                 and any(reason in str(error) for reason in ('eindeutige Namen', 'Mengenplätze'))):
                             correction += ' ' + _reference_inventory_name_correction(

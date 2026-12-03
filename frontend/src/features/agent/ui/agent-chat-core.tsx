@@ -4273,8 +4273,8 @@ export function EngineeringAgentWizard({
               </select> : null}
               <input type="number" min="0" max="1000" step="1" aria-label={`Anzahl ${question.label}`} disabled={effectiveBusy}
                 value={activeDocumentAnswers[question.id] === 'covered' ? '' : activeDocumentAnswers[question.id] ?? ''} onChange={event => setDocumentAnswers({ source: documentSourceIdentity, project: projectId, values: { ...activeDocumentAnswers, [question.id]: event.target.value } })} /></label>
-              {question.covered_by?.length ? <label><input type="checkbox" checked={activeDocumentAnswers[question.id] === 'covered'} disabled={effectiveBusy}
-                onChange={event => setDocumentAnswers({ source: documentSourceIdentity, project: projectId, values: { ...activeDocumentAnswers, [question.id]: event.target.checked ? 'covered' : '' } })} />
+              {question.covered_by?.length ? <label><input type="checkbox" checked={activeDocumentAnswers[question.id] === 'covered' && (!question.coverage_group_id || activeDocumentAnswers[`coverage-group:${question.id}`] === question.coverage_group_id)} disabled={effectiveBusy}
+                onChange={event => setDocumentAnswers({ source: documentSourceIdentity, project: projectId, values: { ...activeDocumentAnswers, [question.id]: event.target.checked ? 'covered' : '', ...(question.coverage_group_id ? { [`coverage-group:${question.id}`]: event.target.checked ? question.coverage_group_id : '' } : {}) } })} />
                 Vorhandene Teilnehmer und getrennt beantwortete Gerätegruppen decken diese Übersicht ab: {question.covered_by.map(reference => documentQuestions.find(item => item.id === reference)?.label ?? reference).join(', ')}</label> : null}
               <small>Quelle: {question.source_quote}</small></div>)}
             {!currentDocumentProposal && <button className="button secondary" type="button" disabled={effectiveBusy} onClick={adoptDocumentEquipment}>Geprüfte Dokumentangaben übernehmen</button>}

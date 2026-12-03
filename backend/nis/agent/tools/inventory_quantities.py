@@ -5,11 +5,7 @@ import re
 
 VOCABULARY = json.loads((Path(__file__).resolve().parents[2] /
     'domain/inventory-vocabulary.json').read_text(encoding='utf8'))
-WORDS = {'ein': 1, 'eine': 1, 'einen': 1, 'einem': 1, 'einer': 1, 'eins': 1,
-         'zwei': 2, 'drei': 3, 'vier': 4, 'fuenf': 5, 'funf': 5, 'sechs': 6,
-         'sieben': 7, 'acht': 8, 'neun': 9, 'zehn': 10,
-         'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
-         'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10}
+WORDS = VOCABULARY['count_words']
 NUMBER = r'(\d+|' + '|'.join(WORDS) + ')'
 INSTALLATION_ASSERTION = r'\b(?:installiert|verbaut|vorhanden|installed|fitted|mounted|present)\b'
 
