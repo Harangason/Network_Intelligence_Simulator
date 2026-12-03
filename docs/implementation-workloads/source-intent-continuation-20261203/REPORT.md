@@ -64,3 +64,19 @@ ausgeschlossen. Der frische kanonische SQL-/Katalog-/Reviewnachlauf bestand
 Alle907 Frontendtests in97 entdeckten Dateien und der Typecheck sind bestanden.
 Der zuvor genannte1426/41-Nachweis gehört zum Stand vor dieser Paritätskorrektur;
 der vollständige Releasegate des abschließenden Standes bleibt weiterhin offen.
+
+
+Die vollständige kanonische Runde4c9 vom03.12.2026 endete vor dem Imagebau
+mit23639 bestandenen Backendtests,97 bestandenen Untertests,3 expliziten Skips,
+einer bekannten Warnung und genau einem Fehler: Die vorhandene Strukturzuordnung
+enthielt acht Regressionstestdateien noch nicht. Der unveränderte
+Strukturprüfer erkannte die Lücke. Die Zuordnung wurde über den vorhandenen
+structure_mapping.reconcile-Dienst vervollständigt; Prüfanforderungen bleiben
+unverändert. Originalreceipt und Fehlerlog bleiben FAIL, sämtliche Produktquellen
+waren während der Vollrunde unverändert. Ein neuer vollständiger Gate-PASS und
+alle zwölf nativen erfolgreichen Simulationen stehen weiterhin aus.
+
+Der gezielte Nachlauf aller sechs vorhandenen Struktur-Testdateien bestand
+42 Tests ohne Fehler oder Skips in14,505 Sekunden. Die eigene Wegwerfdatenbank
+wurde regulär entfernt und ihre Abwesenheit positiv geprüft. Dies ersetzt
+nicht den erforderlichen neuen vollständigen Releasegate.
