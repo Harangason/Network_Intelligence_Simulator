@@ -65,7 +65,9 @@ def test_native_framing_rejects_identity_override_foreign_slots_and_empty_contin
     ids=binding();data=framed(ids,{'source_port_id':'p'})
     if which=='primary-id':data['primary_measurement_slots']['sensor']['id']='forged'
     elif which=='extra-id':data['communication_by_id'][ids['additional'][0]]={'id':'forged'}
-    elif which=='occupied-key':ids['occupied'].append('extra:'+ids['additional'][0])
+    elif which=='occupied-key':
+        ids['occupied'].append('extra:'+ids['additional'][0])
+        data['communication_by_id'][ids['additional'][0]]={'producer_device_id':'controller'}
     elif which=='too-many':data['communication_by_id']['fourth-extra']=None
     elif which=='primary-role':data['primary_measurement_slots']['sensor']['role']='FEEDBACK'
     else:

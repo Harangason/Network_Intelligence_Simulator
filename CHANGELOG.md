@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.3 – 2026-12-03
+
+- Die lokale KI erhält konkrete Korrekturhinweise zu bereits vorhandenen Nachrichten auch dann, wenn sie ein optionales leeres Modellfeld weglässt.
+- Leere Platzhalter auf fortgesetzten Planungsseiten erzeugen keine falschen ID-Kollisionen. Vorhandene Nachrichten und Anfragebezüge bleiben erhalten; neue doppelte oder unbelegte Nachrichten bleiben gesperrt.
+
 ## 1.2.2 – 2026-12-02
 
 - Die doppelte Erkennung einer einzeln genannten Sensor- oder Aktorrolle wurde korrigiert. Getrennte Geräte, Rollen und Mengen bleiben erhalten.

@@ -80,3 +80,33 @@ def test_actual_native_duplicate_key_cannot_overwrite_its_primary_value():
     assert all(row['id'].startswith('extra:') for row in rows[len(primary):])
     assert all(row['role']=='MEASUREMENT' for row in rows[:len(primary)])
     intake._reference_unique(rows,'id','Kommunikation')
+
+
+def test_null_known_keys_do_not_redeclare_or_remove_retained_messages():
+    known=[{'id':'extra:retained-a','signal_name':'first'}, {'id':'extra:retained-b','signal_name':'second'}]
+    before=deepcopy(known)
+    reservation=ids([row['id'] for row in known])
+    data=page({'retained-a':None,'retained-b':None})
+    assert reasoner._reference_expand_communication_page(data,{'sensor':'measurement:source'},reservation)
+    assert [row['id'] for row in data['communication']]==['derived-primary']
+    assert known==before
+
+
+def test_null_known_request_keeps_its_existing_response_relationship():
+    request={'id':'extra:poll','producer_device_id':'controller','consumer_device_ids':['sensor']}
+    response={'producer_device_id':'sensor','consumer_device_ids':['controller'],
+              'transmission_mode':'ON_REQUEST','request_source':'bus_message','request_communication_id':'extra:poll'}
+    data=page({'poll':None,'reply':response})
+    reasoner._reference_expand_communication_page(data,{'sensor':'measurement:source'},ids(['extra:poll']))
+    row=data['communication'][1]
+    assert row['id']=='extra:reply' and row['request_communication_id']==request['id']
+    intake.validate_reference_communication_request(row,[request,row])
+    with pytest.raises(ValueError):
+        intake.validate_reference_communication_request(row,[row])
+
+
+def test_null_new_request_still_cannot_be_used_by_an_authored_response():
+    response={'producer_device_id':'sensor','consumer_device_ids':['controller'],
+              'transmission_mode':'ON_REQUEST','request_source':'bus_message','request_communication_id':'extra:poll'}
+    with pytest.raises(ValueError,match='ungenutzten Anfrageplatz'):
+        reasoner._reference_expand_communication_page(page({'poll':None,'reply':response}),{'sensor':'measurement:source'},ids())

@@ -13,11 +13,14 @@ from backend.tests.test_reference_reasoner import native_communication_rows, rep
 
 @pytest.mark.parametrize('collision', ['accepted_page', 'within_new_page'])
 @pytest.mark.parametrize('recoverable', [True, False])
-def test_reference_collision_retry_identifies_authoritative_identity_scope(monkeypatch, caplog, collision, recoverable):
+@pytest.mark.parametrize('communication_field', ['explicit_empty', 'omitted'])
+def test_reference_collision_retry_identifies_authoritative_identity_scope(monkeypatch, caplog, collision, recoverable, communication_field):
     instance, prepared, observed = reasoner_with_transport(monkeypatch, design_factory=expanded_design)
     provider = instance.client._transport.handler
     rejected = []
     corrections = []
+    deferred_rows = []
+    returned_deferred = []
 
     accepted_row, collision_id = [], []
     first_context = []
@@ -31,6 +34,10 @@ def test_reference_collision_retry_identifies_authoritative_identity_scope(monke
             return response
         body = response.json()
         value = json.loads(body['message']['content'])
+        if communication_field == 'omitted':
+            # Native stage schema permits omitting the unused canonical array.
+            assert value.pop('communication', []) == []
+            response = httpx.Response(200, json={**body, 'message': {'content': json.dumps(value)}})
         if collision == 'accepted_page' and not context['communication_page']:
             row = next((row for row in native_communication_rows(value)
                         if row['id'].startswith('extra:')), None)
@@ -38,6 +45,9 @@ def test_reference_collision_retry_identifies_authoritative_identity_scope(monke
                 accepted_row[:] = [deepcopy(row)]
             return response
         if corrections:
+            if deferred_rows and not returned_deferred:
+                assert deferred_rows[0] in native_communication_rows(value)
+                returned_deferred.append(True)
             return response
         if rejected:
             error = ('Doppelter Schlüssel' if collision == 'within_new_page'
@@ -48,9 +58,8 @@ def test_reference_collision_retry_identifies_authoritative_identity_scope(monke
             assert context['communication_page'] == first_context[0]['communication_page']
             assert context['known_communication'] == first_context[0]['known_communication']
             assert context['original_source'] == first_context[0]['original_source'] == prepared['source_evidence']['source_text']
-            # Keep the original structured correction contract. Current product
-            # rejects these cases before constructing it; this remains a RED
-            # contract finding rather than being replaced by weaker feedback.
+            # The same bounded identity feedback is required for either valid
+            # empty-envelope form; source and accepted rows remain unchanged.
             marker = '\nnis_communication_correction='
             assert marker in payload['messages'][-1]['content']
             correction = json.loads(payload['messages'][-1]['content'].split(marker, 1)[1])
@@ -61,6 +70,19 @@ def test_reference_collision_retry_identifies_authoritative_identity_scope(monke
             assert [row['id'] for row in correction['collisions_with_accepted_messages_read_only']] == ([collision_id[0]] if collision == 'accepted_page' else [])
             corrections.append(correction)
             if recoverable:
+                if collision == 'accepted_page':
+                    # A null reminder is not another declaration of this known ID.
+                    key = collision_id[0][len('extra:'):]
+                    assert key not in value['communication_by_id']
+                    if len(value['communication_by_id']) == context['communication_page_max_messages']:
+                        # Preserve every authored row through the normal next page.
+                        deferred_key, deferred_value = value['communication_by_id'].popitem()
+                        assert deferred_value is not None
+                        deferred_rows.append({'id': 'extra:' + deferred_key, **deepcopy(deferred_value)})
+                        value['communication_complete'] = False
+                    assert len(value['communication_by_id']) < context['communication_page_max_messages']
+                    value['communication_by_id'][key] = None
+                    return httpx.Response(200, json={**body, 'message': {'content': json.dumps(value)}})
                 return response
         if collision == 'accepted_page':
             if not accepted_row:
@@ -71,6 +93,8 @@ def test_reference_collision_retry_identifies_authoritative_identity_scope(monke
             assert row['producer_device_id'] in context['producer_device_ids_for_this_stage']
             collision_id[:] = [row['id']]
             replace_native_communication_rows(value, [row], complete=True)
+            if communication_field == 'omitted':
+                assert value.pop('communication', []) == []
             content = json.dumps(value)
         else:
             entries = value.get('communication_by_id', {})
@@ -96,6 +120,7 @@ def test_reference_collision_retry_identifies_authoritative_identity_scope(monke
         assert all(count == 1 for count in Counter(row['id'] for row in result['proposal']['communication']).values())
         assert result['source_evidence'] == prepared['source_evidence']
         assert result['canonical_writes'] is False and result['approval_required'] is True
+        assert returned_deferred == ([True] if collision == 'accepted_page' else [])
     else:
         with pytest.raises(ValueError, match=('Doppelter Schlüssel' if collision == 'within_new_page' else 'Zusatznachrichten benötigen eindeutige neue Identitäten')):
             run_reference(instance, prepared)

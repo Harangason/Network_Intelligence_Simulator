@@ -366,12 +366,13 @@ def _reference_expand_communication_page(decoded, primary_slots=None, communicat
             raise ValueError('Reservierte Nachrichtenidentitäten sind widersprüchlich.')
         values = decoded.pop('communication_by_id', None)
         if (not isinstance(values, dict) or len(values) > len(additional_ids)
-                or {_reference_additional_communication_id(key) for key in values} & set(communication_ids['occupied'])):
+                or {_reference_additional_communication_id(key) for key,value in values.items() if value is not None} & set(communication_ids['occupied'])):
             raise ValueError('Zusatznachrichten benötigen eindeutige neue Identitäten innerhalb der Seitengrenze.')
         if any(value is not None and (not isinstance(value, dict) or 'id' in value) for value in values.values()):
             raise ValueError('Zusatznachrichten dürfen keine eigene Nachrichtenidentität vorgeben.')
         choices = [{**value, 'id':_reference_additional_communication_id(key)} for key, value in values.items() if value is not None]
-        unused = {_reference_additional_communication_id(key) for key,value in values.items() if value is None}
+        unused = ({_reference_additional_communication_id(key) for key,value in values.items() if value is None}
+                  - set(communication_ids['occupied']))
         if any(row.get('request_communication_id') in unused for row in choices):
             raise ValueError('Eine Busantwort darf keinen ausdrücklich ungenutzten Anfrageplatz referenzieren.')
     elif 'communication_by_id' in decoded:
@@ -3478,12 +3479,12 @@ class LocalEngineeringReasoner:
                         raise ValueError(error)
                     try:
                         decoded = document_response_json(raw)
-                        if (communication_ids is not None and decoded.get('communication') == []
+                        if (communication_ids is not None and decoded.get('communication', []) == []
                                 and decoded.get('communication_choices') == []):
                             entries = decoded.get('communication_by_id')
                             if isinstance(entries, dict) and len(entries) <= len(communication_ids['additional']):
                                 try:
-                                    proposed_ids = [_reference_additional_communication_id(key) for key in entries]
+                                    proposed_ids = [_reference_additional_communication_id(key) for key,value in entries.items() if value is not None]
                                 except ValueError:
                                     pass  # The existing strict decoder reports the invalid key.
                                 else:

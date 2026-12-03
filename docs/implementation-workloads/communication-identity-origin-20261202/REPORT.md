@@ -254,3 +254,55 @@ unter dem Auftragsevidenzordner, insbesondere `fullgate-7e-terminal-evidence-202
 `occurrence-alias-candidate-20261202/attempt02-oracle-correction/` und
 `FINAL_GATE_7E_BROWSER_REPAIR_PLAN.md`. Dieser historische Vorabbericht ersetzt
 keinen späteren PASS-Beleg und keine bestätigte laufende Produktversion.
+
+## Nativer Nachlauf am 03.12.2026 und Korrekturstand 1.2.3
+
+Der vollständige Gate D9 hat den Commit `11fc1bd6` mit Version 1.2.2 bestanden:
+882 Frontendprüfungen, 23567 Backendprüfungen sowie 97 Subtests und drei explizite
+Skips, 138 Browserfälle und beide HTTP-Abnahmen mit vollständigem ALL-Scope.
+Dieser unveränderte Beleg gilt nicht für die nachfolgende Produktänderung.
+
+Der erste unveränderte Originalfall wurde anschließend im tatsächlichen isolierten
+Browser auf genau diesem Image ausgewertet. Intake und Quellenbindung waren
+gespeichert; der Geräteplan scheiterte auf einer fortgesetzten Kommunikationsseite.
+Die Quelle blieb unverändert. Zwei bereits angenommene zusätzliche Nachrichten
+wurden korrekt zurückgewiesen, aber die konkrete Korrekturrückmeldung fehlte:
+Das native Schema darf das ungenutzte Feld `communication` weglassen. Der Decoder
+behandelte dies als leeres Feld, die vorgelagerte Feedbackerkennung verwendete
+eine abweichende Prüfung. Beide Pfade verwenden jetzt dieselbe leere Vorgabe.
+
+Eine einzelne echte qwen3.5:9b-Stufenprüfung mit der ursprünglichen Fehleranfrage
+und der ergänzten kanonischen Kollisionsrückmeldung lieferte eine abgeschlossene
+Seite mit zwei leeren Platzhaltern für die bekannten Nachrichten. Der Decoder
+zählte diese bislang ebenfalls als neue Identitätsbelegung. Nur nichtleere Werte
+deklarieren jetzt neue Nachrichten. Ein leerer Platzhalter widerruft keinen
+vorhandenen Request; tatsächliche Existenz, Gegenrichtung, neue ungenutzte
+Anfrageplätze, Syntaxgrenzen und aktive Kollisionen werden weiterhin geprüft.
+Die reine lokale Wiederprüfung derselben tatsächlichen Antwort ergibt null neue
+Nachrichten, fünf unveränderte vorhandene Nachrichten und unveränderte offene
+Fachfragen. Sie enthält keinen neuen Modellaufruf und keine Projektfreigabe.
+
+Nachweise sind getrennt erhalten: erste Regression 8 PASS/2 erwartete FAIL für
+das fehlende Leerfeld; nach der ersten Korrektur 88 PASS. Die erweiterte Prüfung
+ergab 106 PASS und zwei Fehler der neuen Transportfixture an einer überfüllten
+Vierer-Seite. Die Fixture verschiebt nun eine tatsächlich weitere Nachricht über
+die normale unvollständige Seite auf den nächsten Aufruf und prüft deren vollständige
+Rückgabe; alle neun Nachrichtendefinitionen und alle Kollisionsassertionen bleiben
+erhalten. Der gezielte Nachlauf dieser zehn Fälle ist PASS. Die übrigen 98 Fälle
+blieben unverändert und bestanden bereits auf demselben Produktcode. Dies ist
+kein einzelner vollständiger 108-Fälle-PASS-Lauf und kein vollständiges Releasegate.
+
+Der gescheiterte PREPARED-Stack `df4d5dbd532b` wurde einschließlich Datenbank,
+Dateien und nativen Antworten archiviert. Die kanonische Datenbankwiederherstellung
+und die unabhängige Datei-/Inhaltsprüfung sind belegt. Nach ausdrücklicher
+Nutzerzustimmung wurden ausschließlich seine zwei Container, sein leeres Netz
+und sein unreferenziertes Volume regulär entfernt. Images, Originalreceipt und
+Produktionsidentitäten blieben erhalten.
+
+Alle Originalfehler, Kontroll-/Nachtestbelege und die tatsächlichen Modellantworten
+liegen unverändert im lokalen Auftragsevidenzordner unter
+`communication-value-origin-repair-20261201/native-optional-envelope-repair-20261203/`.
+Version 1.2.3 benötigt einen neuen kanonischen Gate und die zwölf vollständigen
+Originalabnahmen bis zur gespeicherten erfolgreichen Simulation und sichtbaren
+Results. Diese Ziele und die anschließende exakte Produktivlieferung sowie Push
+bleiben offen; die bisherige Produktion enthält diese Korrekturen noch nicht.
