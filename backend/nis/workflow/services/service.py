@@ -142,6 +142,7 @@ class WorkflowStatusService:
         activate_project(self.project_id)
 
     def _ensure(self, connection) -> None:
+        connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ('engineering-project:' + self.project_id,))
         if connection.execute('SELECT 1 FROM engineering_deleted_projects WHERE project_id=%s', (self.project_id,)).fetchone():
             raise EngineeringValidationError('Dieses Projekt wurde gelöscht. Bitte ein anderes Projekt öffnen.')
         connection.execute(
@@ -199,6 +200,9 @@ class WorkflowStatusService:
         }
 
     def _get_locked(self, connection) -> dict[str, Any]:
+        # RequestUnit already owns this transaction lock; direct background
+        # writers take the same lock before locking the workflow row.
+        connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ('engineering-project:' + self.project_id,))
         self._ensure(connection)
         row = connection.execute(
             "SELECT * FROM engineering_workflow_projects WHERE project_id = %s FOR UPDATE",

@@ -45,6 +45,7 @@ def read():
 
 def write(state):
     with get_connection() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ('engineering-project:' + current_project_id(),))
         conn.execute('UPDATE engineering_agent_conversations SET state=%s, modified_at=now() WHERE project_id=%s', (Jsonb(state), current_project_id()))
     return state
 

@@ -367,26 +367,26 @@ class IntelligenceService:
         ]
 
     @staticmethod
-    def _rag_insights(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if not issues:
-            return []
-        query = " ".join(str(item.get("problem") or "") for item in issues[:3])[:800]
+    def _rag_insights_with_status(issues: list[dict[str, Any]], *, context_query: str = '') -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        query = (" ".join(str(item.get("problem") or "") for item in issues[:3]) or context_query).strip()[:800]
+        if not query:
+            return [], {'status': 'NOT_REQUESTED', 'source': 'CanonicalKnowledgeService'}
         selected = [str(item.get("object_id")) for item in issues[:3] if item.get("object_id") not in {None, "project"}]
         try:
             result = CanonicalKnowledgeService().search(query, selected_object_ids=selected, limit=8)
-        except Exception:
-            return []
-        return [
-            {
-                "object_id": item.get("object_id"),
-                "object_type": item.get("object_type"),
-                "text": item.get("text"),
-                "source_id": item.get("source_id"),
-                "score": item.get("score"),
-                "evidence": item.get("evidence") or [],
-            }
-            for item in result.get("items") or []
-        ]
+        except Exception as error:
+            return [], {'status': 'UNAVAILABLE', 'source': 'CanonicalKnowledgeService', 'error_kind': type(error).__name__}
+        insights = [{"object_id": item.get("object_id"), "object_type": item.get("object_type"),
+                     "text": item.get("text"), "source_id": item.get("source"),
+                     "score": item.get("score"), "evidence": item.get("evidence") or []}
+                    for item in result.get("items") or []]
+        index = result.get('index') if isinstance(result.get('index'), dict) else {}
+        return insights, {'status': 'READY' if insights else 'NO_MATCH', 'source': 'CanonicalKnowledgeService',
+                          'index_space': index.get('space'), 'index_generation': index.get('generation')}
+
+    @staticmethod
+    def _rag_insights(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return IntelligenceService._rag_insights_with_status(issues)[0]
 
     def assess(self, *, persist: bool = True) -> dict[str, Any]:
         results_analysis = self.workflow.latest_analysis("results_analysis")
@@ -449,7 +449,11 @@ class IntelligenceService:
             issues.extend(self._convert_findings(conflicts))
         issues = self._apply_issue_reviews(issues, self._issue_reviews())
         issues.sort(key=lambda item: {"ERROR": 0, "WARNING": 1, "INFO": 2}.get(item["severity"], 3))
-        rag = self._rag_insights(issues)
+        # A technically quiet project can still benefit from reviewed positive
+        # experience. Use its actual named objects, never another project or
+        # invented issues, as the bounded retrieval context.
+        context_query = ' '.join(str(item.get('name') or '') for rows in objects.values() for item in rows[:4])[:800]
+        rag, rag_status = self._rag_insights_with_status(issues, context_query=context_query)
         distribution = plan_network_distribution(
             data["capacity"], objects["HardwareNode"], data["state"].get("topology") or {},
             parameters=data["state"].get("parameters") or {},
@@ -492,6 +496,7 @@ class IntelligenceService:
             "correlations": self._correlations(data["capacity"]),
             "recommendations": recommendations,
             "rag_knowledge_insights": rag,
+            "rag_knowledge_status": rag_status,
             "graph_insights": {
                 "critical_nodes": graph["critical_nodes"],
                 "single_points_of_failure": graph["single_points_of_failure"],

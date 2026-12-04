@@ -30,13 +30,14 @@ class PostgresVectorStore(VectorStore):
     metadata filters. An ANN index must be admitted by a separate recall check.
     """
 
-    def __init__(self, *, space: str, dimensions: int, connection=None, source_epoch=None):
+    def __init__(self, *, space: str, dimensions: int, connection=None, source_epoch=None, source_manifest=None):
         if not space or dimensions < 1:
             raise ValueError("A bound embedding space and dimension are required.")
         self.project_id = current_project_id()
         self.space, self.dimensions = space, dimensions
         self.connection = connection
         self.source_epoch = source_epoch
+        self.source_manifest = source_manifest
         self._read_connection = ContextVar('knowledge_read_connection', default=None)
 
     @contextmanager
@@ -70,6 +71,11 @@ class PostgresVectorStore(VectorStore):
                                      (self.project_id,)).fetchone()
             if (int(row['revision']) if row else 0) != self.source_epoch:
                 raise KnowledgeIndexUnavailable("Canonical sources changed; refresh the knowledge index.")
+        if self.source_manifest is not None:
+            row = connection.execute('SELECT manifest FROM engineering_knowledge_generations WHERE project_id=%s AND space=%s',
+                                     (self.project_id,self.space)).fetchone()
+            if not row or row['manifest'] != self.source_manifest:
+                raise KnowledgeIndexUnavailable('Knowledge catalog or source generation changed; refresh the index.')
 
     @contextmanager
     def _connection(self):
@@ -100,6 +106,7 @@ class PostgresVectorStore(VectorStore):
         return result
 
     def add(self, embedding_id, vector, text, metadata):
+        from backend.nis.knowledge.semantic_vocabulary import retrieval_tokens
         metadata = dict(metadata)
         if metadata.get("project_id", self.project_id) != self.project_id:
             raise ValueError("Foreign project metadata is forbidden.")
@@ -107,13 +114,13 @@ class PostgresVectorStore(VectorStore):
         with self._connection() as connection:
             row = connection.execute(
                 "INSERT INTO engineering_knowledge_vectors "
-                "(project_id, space, embedding_id, embedding, text, metadata) "
-                "VALUES (%s,%s,%s,%s::vector,%s,%s::jsonb) "
+                "(project_id, space, embedding_id, embedding, text, metadata, lexical_text) "
+                "VALUES (%s,%s,%s,%s::vector,%s,%s::jsonb,%s) "
                 "ON CONFLICT (project_id,space,embedding_id) DO UPDATE SET "
-                "embedding=EXCLUDED.embedding,text=EXCLUDED.text,metadata=EXCLUDED.metadata "
+                "embedding=EXCLUDED.embedding,text=EXCLUDED.text,metadata=EXCLUDED.metadata,lexical_text=EXCLUDED.lexical_text "
                 "RETURNING embedding_id,embedding::text,text,metadata",
                 (self.project_id, self.space, str(embedding_id), self._vector(vector),
-                 str(text), json.dumps(metadata, default=str))).fetchone()
+                 str(text), json.dumps(metadata, default=str),' '.join(retrieval_tokens(str(text))))).fetchone()
             return self._record(row)
 
     def update(self, embedding_id, *, vector=None, text=None, metadata=None):

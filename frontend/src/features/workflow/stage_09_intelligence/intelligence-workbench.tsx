@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { ResultsReviewInsight } from "./results-review-insight";
+import { KnowledgePanel } from "./knowledge-panel";
 import { SafetyAssurancePanel } from "@/features/intelligence/ui/safety-assurance-panel";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -47,6 +49,7 @@ const METRIC_LABELS: Record<string, string> = {
 };
 
 export function IntelligenceWorkbench() {
+  const [projectId, setProjectId] = useState(readActiveProjectId);
   const [snapshot, setSnapshot] = useState<IntelligenceSnapshot | null>(null);
   const [proposals, setProposals] = useState<OptimizationProposal[]>([]);
   const [view, setView] = useState<View>("overview");
@@ -61,7 +64,7 @@ export function IntelligenceWorkbench() {
       getSnapshot: getIntelligence,
       assessSnapshot: assessIntelligence,
       getProposals: listOptimizationProposals,
-      onProjectChange: () => { setSnapshot(null); setProposals([]); setError(""); },
+      onProjectChange: () => { setProjectId(readActiveProjectId()); setSnapshot(null); setProposals([]); setError(""); },
       onSnapshot: setSnapshot,
       onProposals: setProposals,
       onLoading: setLoading,
@@ -131,13 +134,15 @@ export function IntelligenceWorkbench() {
     }
   }
 
-  if (loading && !snapshot) return <section className="intelligence-workbench"><div className="analysis-empty"><span className="spinner" /><strong>Systemdaten werden korreliert</strong><p>Engineering-, Routing-, Graph- und Simulationsquellen werden versioniert ausgewertet.</p></div></section>;
-  if (!snapshot) return <section className="intelligence-workbench"><div className="notice error">{error || "Keine Intelligence-Daten verfügbar."}</div><button className="button primary" onClick={() => void load()} type="button">Erneut laden</button></section>;
+  const knowledge = <details><summary>Engineering-Wissensbasis öffnen</summary><KnowledgePanel key={projectId} projectId={projectId} /></details>;
+  if (loading && !snapshot) return <>{knowledge}<section className="intelligence-workbench"><p>Systemdaten werden geladen.</p></section></>;
+  if (!snapshot) return <>{knowledge}<section className="intelligence-workbench"><div className="notice error">{error || "Keine Intelligence-Daten verfügbar."}</div><button className="button primary" onClick={() => void load()} type="button">Erneut laden</button></section></>;
 
   const results = snapshot.results;
   return (
-    <section className="intelligence-workbench">
+    <>{knowledge}<section className="intelligence-workbench">
       <SafetyAssurancePanel />
+      <ResultsReviewInsight key={projectId} projectId={projectId} knowledgeStatus={(snapshot.results as unknown as {rag_knowledge_status?:{status?:string; source?:string; index_generation?:string|number; error_kind?:string}}).rag_knowledge_status} />
       <header className="intelligence-toolbar">
         <div>
           <p className="eyebrow">09 Intelligence</p>
@@ -146,7 +151,6 @@ export function IntelligenceWorkbench() {
         </div>
         <div className="analysis-actions">
           <a className="button secondary" download href={intelligenceExportUrl("csv")}>CSV</a>
-          <a className="button secondary" download href={intelligenceExportUrl("json")}>JSON</a>
           <button className="button primary" disabled={busy || loading} onClick={() => void recalculate()} type="button">Neu bewerten</button>
         </div>
       </header>
@@ -167,7 +171,7 @@ export function IntelligenceWorkbench() {
       {view === "analytics" && <Analytics snapshot={snapshot} />}
       {view === "insights" && <Insights onCreate={persistRecommendation} proposals={proposals} onReview={reviewProposal} snapshot={snapshot} />}
       {view === "knowledge" && <Knowledge snapshot={snapshot} />}
-    </section>
+    </section></>
   );
 }
 
@@ -343,7 +347,7 @@ function IssueDetailDialog({ issue, onClose, onCreate, proposalExists }: { issue
           </dl>
           <section className="issue-detail-evidence">
             <div><strong>Evidence & Provenance</strong><small>{issue.evidence.length} Eintrag{issue.evidence.length === 1 ? "" : "e"}</small></div>
-            <pre>{JSON.stringify({ evidence: issue.evidence, affected_objects: affected, cause: issue.detected_cause }, null, 2)}</pre>
+            <StructuredEvidence value={issue.evidence} />
           </section>
         </div>
         <footer>
@@ -354,6 +358,20 @@ function IssueDetailDialog({ issue, onClose, onCreate, proposalExists }: { issue
       </section>
     </div>
   );
+}
+
+function StructuredEvidence({value}:{value:unknown}) {
+  if (value == null) return <span>Keine Angabe</span>;
+  if (Array.isArray(value)) return value.length ? <ul>{value.map((item,index) => <li key={index}><StructuredEvidence value={item} /></li>)}</ul> : <span>Keine Einträge</span>;
+  if (typeof value === "object") return <dl>{Object.entries(value as Record<string,unknown>).map(([key,item]) => <div key={key}><dt>{label(key)}</dt><dd><StructuredEvidence value={item} /></dd></div>)}</dl>;
+  return <span>{formatValue(value)}</span>;
+}
+
+function evidenceText(value: unknown): string {
+  if (value == null) return "Keine Angabe";
+  if (Array.isArray(value)) return value.map(evidenceText).join("; ");
+  if (typeof value === "object") return Object.entries(value as Record<string,unknown>).map(([key,item]) => `${label(key)}: ${evidenceText(item)}`).join("; ");
+  return formatValue(value);
 }
 
 function AnalyticsSummary({ eyebrow, title, data, link }: { eyebrow: string; title: string; data: Record<string, unknown>; link: string }) {
@@ -456,7 +474,7 @@ function buildIssueAgentPrompt(issue: IntelligenceIssue) {
     `Erkannte Ursache: ${issue.detected_cause}`,
     `Empfehlung der deterministischen Analyse: ${issue.recommendation}`,
     `Betroffene Objekte: ${issue.affected_objects.length ? issue.affected_objects.join(", ") : issue.object_id}`,
-    `Evidence: ${JSON.stringify(issue.evidence).slice(0, 1800)}`,
+    `Evidence: ${evidenceText(issue.evidence).slice(0, 1800)}`,
   ].join("\n");
 }
 
@@ -472,9 +490,9 @@ function buildRecommendationAgentPrompt(item: IntelligenceRecommendation) {
     `Confidence: ${(item.confidence * 100).toFixed(0)} %`,
     `Effort: ${item.implementation_effort}`,
     `Betroffene Objekte: ${item.affected_objects.join(", ")}`,
-    `Evidence: ${JSON.stringify(item.evidence).slice(0, 1800)}`,
-    `Graph-Kontext: ${JSON.stringify(item.graph_context).slice(0, 1200)}`,
-    `Frühere Review-Entscheidungen (Kontext, keine aktuelle Freigabe): ${JSON.stringify(item.review_history ?? []).slice(0, 2000)}`,
+    `Evidence: ${evidenceText(item.evidence).slice(0, 1800)}`,
+    `Graph-Kontext: ${evidenceText(item.graph_context).slice(0, 1200)}`,
+    `Frühere Review-Entscheidungen (Kontext, keine aktuelle Freigabe): ${evidenceText(item.review_history ?? []).slice(0, 2000)}`,
   ].join("\n");
 }
 

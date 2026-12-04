@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { ResultsReviewPanel } from "./results-review-panel";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { getSimulation, listSimulations } from "@/shared/api/api";
 import { mergeSimulationResult, mergeSimulationSnapshots, selectSimulationSnapshot } from "@/features/simulation/lib/simulation-result";
@@ -171,6 +172,7 @@ export function ResultsWorkbench({ initialProjectId = "", initialSnapshotId }: {
         {runtime?.available ? <RuntimeAnalysis key={selected.id} projectId={projectIdForLinks} runtime={runtime} trace={observed?.model_simulation} snapshot={selected} /> : <div className="workflow-blocker warning"><strong>Keine Runtime-Metriken</strong><span>{runtime?.reason ?? "Dieser historische Lauf wurde noch ohne Runtime-Analyse erzeugt."}</span></div>}
         <div className="source-version-table"><strong>Quellversionen</strong>{Object.entries(selected.source_versions ?? {}).map(([key, value]) => <span key={key}>{key.replaceAll("_", " ")} <b>v{value}</b></span>)}</div>
       </div>}
+      {selected && <ResultsReviewPanel key={`${initialProjectId || readActiveProjectId()}:${selected.id}`} projectId={initialProjectId || readActiveProjectId()} snapshotId={selected.id} />}
       <div className="analysis-footer-actions"><Link className="button secondary" href={withProjectParam(selected ? `/studio/simulation?snapshot=${encodeURIComponent(selected.id)}` : "/studio/simulation", projectIdForLinks)}>Simulation öffnen</Link><Link className="button primary" href={withProjectParam("/studio/engineering", projectIdForLinks)}>Zum Engineering-Modell →</Link></div>
     </section>
   );

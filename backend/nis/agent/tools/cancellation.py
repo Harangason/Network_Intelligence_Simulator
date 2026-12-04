@@ -46,3 +46,10 @@ def bind_document_request():
     control = active_document_request.get()
     if control is not None:
         control.bind()
+
+
+def check_document_request():
+    """Cooperative check for synchronous derived-work and model adapters."""
+    control = active_document_request.get()
+    if control is not None:
+        control.check()

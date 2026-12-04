@@ -1382,6 +1382,24 @@ def _workflow_snapshot_summary(snapshot: dict | None, *, keep_overview: bool = F
     return summary
 
 
+@engineering_api.route('/workflow/results-review', methods=['GET', 'POST'])
+def results_review_route():
+    from backend.nis.agent.tools.model import json_safe
+    from backend.nis.workflow.services.results_review_persistence import ResultsReviewService
+    service = ResultsReviewService(_project_id())
+    if request.method == 'GET':
+        return jsonify({'review': json_safe(service.read())})
+    body = _routing_payload()
+    if set(body) != {'operation', 'payload', 'expected_revision', 'retry_key', 'actor'}:
+        raise EngineeringValidationError('Ungültige Prüfaktion.')
+    try:
+        result = service.apply(operation=body['operation'], payload=body['payload'],
+            expected_revision=body['expected_revision'], retry_key=body['retry_key'], actor=body['actor'])
+    except ValueError as error:
+        raise EngineeringValidationError(str(error)) from error
+    return jsonify(json_safe(result))
+
+
 @engineering_api.route("/workflow/snapshots", methods=["GET"])
 def workflow_snapshots_route():
     service = WorkflowStatusService(_project_id())
@@ -1479,7 +1497,10 @@ def intelligence_create_proposal_route():
 
 @engineering_api.route("/intelligence/proposals/<proposal_id>", methods=["PATCH"])
 def intelligence_review_proposal_route(proposal_id: str):
-    return jsonify(IntelligenceService(_project_id()).review_proposal(proposal_id, _routing_payload()))
+    from backend.nis.agent.tools.model import json_safe
+    # Preserve the complete timestamp used by the next compare-and-swap review.
+    # Flask's default HTTP-date serialization discards sub-second precision.
+    return jsonify(json_safe(IntelligenceService(_project_id()).review_proposal(proposal_id, _routing_payload())))
 
 
 @engineering_api.route("/semantics/concepts", methods=["GET"])
@@ -1924,6 +1945,28 @@ def knowledge_search_route():
             limit=limit,
         )
     )
+
+
+@engineering_api.route('/knowledge/sources', methods=['POST'])
+def knowledge_source_stage_route():
+    from backend.nis.agent.tools.model import json_safe
+    return jsonify(json_safe(CanonicalKnowledgeService().stage_source(_routing_payload()))), 201
+
+
+@engineering_api.route('/knowledge/concepts', methods=['GET'])
+def knowledge_concepts_route():
+    return jsonify(CanonicalKnowledgeService().concept_catalog())
+
+
+@engineering_api.route('/knowledge/sources', methods=['GET'])
+def knowledge_sources_route():
+    from backend.nis.agent.tools.model import json_safe
+    with get_connection() as connection:
+        if connection.execute('SELECT 1 FROM engineering_deleted_projects WHERE project_id=%s',(_project_id(),)).fetchone():
+            raise EngineeringValidationError('Dieses Wissensprojekt ist nicht verfügbar.')
+        items=connection.execute("SELECT * FROM engineering_optimization_proposals WHERE project_id=%s "
+            "AND category='ENGINEERING_KNOWLEDGE' ORDER BY updated_at DESC LIMIT 500",(_project_id(),)).fetchall()
+    return jsonify(json_safe({'items':items,'count':len(items),'scope':'project_private'}))
 
 
 @engineering_api.route("/knowledge/subgraph", methods=["POST"])

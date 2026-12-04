@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0 – 2026-12-04
+
+- Branchenübergreifende Engineering-Begriffe, Synonyme und belegte Beziehungen ergänzen die Geräte- und Clusterplanung. Begriffe, Geräteidentität, physischer Ort und Kommunikationsnetz bleiben getrennt.
+- Vollständige Projektquellen können fachlich geprüft und über die bestehende PostgreSQL-Datenhaltung lexikalisch, semantisch und mit begrenztem Beziehungskontext gefunden werden. Quellenrevision, Embeddingmodell und Indexgeneration bleiben gebunden; veraltete oder widerrufene Inhalte werden gesperrt.
+- Results speichert fachliche Abschlussfragen, Antworten und nachvollziehbare Änderungsgründe mit Vorher-/Nachher-Vergleich. Änderungen an Quellen, Objekten und Simulationen lassen betroffene Bestätigungen veralten.
+- Geprüfte projektprivate Erfahrungen unterstützen Intelligence und weitere Planung. Nutzerbestätigungen ersetzen keine technischen Prüfungen, Mengenbelege oder Freigaben.
+- Die Wissens- und Erfahrungsansichten verwenden fachliche Formulare, Tabellen und benannte Objekte. Lokale Modellrollen bleiben getrennt; experimentelle Modelle werden ohne eigenen Geschwindigkeits- und Qualitätsnachweis nicht übernommen.
+
 ## 1.2.5 – 2026-12-03
 
 - Frontend und Backend ordnen generische Inventarüberschriften demselben Quellenbereich zu. Benannte Anlagen bleiben getrennt; eindeutige Geräte- und Funktionszuordnungen werden erhalten.

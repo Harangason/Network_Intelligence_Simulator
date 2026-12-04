@@ -36,6 +36,8 @@ class SemanticConcept:
     domain_tags: tuple[str, ...] = ()
     industry_tags: tuple[str, ...] = ()
     related_concepts: tuple[str, ...] = ()
+    # Concept-level evidence; never a physical connection or installed device.
+    relations: tuple[dict[str, Any], ...] = ()
     constraints: tuple[str, ...] = ()
     examples: tuple[str, ...] = ()
     status: str = "APPROVED_SEED"

@@ -1,5 +1,6 @@
 """Read graph context from canonical relations and the current derived generation."""
 from collections import deque
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from backend.nis.knowledge.stores import GraphStore
 from backend.nis.knowledge.postgres import KnowledgeIndexUnavailable
@@ -26,6 +27,10 @@ class PostgresGraphStore(GraphStore):
     def get_neighbors(self, node_id, *, direction='both', edge_types=None):
         if direction not in {'both', 'in', 'out'}:
             raise ValueError('Invalid graph direction.')
+        try:
+            UUID(str(node_id))
+        except ValueError:
+            return []
         with self.vectors._connection() as connection:
             rows = connection.execute(
                 "SELECT id,source_id,target_id,relation_type,attributes,source,provenance,review_state,approval_state "
@@ -48,7 +53,47 @@ class PostgresGraphStore(GraphStore):
                     'properties': {**(row.get('attributes') or {}), 'source': row['source'],
                                    'provenance': row.get('provenance') or {},
                                    'review_state': row['review_state'], 'approval_state': row['approval_state']}}})
+        # Semantic relations are derived from current source-reviewed concept
+        # metadata, not inserted as fictitious physical engineering relations.
+        semantic_nodes = self._nodes([node_id])
+        if direction != 'out':
+            import json
+            with self.vectors._connection() as connection:
+                incoming = connection.execute(
+                    "SELECT text,metadata FROM engineering_knowledge_vectors WHERE project_id=%s AND space=%s "
+                    "AND metadata->>'object_type'='SemanticConcept' AND metadata @> %s::jsonb",
+                    (self.vectors.project_id,self.vectors.space,json.dumps({'concept_relations':[{'target_object_id':node_id}]}))).fetchall()
+            semantic_nodes.extend(self._node(row) for row in incoming)
+        semantic_edges = self._concept_edges(semantic_nodes)
+        for edge in semantic_edges:
+            if edge_types and edge['type'] not in edge_types:
+                continue
+            if direction == 'in' and edge['target_id'] != node_id or direction == 'out' and edge['source_id'] != node_id:
+                continue
+            if node_id not in {edge['source_id'],edge['target_id']}:
+                continue
+            other = edge['target_id'] if edge['source_id']==node_id else edge['source_id']
+            for node in self._nodes([other]):
+                result.append({'node':node,'edge':edge})
         return result
+
+    @staticmethod
+    def _concept_edges(nodes):
+        result = {}
+        for node in nodes:
+            properties = node['properties']
+            if node['type'] != 'SemanticConcept' or properties.get('scope') not in {'public_curated_reference','project_private'}:
+                continue
+            for relation in properties.get('concept_relations') or []:
+                target = relation.get('target_object_id')
+                kind = relation.get('type')
+                if not target or kind not in {'IS_A','PART_OF','MEASURES','CONTROLS','COMMUNICATES_OVER'} or not relation.get('evidence'):
+                    continue
+                identity = str(uuid5(NAMESPACE_URL,f"urn:nis:concept-relation:{node['id']}:{kind}:{target}"))
+                result[identity] = {'id':identity,'source_id':node['id'],'target_id':target,'type':kind,
+                    'properties':{'evidence':relation['evidence'],'advisory_only':True,
+                                  'relation_scope':'semantic_concept_not_physical_connection'}}
+        return list(result.values())
 
     def traverse(self, start_id, *, max_depth=2, edge_types=None):
         visited, queue, result = {start_id}, deque([(start_id, [start_id], [])]), []
@@ -92,6 +137,8 @@ class PostgresGraphStore(GraphStore):
                 (self.vectors.project_id, list(nodes), list(nodes))).fetchall()
         edges = [{'id':str(row['id']), 'source_id':str(row['source_id']), 'target_id':str(row['target_id']),
                   'type':row['relation_type'], 'properties':row.get('attributes') or {}} for row in rows]
+        edges.extend(edge for edge in self._concept_edges(list(nodes.values()))
+                     if edge['source_id'] in nodes and edge['target_id'] in nodes)
         return {'nodes': [nodes[key] for key in sorted(nodes)], 'edges': edges}
 
     def add_node(self, *args, **kwargs):

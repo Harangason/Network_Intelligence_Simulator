@@ -123,7 +123,7 @@ def collect_assignment_suggestions(
             "endpoint_name": endpoint_name,
             "controller_name": candidate_by_key[controller_key][0],
             "confidence": min(0.99, 0.82 + min(score, 12) * 0.0125),
-            "reason": "Projektübergreifend bestätigte Controller-Zuordnung (RAG).",
+            "reason": "Projektbezogen bestätigte Controller-Zuordnung.",
             "evidence_count": evidence_counts[evidence_key],
             "source_projects": sorted(project for project in projects[evidence_key] if project),
             "retrieval_sources": ["wizard-review-history", "system-cluster-graph"],
@@ -142,8 +142,8 @@ class EquipmentAssignmentLearningService:
             raise EngineeringValidationError("endpoints und candidate_controllers müssen Listen sein.")
         with get_connection() as connection:
             rows = connection.execute(
-                "SELECT project_id, context FROM engineering_workflow_projects ORDER BY updated_at DESC LIMIT %s",
-                (MAX_HISTORY_PROJECTS,),
+                "SELECT project_id, context FROM engineering_workflow_projects WHERE project_id = %s ORDER BY updated_at DESC LIMIT %s",
+                (self.project_id, MAX_HISTORY_PROJECTS),
             ).fetchall()
         return {
             **collect_assignment_suggestions(rows, endpoints, [str(value) for value in controllers], str(payload.get("domain") or "")),

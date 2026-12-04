@@ -53,7 +53,9 @@ class KnowledgeDocument:
 
     @property
     def embedding_id(self) -> str:
-        return f"{self.object_type}:{self.object_id}:{self.version}"
+        identity = f"{self.object_type}:{self.object_id}:{self.version}"
+        chunk = self.extra_metadata.get('chunk_identity')
+        return identity + ':' + str(chunk) if chunk not in (None, '') else identity
 
     def metadata(self, embedding_model: str) -> dict[str, Any]:
         payload = asdict(self)
@@ -170,7 +172,25 @@ class HybridRetrievalService:
         query_vector = self.transformer.embed_query(query)
         merged: dict[str, dict[str, Any]] = {}
 
-        for record in self.vectors.search(query_vector, limit=max(limit * 3, 30), filters=filters):
+        candidate_limit = max(limit * 3, 30)
+        vector_records = self.vectors.search(query_vector, limit=candidate_limit, filters=filters)
+        # A growing general glossary must not consume the whole candidate
+        # budget before current-project sources/objects can be considered.
+        # Each partition retains every caller filter and the same threshold.
+        partitions = [{'object_type': kind} for kind in
+                      ('HardwareNode', 'Function', 'Interface', 'Message', 'Signal', 'Document')]
+        partitions.append({'scope': 'project_private'})
+        seen_vectors = {record.get('embedding_id') or record.get('id') for record in vector_records}
+        for partition in partitions:
+            if any(key in (filters or {}) and filters[key] != value for key, value in partition.items()):
+                continue
+            for record in self.vectors.search(query_vector, limit=candidate_limit,
+                                              filters={**(filters or {}), **partition}):
+                identity = record.get('embedding_id') or record.get('id')
+                if identity not in seen_vectors:
+                    vector_records.append(record)
+                    seen_vectors.add(identity)
+        for record in vector_records:
             if record['score'] >= self.minimum_semantic_similarity:
                 self._merge(merged, self._candidate(record, "vector", record["score"], "Semantic vector similarity."))
 
@@ -255,7 +275,17 @@ class HybridRetrievalService:
             )
             candidates.append({**candidate, "score": round(score, 8)})
 
-        reranked = self.transformer.rerank(query, candidates, limit=limit)
+        reranked = self.transformer.rerank(query, candidates, limit=len(candidates))
+        selected = set(selected_object_ids or [])
+        def context_priority(item):
+            if item['object_id'] in selected:
+                return 0
+            semantic_reference = (item['metadata'].get('scope') == 'public_curated_reference'
+                and not set(item.get('retrieval_sources', ())) & {'keyword', 'graph'})
+            return 2 if semantic_reference else 1
+        # General semantic definitions supplement admitted project evidence;
+        # exact/lexical/graph matches retain their ordinary relevance order.
+        reranked = sorted(reranked, key=context_priority)[:limit]
         return [
             {
                 "object_id": item["object_id"],
@@ -299,6 +329,7 @@ class EngineeringContextBuilder:
         selected_object_ids: list[str] | None = None,
         max_items: int = 16,
         max_characters: int = 12000,
+        max_text_characters: int = 1600,
     ) -> dict[str, Any]:
         selected = set(selected_object_ids or [])
         ranked = sorted(
@@ -317,12 +348,15 @@ class EngineeringContextBuilder:
                 "object_type": item.get("object_type"),
                 "score": item.get("score"),
                 "reason": item.get("reason"),
-                "text": str(item.get("text") or "")[:1600],
+                "text": str(item.get("text") or "")[:max_text_characters],
+                'text_is_excerpt':len(str(item.get('text') or ''))>max_text_characters,
+                'source_id':item.get('source') or (item.get('metadata') or {}).get('source_id'),
+                'source_version':(item.get('metadata') or {}).get('version'),
                 "evidence": item.get("evidence") or [],
             }
             length = len(str(compact))
-            if items and used + length > max_characters:
-                break
+            if used + length > max_characters:
+                continue
             items.append(compact)
             used += length
         return {

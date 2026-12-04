@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-SCHEMA_VERSION = 30
+SCHEMA_VERSION = 32
 MIGRATION_LOCK_ID = 1_947_042_611
 
 
@@ -986,8 +986,15 @@ KNOWLEDGE_MIGRATION = (
         embedding vector NOT NULL, text TEXT NOT NULL, metadata JSONB NOT NULL,
         search_text TSVECTOR GENERATED ALWAYS AS (to_tsvector('simple',text)) STORED,
         PRIMARY KEY(project_id,space,embedding_id))""",
+    # The canonical Python tokenizer transliterates/decomposes engineering
+    # terms. Index its derived text, while preserving literal source text.
+    "ALTER TABLE engineering_knowledge_vectors ADD COLUMN IF NOT EXISTS lexical_text TEXT",
+    "DROP INDEX IF EXISTS idx_knowledge_text",
+    "ALTER TABLE engineering_knowledge_vectors DROP COLUMN IF EXISTS search_text",
+    "ALTER TABLE engineering_knowledge_vectors ADD COLUMN search_text TSVECTOR GENERATED ALWAYS AS (to_tsvector('simple',COALESCE(lexical_text,text))) STORED",
     "CREATE INDEX IF NOT EXISTS idx_knowledge_text ON engineering_knowledge_vectors USING GIN(search_text)",
     "CREATE INDEX IF NOT EXISTS idx_knowledge_metadata ON engineering_knowledge_vectors USING GIN(metadata)",
+    "CREATE INDEX IF NOT EXISTS idx_knowledge_source_review ON engineering_optimization_proposals(project_id,category,status)",
     """CREATE OR REPLACE FUNCTION engineering_invalidate_knowledge() RETURNS trigger
         LANGUAGE plpgsql AS $$ DECLARE scope TEXT; BEGIN
         FOR scope IN SELECT DISTINCT value FROM unnest(ARRAY[
@@ -1002,12 +1009,15 @@ KNOWLEDGE_MIGRATION = (
         ELSIF TG_TABLE_NAME<>'engineering_deleted_projects' THEN
             IF TG_OP='DELETE' THEN
                 DELETE FROM engineering_knowledge_vectors WHERE project_id=OLD.project_id
-                    AND metadata->>'object_id'=OLD.id::text;
+                    AND (metadata->>'object_id'=COALESCE(to_jsonb(OLD)->>'id',to_jsonb(OLD)->>'proposal_id')
+                         OR metadata->>'proposal_id'=to_jsonb(OLD)->>'proposal_id');
             ELSIF TG_OP='UPDATE' AND (
                 to_jsonb(NEW)->>'lifecycle_state' IN ('deprecated','superseded') OR
-                to_jsonb(NEW)->>'review_state'='rejected' OR to_jsonb(NEW)->>'approval_state'='rejected') THEN
+                to_jsonb(NEW)->>'review_state'='rejected' OR to_jsonb(NEW)->>'approval_state'='rejected' OR
+                to_jsonb(NEW)->>'status' IN ('REJECTED','SUPERSEDED')) THEN
                 DELETE FROM engineering_knowledge_vectors WHERE project_id=OLD.project_id
-                    AND metadata->>'object_id'=OLD.id::text;
+                    AND (metadata->>'object_id'=COALESCE(to_jsonb(OLD)->>'id',to_jsonb(OLD)->>'proposal_id')
+                         OR metadata->>'proposal_id'=to_jsonb(OLD)->>'proposal_id');
             END IF;
         END IF;
         IF TG_OP <> 'INSERT' THEN
@@ -1020,13 +1030,45 @@ KNOWLEDGE_MIGRATION = (
         END IF;
         RETURN NULL;
         END $$""",
+    """CREATE OR REPLACE FUNCTION engineering_invalidate_review_knowledge() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+        DECLARE old_row jsonb; new_row jsonb; old_value jsonb; new_value jsonb; scope text;
+        BEGIN
+        old_row := CASE WHEN TG_OP='INSERT' THEN NULL ELSE to_jsonb(OLD) END;
+        new_row := CASE WHEN TG_OP='DELETE' THEN NULL ELSE to_jsonb(NEW) END;
+        IF TG_TABLE_NAME='engineering_agent_conversations' THEN
+            old_value := CASE WHEN old_row IS NULL OR old_row #> '{state,engineering_draft}' IS NULL THEN NULL ELSE jsonb_build_array(old_row #> '{state,engineering_draft,project_id}', old_row #> '{state,engineering_draft,sources}') END;
+            new_value := CASE WHEN new_row IS NULL OR new_row #> '{state,engineering_draft}' IS NULL THEN NULL ELSE jsonb_build_array(new_row #> '{state,engineering_draft,project_id}', new_row #> '{state,engineering_draft,sources}') END;
+        ELSIF TG_TABLE_NAME='engineering_workflow_projects' THEN
+            old_value := CASE WHEN old_row IS NULL THEN NULL ELSE jsonb_build_array(old_row #> '{context,results_human_review_v1}', old_row -> 'versions') END;
+            new_value := CASE WHEN new_row IS NULL THEN NULL ELSE jsonb_build_array(new_row #> '{context,results_human_review_v1}', new_row -> 'versions') END;
+        ELSIF TG_TABLE_NAME='engineering_simulation_snapshots' THEN
+            old_value := CASE WHEN old_row IS NULL THEN NULL ELSE jsonb_build_array(old_row -> 'id', old_row -> 'status', old_row -> 'job_id', old_row -> 'is_outdated', old_row -> 'source_versions', old_row -> 'validation_snapshot_id') END;
+            new_value := CASE WHEN new_row IS NULL THEN NULL ELSE jsonb_build_array(new_row -> 'id', new_row -> 'status', new_row -> 'job_id', new_row -> 'is_outdated', new_row -> 'source_versions', new_row -> 'validation_snapshot_id') END;
+        ELSE
+            old_value := CASE WHEN old_row IS NULL THEN NULL ELSE jsonb_build_array(old_row -> 'id', old_row -> 'analysis_type', old_row -> 'status', old_row -> 'is_outdated', old_row -> 'source_versions', old_row -> 'input_data', old_row -> 'findings') END;
+            new_value := CASE WHEN new_row IS NULL THEN NULL ELSE jsonb_build_array(new_row -> 'id', new_row -> 'analysis_type', new_row -> 'status', new_row -> 'is_outdated', new_row -> 'source_versions', new_row -> 'input_data', new_row -> 'findings') END;
+        END IF;
+        IF old_value IS DISTINCT FROM new_value OR old_row ->> 'project_id' IS DISTINCT FROM new_row ->> 'project_id' THEN
+            FOR scope IN SELECT DISTINCT value FROM unnest(ARRAY[old_row ->> 'project_id',new_row ->> 'project_id']) value WHERE value IS NOT NULL ORDER BY value LOOP
+                PERFORM pg_advisory_xact_lock(hashtextextended('engineering-project:' || scope,0));
+                INSERT INTO engineering_knowledge_epochs(project_id,revision) VALUES(scope,1)
+                ON CONFLICT(project_id) DO UPDATE SET revision=engineering_knowledge_epochs.revision+1;
+            END LOOP;
+        END IF;
+        RETURN NULL;
+        END $$""",
+    *(f"""DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger
+        WHERE tgrelid='{table}'::regclass AND tgname='knowledge_review_changed') THEN
+        CREATE TRIGGER knowledge_review_changed AFTER INSERT OR UPDATE OR DELETE ON {table}
+        FOR EACH ROW EXECUTE FUNCTION engineering_invalidate_review_knowledge(); END IF; END $$"""
+      for table in ('engineering_workflow_projects','engineering_agent_conversations','engineering_simulation_snapshots','engineering_analysis_snapshots')),
     *(f"""DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger
         WHERE tgrelid='{table}'::regclass AND tgname='knowledge_source_changed') THEN
         CREATE TRIGGER knowledge_source_changed AFTER INSERT OR UPDATE OR DELETE ON {table}
         FOR EACH ROW EXECUTE FUNCTION engineering_invalidate_knowledge(); END IF; END $$"""
       for table in ("engineering_hardware_nodes", "engineering_functions", "engineering_interfaces",
                     "engineering_messages", "engineering_signals", "engineering_relations",
-                    "engineering_routing_entries", "engineering_deleted_projects")),
+                    "engineering_routing_entries", "engineering_deleted_projects", "engineering_optimization_proposals")),
 )
 
 

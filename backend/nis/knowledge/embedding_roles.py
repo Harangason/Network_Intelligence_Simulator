@@ -54,6 +54,8 @@ class OllamaEmbeddingRole(TransformerService):
             raise ValueError('Embedding prefix leaves no safe source chunk budget.')
 
     def _json(self, path, payload=None):
+        from backend.nis.agent.tools.cancellation import check_document_request
+        check_document_request()
         request = Request(self.base_url + path,
                           data=json.dumps(payload).encode() if payload is not None else None,
                           headers={'Content-Type': 'application/json'})
@@ -62,6 +64,7 @@ class OllamaEmbeddingRole(TransformerService):
                 data = response.read(16*1024*1024 + 1)
                 if len(data) > 16*1024*1024:
                     raise ValueError('Embedding response exceeds its explicit byte budget.')
+                check_document_request()
                 return json.loads(data)
         except Exception as error:
             raise KnowledgeIndexUnavailable('The configured embedding role is unavailable; no fallback model was selected.') from error

@@ -8,7 +8,8 @@ from uuid import uuid4
 
 import pytest
 
-from backend.nis.engineering.knowledge import CanonicalKnowledgeService
+from backend.nis.engineering.knowledge import CanonicalKnowledgeService as _CanonicalKnowledgeService
+from backend.nis.intelligence.engineering.semantic_intelligence.ontology import ConceptOntology
 from backend.nis.engineering.projects.project_context import activate_project, reset_project, current_project_id
 from backend.nis.infrastructure.persistence.db import get_connection
 from backend.nis.knowledge.postgres import PostgresVectorStore, KnowledgeIndexUnavailable
@@ -23,6 +24,16 @@ class CountingTransformer(LocalTransformerService):
     def embed(self, texts):
         self.calls.extend(texts)
         return super().embed(texts)
+
+
+class CanonicalKnowledgeService(_CanonicalKnowledgeService):
+    """Existing model-source proofs isolate their corpus; assertions stay exact.
+
+    The default public ontology and combined-corpus behavior are covered by
+    test_engineering_knowledge_sources rather than counted as private nodes.
+    """
+    def __init__(self, **kwargs):
+        super().__init__(ontology=ConceptOntology([]), **kwargs)
 
 
 def node(name, *, domain='laboratory', description='temperature monitoring'):

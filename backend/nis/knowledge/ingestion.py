@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import sha256
 import re
 from typing import Any, Iterable
 
@@ -36,12 +37,16 @@ class EngineeringChunker:
         object_type: str = "Document",
         metadata: dict[str, Any] | None = None,
     ) -> list[EngineeringChunk]:
-        sections = [part.strip() for part in re.split(r"\n(?=#{1,6}\s)|\n\s*\n", text) if part.strip()]
+        # Preserve the literal source, including whitespace/CRLF and exact spans.
+        boundaries = [0, *(m.end() if m.group().startswith(('\r','\n')) else m.start()
+                          for m in re.finditer(r'(?m)^#{1,6}\s|\r?\n\r?\n', text)), len(text)]
+        boundaries = sorted(set(boundaries))
         chunks: list[EngineeringChunk] = []
         index = 0
-        for section in sections:
-            paragraphs = [section[offset : offset + self.max_characters] for offset in range(0, len(section), self.max_characters)]
-            for paragraph in paragraphs:
+        for start, end in zip(boundaries, boundaries[1:]):
+            for offset in range(start, end, self.max_characters):
+                stop = min(offset + self.max_characters, end)
+                paragraph = text[offset:stop]
                 chunk_id = f"{source_id}:section:{index}"
                 chunks.append(
                     EngineeringChunk(
@@ -50,7 +55,10 @@ class EngineeringChunker:
                         object_type=object_type,
                         text=paragraph,
                         source_id=source_id,
-                        metadata={**(metadata or {}), "chunk_kind": "section", "chunk_index": index},
+                        metadata={**(metadata or {}), "chunk_kind": "section", "chunk_index": index,
+                                  'source_start':offset,'source_end':stop,
+                                  'source_sha256':sha256(text.encode('utf-8')).hexdigest(),
+                                  'chunking_version':'literal-spans-v2'},
                     )
                 )
                 index += 1
@@ -71,14 +79,20 @@ class EngineeringChunker:
                 for key, value in entity.items()
                 if value not in (None, "", [], {}) and key not in {"provenance", "raw"}
             )
-            chunks.append(
+            for part, offset in enumerate(range(0, len(text), self.max_characters)):
+                stop = min(offset + self.max_characters, len(text))
+                chunks.append(
                 EngineeringChunk(
-                    chunk_id=f"{source_id}:{object_type}:{object_id}",
+                    chunk_id=f"{source_id}:{object_type}:{object_id}:{part}",
                     object_id=object_id,
                     object_type=object_type,
-                    text=text[: self.max_characters],
+                    text=text[offset:stop],
                     source_id=source_id,
-                    metadata={"chunk_kind": "engineering_object", **dict(entity.get("metadata") or {})},
+                    metadata={**dict(entity.get("metadata") or {}), "chunk_kind": "engineering_object",
+                              'source_start':offset,'source_end':stop,
+                              'chunk_identity':str(part) if len(text)>self.max_characters else '',
+                              'source_sha256':sha256(text.encode('utf-8')).hexdigest(),
+                              'chunking_version':'complete-entity-v2'},
                 )
             )
         return chunks

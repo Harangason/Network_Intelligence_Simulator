@@ -2854,6 +2854,14 @@ class LocalEngineeringReasoner:
         import hashlib
         from datetime import datetime, timezone
         DocumentIntakeRequest(source=source, source_name=source_name)
+        import asyncio
+        from backend.nis.engineering.knowledge import load_planning_knowledge,assert_planning_knowledge_current
+        info_response = await self.client.post(self.chat_url.removesuffix('/chat') + '/show', json={'model': self.model})
+        if info_response.is_error:
+            raise RuntimeError(f'Lokaler KI-Dienst: HTTP {info_response.status_code}. Konfiguriertes lokales Modell nicht verfügbar.')
+        info = info_response.json()
+        _local_model_author(self.model, info)
+        knowledge = await asyncio.to_thread(load_planning_knowledge,source)
         context_aliases = document_device_aliases(source)
         system = (
             'Du bist der lokale Dokumentplaner von NIS. Antworte deutsch ausschließlich im JSON-Schema. '
@@ -2916,6 +2924,7 @@ class LocalEngineeringReasoner:
                 component_grounding = document_component_grounding(rows, scope_prefix=scope_prefix)
                 technology_grounding = document_technology_grounding(output_schema)
                 user_content = json.dumps({'source_name': source_name, 'source_lines': source_lines(rows),
+                                           'advisory_engineering_knowledge':knowledge,
                                            'known_device_aliases': sorted(context_aliases),
                                            **component_grounding,
                                            **technology_grounding}, ensure_ascii=False)
@@ -2937,14 +2946,10 @@ class LocalEngineeringReasoner:
                 pending.extend({'start': segment['start'] + part['start'],
                                 'end': segment['start'] + part['end'], 'text': part['text']}
                                for part in reversed(smaller))
-        info_response = await self.client.post(self.chat_url.removesuffix('/chat') + '/show', json={'model': self.model})
-        if info_response.is_error:
-            raise RuntimeError(f'Lokaler KI-Dienst: HTTP {info_response.status_code}. Konfiguriertes lokales Modell nicht verfügbar.')
-        info = info_response.json()
-        _local_model_author(self.model, info)
         source_hash = hashlib.sha256(source.encode()).hexdigest()
         checkpoints = await self._source_checkpoints(self.reference_checkpoint_project, {
             'kind': 'document-intake', 'source_sha256': source_hash,
+            'knowledge_binding':hashlib.sha256(json.dumps(knowledge,sort_keys=True,default=str).encode()).hexdigest(),
         }, info)
         interpretations = []
         for index, segment in enumerate(segments):
@@ -2965,6 +2970,7 @@ class LocalEngineeringReasoner:
                 body = checkpoints.read(path) if checkpoints else None
                 replayed = body is not None
                 if not replayed:
+                    await asyncio.to_thread(assert_planning_knowledge_current,knowledge)
                     response = await self.client.post(self.chat_url, json=payload)
                     if response.is_error:
                         raise RuntimeError(f'Lokaler KI-Dienst: HTTP {response.status_code}.')
@@ -2988,6 +2994,7 @@ class LocalEngineeringReasoner:
                         }, ensure_ascii=False))
                         raise ValueError(f'Der lokale KI-Vorschlag für Abschnitt {index + 1} ist nicht quellenkonform: {error}') from error
                     messages[1]['content'] = json.dumps({'source_name': source_name, 'source_lines': source_lines(references),
+                        'advisory_engineering_knowledge':knowledge,
                         'known_device_aliases': sorted(context_aliases),
                         **document_component_grounding(references, scope_prefix=source[:segment['start']]),
                         **document_technology_grounding(output_schema),
@@ -2998,6 +3005,7 @@ class LocalEngineeringReasoner:
                         raise ValueError('Die vollständige Korrektur überschreitet das lokale Kontextfenster; sie wird nicht gekürzt.') from error
                     if progress:
                         progress({'type': 'PROGRESS', 'text': f'Lokale KI korrigiert die Quellenprüfung von Abschnitt {index + 1}.'})
+        await asyncio.to_thread(assert_planning_knowledge_current,knowledge)
         interpretation = compose_document_proposal(interpretations)
         interpretation = validate_document_interpretation(interpretation, source, aggregate=True)
         quantities = document_quantity_analysis(source, interpretation['components'])
@@ -3021,6 +3029,8 @@ class LocalEngineeringReasoner:
         from backend.nis.agent.orchestration.reference_token_budget import ReferenceTokenBudget
         bind_document_request()
         token_budget = ReferenceTokenBudget(self.client, self.chat_url, self.model, self.context_tokens)
+        import asyncio
+        from backend.nis.engineering.knowledge import load_planning_knowledge,assert_planning_knowledge_current
         from copy import deepcopy
         import hashlib
         from datetime import datetime, timezone
@@ -3036,10 +3046,15 @@ class LocalEngineeringReasoner:
             raise RuntimeError(f'Lokaler KI-Dienst: HTTP {info_response.status_code}. Konfiguriertes lokales Modell nicht verfügbar.')
         info = info_response.json()
         _local_model_author(self.model, info)
+        # Check provider compatibility before loading derived knowledge. The
+        # regular cancellation binding already owns this first HTTP request.
+        knowledge = await asyncio.to_thread(load_planning_knowledge,prepared['source_evidence']['source_text'],
+                                           expected_project_id=prepared['project_id'])
         checkpoints = await self._source_checkpoints(prepared['project_id'], {
             'kind': 'reference', 'source_sha256': prepared['source_sha256'],
             'request': {key: value for key, value in prepared['request'].items() if key != 'source_request_id'},
             'catalog_sha256': prepared['catalog_sha256'],
+            'knowledge_binding':hashlib.sha256(json.dumps(knowledge,sort_keys=True,default=str).encode()).hexdigest(),
         }, info)
         source = prepared['source_evidence']['source_text']
         facts = prepared['facts']
@@ -3095,6 +3110,7 @@ class LocalEngineeringReasoner:
         # and long document-identity keys already carried by original_facts.
         # The unabridged source and references themselves are never truncated.
         catalog = deepcopy(prepared['catalog'])
+        catalog['advisory_engineering_knowledge'] = knowledge
         catalog['source_function_assignments'] = {key: catalog.get('source_function_assignments', {}).get(identity)
             for key, identity in prepared['fact_id_map'].items() if identity in catalog.get('source_function_assignments', {})}
         catalog['source_devices'] = [{key: row[key] for key in ('name', 'device_type') if key in row}
@@ -3472,6 +3488,7 @@ class LocalEngineeringReasoner:
                     replayed = body is not None
                     try:
                         if not replayed:
+                            await asyncio.to_thread(assert_planning_knowledge_current,knowledge)
                             body = await _reference_stream_response(self.client, self.chat_url, payload, report_output)
                     except httpx.TimeoutException as error:
                         raise ValueError(f'Lokale KI hat die Referenzstufe „{stage}“ innerhalb des '
@@ -4119,6 +4136,7 @@ class LocalEngineeringReasoner:
                         raise ValueError('Wertherkunft ging bei der Profilidentitätsbindung verloren.')
             for field in fields:
                 combined[field].extend(current[field])
+        await asyncio.to_thread(assert_planning_knowledge_current,knowledge)
         result = validate_reference_design(combined, prepared)
         result.update(model=self.model, provider='local_ollama', created_at=datetime.now(timezone.utc).isoformat(),
                       model_parameter_count=info['model_info']['general.parameter_count'], model_calls=deepcopy(calls),

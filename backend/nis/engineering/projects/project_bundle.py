@@ -381,6 +381,7 @@ class ProjectBundleService:
             raise EngineeringValidationError("Das Projektpaket stammt aus einer neueren Anwendungsversion.")
         bundle_project_id = normalize_project_id(bundle.get("project_id"))
         source_project_id = normalize_project_id(bundle.get("source_project_id") or bundle_project_id)
+        declared_source_project_id = source_project_id
         target = normalize_project_id(target_project_id) if target_project_id else bundle_project_id
         with get_connection() as connection:
             if connection.execute('SELECT 1 FROM engineering_deleted_projects WHERE project_id=%s', (target,)).fetchone():
@@ -389,6 +390,16 @@ class ProjectBundleService:
         if not isinstance(workflow, dict):
             raise EngineeringValidationError("workflow fehlt im Projektpaket.")
         workflow = {**workflow, "project_id": target}
+        # Imported human reviews are evidence from the package, not authority in
+        # this installation. Preserve them separately without silently reusing
+        # their approvals or experience bindings.
+        imported_context = dict(workflow.get('context') or {})
+        imported_review = imported_context.pop('results_human_review_v1', None)
+        if imported_review is not None:
+            imported_context['imported_results_review_history'] = {
+                'authority': 'UNTRUSTED_IMPORT', 'declared_source_project_id': declared_source_project_id,
+                'review': imported_review}
+        workflow['context'] = imported_context
         source_data = bundle.get("source_data") or {}
         project_data = bundle.get("project_data") or {}
         if not isinstance(source_data, dict) or not isinstance(project_data, dict):
@@ -411,6 +422,7 @@ class ProjectBundleService:
 
         report = {"inserted": 0, "existing": 0, "tables": {}}
         with get_connection() as connection:
+            connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ('engineering-project:' + target,))
             self._upsert_workflow(target, workflow, connection=connection)
             for table in SOURCE_TABLES:
                 rows = source_data.get(table) or []
@@ -484,6 +496,18 @@ class ProjectBundleService:
 
             for table in ("engineering_workflow_events", "engineering_optimization_proposals"):
                 rows = project_data.get(table) or []
+                if table == 'engineering_optimization_proposals':
+                    cleaned = []
+                    for row in rows:
+                        if isinstance(row, dict) and row.get('category') == 'ENGINEERING_KNOWLEDGE':
+                            provenance = dict(row.get('provenance') or {}) if isinstance(row.get('provenance') or {}, dict) else {}
+                            provenance['import_review_reset'] = {'authority': 'UNTRUSTED_IMPORT',
+                                'declared_source_project_id': declared_source_project_id,
+                                'declared_previous_status': str(row.get('status') or '')}
+                            row = {**row, 'status': 'PROPOSED', 'reviewed_by': None, 'review_reason': None,
+                                   'provenance': provenance}
+                        cleaned.append(row)
+                    rows = cleaned
                 if not preserve_ids:
                     identifier = "proposal_id" if table == "engineering_optimization_proposals" else "id"
                     rows = [

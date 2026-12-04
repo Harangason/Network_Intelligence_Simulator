@@ -11,6 +11,7 @@ from collections import defaultdict
 from typing import Any, Iterable
 
 from backend.nis.infrastructure.persistence.db import get_connection
+from backend.nis.engineering.projects.project_context import current_project_id
 from backend.nis.engineering.requirements.generation_rule_manager import resolve_generation_policy
 
 
@@ -143,8 +144,8 @@ class GenerationExperienceService:
         with get_connection() as connection:
             rows = connection.execute(
                 "SELECT proposal_id, project_id, status, engineering_contract, evidence "
-                "FROM engineering_ai_proposals ORDER BY modified_at DESC LIMIT %s",
-                (MAX_REVIEWED_PROPOSALS,),
+                "FROM engineering_ai_proposals WHERE project_id = %s ORDER BY modified_at DESC LIMIT %s",
+                (current_project_id(), MAX_REVIEWED_PROPOSALS),
             ).fetchall()
         experience = collect_generation_experience(rows, policy)
         candidates = set(map(str, payload.get('candidate_controllers') or []))

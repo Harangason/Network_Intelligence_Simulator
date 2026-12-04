@@ -609,6 +609,7 @@ def test_topology_layout_change_ignores_only_visual_fields():
 
 def test_topology_layout_is_stored_as_project_scoped_node_rows(monkeypatch):
     rows = []
+    project_locks = []
 
     class Result:
         def __init__(self, value=None):
@@ -623,9 +624,14 @@ def test_topology_layout_is_stored_as_project_scoped_node_rows(monkeypatch):
     class Connection:
         def execute(self, query, parameters=None):
             statement = " ".join(str(query).split())
+            if statement.startswith("SELECT pg_advisory_xact_lock"):
+                assert parameters == ("engineering-project:project-layout",)
+                project_locks.append(parameters)
+                return Result()
             if statement.startswith("SELECT 1 FROM engineering_deleted_projects"):
                 return Result()
             if statement.startswith("INSERT INTO engineering_workflow_projects"):
+                assert project_locks, 'Project advisory must precede project row writes.'
                 return Result()
             if statement.startswith("DELETE FROM engineering_topology_layouts"):
                 rows.clear()
