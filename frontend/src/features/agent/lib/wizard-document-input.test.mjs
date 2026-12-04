@@ -153,6 +153,7 @@ test('analysis, planning and acceptance function bodies reach their real transpo
   assert.doesNotMatch(analysisSource, /setResumePassive/);
   const analysisCalls = [];
   const analysisState = { busy: [], progress: [], errors: [], proposal: [] };
+  const reviewState = { reviewed: ['old review'], reference: ['old plan'], answers: [], technologies: [], functions: [], roles: [], minimum: [], origins: [] };
   const source = 'Erzeuge ein kleines Messgerät mit einem Temperatursensor.';
   const analysisContext = {
     documentIntakeBusy: false, taskSource: source, documentAttemptRef: { current: null },
@@ -168,6 +169,16 @@ test('analysis, planning and acceptance function bodies reach their real transpo
       return controlledFailure('controlled document-intake 503');
     },
     readDocumentIntakeResponse, documentRequestErrorMessage,
+    mode: 'full', invalidateRestoredReferenceFailure, emptyValueOriginDraft,
+    restoredIntakeFailures: { current: { referenceSignature: 'old', referenceError: 'old', documentError: 'keep' } },
+    setReviewedDocument: value => reviewState.reviewed.push(value),
+    setReferenceDesign: value => reviewState.reference.push(value), setReferenceError() {},
+    setDocumentAnswers: value => reviewState.answers.push(value),
+    setDocumentTechnologyAnswers: value => reviewState.technologies.push(value),
+    setDocumentFunctions: value => reviewState.functions.push(value),
+    setDocumentRoles: value => reviewState.roles.push(value),
+    setDocumentMinimum: value => reviewState.minimum.push(value),
+    setReferenceOriginDraft: value => reviewState.origins.push(value),
     setDocumentIntakeBusy: value => analysisState.busy.push(value),
     setDocumentIntakeProgress: value => analysisState.progress.push(value),
     setDocumentIntakeError: value => analysisState.errors.push(value),
@@ -191,21 +202,31 @@ test('analysis, planning and acceptance function bodies reach their real transpo
   assert.deepEqual(analysisState.busy, [true, false]);
   assert.equal(analysisState.errors.at(-1), 'controlled document-intake 503');
   assert.equal(analysisState.proposal.at(-1), null, 'a failed analysis creates no proposal');
+  assert.equal(reviewState.reviewed.at(-1), null, 'a failed explicit new review cannot retain the previous document adoption');
+  assert.equal(reviewState.reference.at(-1), null, 'the previous accepted plan cannot remain active after explicit reanalysis');
+  for (const field of ['answers', 'functions', 'roles']) {
+    assert.deepEqual(JSON.parse(JSON.stringify(reviewState[field])), [{ source: '', project: '', values: {} }]);
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(reviewState.technologies)), [{ source: '', project: '', mode: 'full', values: {} }]);
+  assert.deepEqual(reviewState.minimum, [false]);
+  assert.deepEqual(JSON.parse(JSON.stringify(reviewState.origins)), [emptyValueOriginDraft()], 'old source-origin choices cannot block the next reference plan');
+  assert.equal(analysisContext.restoredIntakeFailures.current.referenceError, '');
+  assert.equal(analysisContext.restoredIntakeFailures.current.documentError, 'keep');
 
   const planSource = extract(
     "async function referenceAction(accept = false, mode: 'REAL_PROJECT' | 'EXAMPLE_PROJECT' = currentReference?.request.mode ?? 'EXAMPLE_PROJECT') {",
     '\n  }\n\n  function referenceResultReview',
   );
   assert.doesNotMatch(planSource, /setResumePassive/);
-  const runReference = async ({ accept, currentReference, blockedBasis = null, blockedOrigin = false }) => {
+  const runReference = async ({ accept, currentReference, blockedBasis = null, blockedOrigin = false, succeeds = false }) => {
     const calls = [];
-    const state = { busy: [], errors: [], design: [] };
+    const state = { busy: [], errors: [], design: [], origins: [] };
     const context = {
       unboundEquipmentBasis: blockedBasis === 'equipment', unboundCommunicationBasis: blockedBasis === 'communication',
       communicationSystemReady: blockedBasis !== 'registry',
       effectiveBusy: false, activeDocumentEquipment: { source_sha256: 'a'.repeat(64) }, referenceExample: null,
       currentReference, referenceFiles: [], referenceClarification: '', communicationSystemCounts: [],
-      valueOriginAcceptance, referenceOriginDraft: emptyValueOriginDraft(),
+      valueOriginAcceptance, referenceOriginDraft: emptyValueOriginDraft(), emptyValueOriginDraft,
       sourcePlanAttemptRef: { current: null }, referenceRequestRef: { current: null },
       invalidateRestoredReferenceFailure, restoredIntakeFailures: { current: { referenceSignature: 'old', referenceError: 'old', documentError: 'keep' } },
       referenceInput: { mode: 'REAL_PROJECT' },
@@ -217,11 +238,17 @@ test('analysis, planning and acceptance function bodies reach their real transpo
           return new Response(JSON.stringify({ csrf_token: 'controlled-session-token' }), { status: 200,
             headers: { 'Content-Type': 'application/json' } });
         }
+        if (succeeds) return new Response(JSON.stringify({success:true,data:{
+          schema_version:1,project_id:'project-a',design_id:'new-design',revision:1,
+          request_sha256:'c'.repeat(64),source_sha256:'a'.repeat(64),status:'REVIEW_REQUIRED',canonical_writes:false,
+          proposal:{devices:[],ports:[],measurements:[],communication:[],unresolved:[]},
+        }}), {status:200,headers:{'Content-Type':'application/json'}});
         return controlledFailure(accept ? 'controlled reference-accept 503' : 'controlled reference-plan 503');
       },
       readDocumentIntakeResponse, documentRequestErrorMessage,
       setReferenceBusy: value => state.busy.push(value), setReferenceError: value => state.errors.push(value),
       setReferenceProgress() {}, setReferenceDesign: value => state.design.push(value),
+      setReferenceOriginDraft: value => state.origins.push(value),
       setResumePassive: () => { throw new Error('reference work must not release passive execution'); },
     };
     context.requestReviewSession = ({ signal } = {}) => context.fetch('/api/engineering/agent/review-session', { cache: 'no-store', signal });
@@ -252,6 +279,12 @@ test('analysis, planning and acceptance function bodies reach their real transpo
     assert.equal(calls[1].init.method, 'POST');
     assert.equal(calls[1].init.headers['X-Review-CSRF'], 'controlled-session-token');
     assert.deepEqual(state.busy, [true, false]);
+    if (succeeds) {
+      assert.equal(state.design.at(-1).record.design_id, 'new-design');
+      assert.deepEqual(JSON.parse(JSON.stringify(state.origins)), [emptyValueOriginDraft()], 'a new reference record replaces old source-origin choices');
+      assert.equal(state.errors.at(-1), '');
+      return;
+    }
     assert.equal(state.errors.at(-1), accept ? 'controlled reference-accept 503' : 'controlled reference-plan 503');
     assert.deepEqual(state.design, []);
     if (accept) assert.deepEqual(JSON.parse(calls[1].init.body), {
@@ -269,6 +302,7 @@ test('analysis, planning and acceptance function bodies reach their real transpo
     revision: 3, request_sha256: 'b'.repeat(64), source_sha256: 'a'.repeat(64), status: 'REVIEW_REQUIRED',
     proposal: { devices: [], ports: [], measurements: [], communication: [], unresolved: [] } };
   await runReference({ accept: false, currentReference: null });
+  await runReference({ accept: false, currentReference: null, succeeds: true });
   await runReference({ accept: true, currentReference: reviewedReference });
   const missingOrigin = structuredClone(reviewedReference);
   missingOrigin.proposal.communication.push({ id: 'value', producer_device_id: 'sensor', role: 'FEEDBACK', value_origin_ref: null });

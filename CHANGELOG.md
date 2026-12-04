@@ -2,6 +2,8 @@
 
 ## 1.3.0 – 2026-12-04
 
+- Gespeicherte Quellen lassen sich ausdrücklich erneut prüfen, ohne den Text ändern zu müssen. Bisherige Übernahmen werden dabei zurückgesetzt; Eingabe und Wiederaufnahme lösen weiterhin keine automatische Analyse aus.
+- Quellenklauseln bewahren ausdrückliche Nullmengen und unabhängige Bestandsangaben. Kollektive Zugehörigkeiten und Kommunikationsparameter erzeugen keine zusätzlichen Geräte oder erfundenen Schnittstellen; Quellenkonflikte und ungeklärte Angaben bleiben sichtbar.
 - Branchenübergreifende Engineering-Begriffe, Synonyme und belegte Beziehungen ergänzen die Geräte- und Clusterplanung. Begriffe, Geräteidentität, physischer Ort und Kommunikationsnetz bleiben getrennt.
 - Vollständige Projektquellen können fachlich geprüft und über die bestehende PostgreSQL-Datenhaltung lexikalisch, semantisch und mit begrenztem Beziehungskontext gefunden werden. Quellenrevision, Embeddingmodell und Indexgeneration bleiben gebunden; veraltete oder widerrufene Inhalte werden gesperrt.
 - Results speichert fachliche Abschlussfragen, Antworten und nachvollziehbare Änderungsgründe mit Vorher-/Nachher-Vergleich. Änderungen an Quellen, Objekten und Simulationen lassen betroffene Bestätigungen veralten.

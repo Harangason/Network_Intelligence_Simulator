@@ -385,3 +385,38 @@ Controller und Gatewaystandorte bleiben getrennte Identitäten. Eindeutige
 wörtliche Funktionszuordnungen dürfen nicht an einer bloßen Inventarüberschrift
 scheitern. Zahlwörter stammen in beiden Laufzeiten aus dem vorhandenen gemeinsamen
 Vokabular; daraus folgt keine automatische Mengen- oder Funktionsfreigabe.
+
+
+### Unabhängige Quellenklauseln und Kommunikationsangaben (04.12.2026)
+
+Die Quellenmengenrevision `inventory-source-v5` ersetzt v4 für abgeleitete
+Mengenfragen und Abdeckungsentscheidungen. Der vorhandene Reviewvalidator
+ermittelt diese erneut; gespeicherte Entscheidungen mit unpassender Revision
+werden nicht übertragen. Der unveränderte Originaltext bleibt maßgeblich.
+
+Eine ausdrücklich belegte Null bleibt auch mit nachfolgendem Satz als Abwesenheit
+erhalten und erzeugt kein Gerät. Unabhängige Bestands- und Anforderungssätze auf
+derselben Zeile erhalten getrennte wörtliche Quellenbezüge. Null und positive
+Menge derselben Familie bleiben ein sichtbarer Konflikt. Beispiele, Optionen,
+Kapazitätsgrenzen und normative Abschnitte begründen keinen installierten Bestand.
+
+Eine kollektive funktionale Zugehörigkeit kann sich nur bei genau passender
+ausdrücklicher Anzahl auf bereits belegte Geräte desselben Quellenbereichs
+beziehen. Fehlende, mehrdeutige oder fremde Vorgänger bleiben offen. Daraus folgen
+weder zusätzliche Geräte noch eine räumliche Zuordnung oder Clusterfreigabe.
+
+Eine Kommunikationsüberschrift erklärt nachfolgende Parameter- und Fließtexte
+nicht zu Schnittstellennamen. Ausdrückliche Schnittstellenangaben und reine
+Namenslisten bleiben erhalten; unbekannte deklarierte Anschlüsse bleiben
+ungeklärt. Bitraten, Kodierung und Wertebereiche bleiben Quelleninhalt und
+werden weiterhin durch die vorhandenen Technik- und Kommunikationsgates geprüft.
+
+
+Ein gespeicherter Dokumentvorschlag kann auch bei unverändertem Text ausdrücklich
+erneut geprüft werden, etwa nach einer geänderten Parserrevision. Eingabe,
+Fokuswechsel, Schrittnavigation und Wiederaufnahme bleiben passiv. Die bewusst
+ausgelöste erneute Prüfung verwirft die alte Dokumentübernahme, deren Review-
+Entscheidungen und den bisherigen Referenzentwurf; vollständige Originalquelle
+und fachliche Basisangaben bleiben erhalten. Neue Vorschläge müssen erneut
+bestätigt werden. Ein Fehler oder Abbruch der neuen Prüfung stellt die alte
+Freigabe nicht wieder her.

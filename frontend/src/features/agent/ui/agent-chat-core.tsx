@@ -1316,7 +1316,7 @@ export function EngineeringAgentWizard({
     return <>
           {(activeStepId === 'project' || documentAnalysisRequired) && !currentDocumentProposal && !documentIntakeBusy && !documentIntakeError && <button type="button" className="button secondary" disabled={effectiveBusy || !taskReady || !!taskAttachmentError || pendingTaskFiles.length > 0}
             onClick={() => { if (!confirmBasisCountsForSource('devices')) return; if (documentAnalysisRequired) void reviewDocumentWithQwen(); else void navigateQuestionnaireStep(1); }}>{documentAnalysisRequired ? 'Quelle übernehmen und analysieren' : 'Quelle übernehmen'}</button>}
-          {documentIntakeError && <button className="button secondary" type="button" disabled={effectiveBusy || !taskReady || !!taskAttachmentError || pendingTaskFiles.length > 0}
+          {(documentIntakeError || currentDocumentProposal) && <button className="button secondary" type="button" disabled={effectiveBusy || !taskReady || !!taskAttachmentError || pendingTaskFiles.length > 0}
             onClick={() => { if (confirmBasisCountsForSource('devices')) void reviewDocumentWithQwen(); }}>Dokument erneut prüfen</button>}
           {documentIntakeBusy && <p role="status">{documentIntakeProgress} <button className="button secondary tiny" type="button"
             onClick={() => { documentRequestRef.current?.abort(); setDocumentIntakeError('Dokumentauswertung abgebrochen.'); }}>Abbrechen</button></p>}
@@ -2695,6 +2695,16 @@ export function EngineeringAgentWizard({
     const source = documentSourceIdentity;
     const sourceRequestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
     setDocumentIntakeBusy(true); setDocumentIntakeProgress('Lokale KI startet …'); setDocumentIntakeError(''); setDocumentIntake(null);
+    // An explicit new review replaces prior review authority, even when the
+    // source text is unchanged. Source/basis inputs remain available.
+    setReviewedDocument(null); setReferenceDesign(null); setReferenceError('');
+    setReferenceOriginDraft(emptyValueOriginDraft());
+    setDocumentAnswers({ source: '', project: '', values: {} });
+    setDocumentTechnologyAnswers({ source: '', project: '', mode, values: {} });
+    setDocumentFunctions({ source: '', project: '', values: {} });
+    setDocumentRoles({ source: '', project: '', values: {} });
+    setDocumentMinimum(false);
+    invalidateRestoredReferenceFailure(restoredIntakeFailures.current);
     try {
       completeWizardDocumentText(source);
       if (readActiveProjectId() !== projectId) throw new Error('Das aktive Projekt wurde gewechselt.');
@@ -2782,6 +2792,7 @@ export function EngineeringAgentWizard({
       if (readActiveProjectId() !== projectId || record.canonical_writes !== false || record.schema_version !== 1
           || record.source_sha256 !== activeDocumentEquipment.source_sha256 || !record.design_id
           || !['REVIEW_REQUIRED', 'ACCEPTED'].includes(record.status)) throw new Error('Die Referenzantwort passt nicht zur aktuellen vollständigen Quelle.');
+      if (!accept) setReferenceOriginDraft(emptyValueOriginDraft());
       setReferenceDesign({ signature, project: projectId, mode: referenceInput.mode, record });
       // No canonical writes here. Starting the ordinary wizard is a separate
       // action and retains validate/review/apply, preflight and simulation.

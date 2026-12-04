@@ -2473,3 +2473,116 @@ def test_oversized_counted_inventory_member_is_rejected():
     from backend.nis.agent.orchestration.project_intake import document_component_sources, document_source_references
     with pytest.raises(ValueError, match='Maximal 1000'):
         document_component_sources(document_source_references('Aktoren\n- 1001 Motoren'))
+
+
+from jsonschema import validate as _validate_clause_schema
+from backend.nis.agent.orchestration import project_intake as _clause_intake
+
+
+def _review_source_clauses(source):
+    rows=_clause_intake.document_source_references(source)
+    units=_clause_intake.document_component_sources(rows)
+    schema=_clause_intake.document_model_output_schema(_clause_intake.document_output_schema(
+        source,_clause_intake.DocumentInterpretation.model_json_schema()),rows)
+    wire={'summary':'Quellengebundene Prüfung','proposed_task':'Bestand und Anforderungen getrennt prüfen.',
+          'components':{unit['source_ref']:unit['policy'] for unit in units if unit.get('policy')},
+          'technologies':{key:choice['enum'][0] for key,choice in schema['properties']['technologies']['properties'].items()},
+          'assumptions':[],'open_questions':['Welche noch unbestimmten Gerätemengen müssen geklärt werden?']}
+    _validate_clause_schema(wire,schema)
+    projected=_clause_intake.resolve_document_references(wire,rows,model_schema=schema)
+    reviewed=_clause_intake.validate_document_interpretation(projected,source)
+    return _clause_intake.document_quantity_analysis(source,reviewed['components']),reviewed,units
+
+
+@pytest.mark.parametrize('source',[
+    'Gateways: 0. Weitere Geräte sind nicht vorhanden.',
+    'Gateways: 0. Sensoren: 2.',
+    'Gateways: 0. Sensoren: 2. Weitere Geräte fehlen.',
+])
+def test_zero_clause_preserves_absence_and_independent_positive_inventory(source):
+    result,reviewed,_=_review_source_clauses(source)
+    assert result['roles']['gateways']['state']=='KNOWN'
+    assert result['roles']['gateways']['quantity']==0
+    assert not any(item['kind']=='INSTANCE' and item['role']=='GATEWAY' for item in reviewed['components'])
+    if 'Sensoren: 2' in source:
+        assert result['roles']['sensors']['state']=='KNOWN' and result['roles']['sensors']['quantity']==2
+        assert any(item['kind']=='INSTANCE' and item['role']=='SENSOR' and item['quantity']==2 for item in reviewed['components'])
+    assert all(source[slice(*entry['source_clause_span'])]==entry['source_clause_quote'] for entry in result['evidence'])
+
+
+@pytest.mark.parametrize('source',[
+    'Gateways: 0. Gateways: 2.',
+    'Gateways: 0.\nGateways: 2.',
+    'Gateways: 0. Gateways: 2. Weitere Geräte fehlen.',
+])
+def test_zero_positive_conflict_keeps_both_literal_choices(source):
+    result,_,_=_review_source_clauses(source)
+    assert result['roles']['gateways']['state']=='CONFLICT'
+    question=next(item for item in result['questions'] if item['role']=='gateways')
+    assert {item['quantity'] for item in question['choices']}=={0,2}
+    assert all(source[slice(*entry['source_clause_span'])]==entry['source_clause_quote'] for entry in question['evidence'])
+
+
+@pytest.mark.parametrize('separator',['. ','; '])
+def test_later_requirement_does_not_erase_installed_quantity(separator):
+    source='2 Sensoren sind verbaut'+separator+'Die Anlage muss Temperatur messen.'
+    result,reviewed,_=_review_source_clauses(source)
+    assert result['roles']['sensors']['state']=='KNOWN' and result['roles']['sensors']['quantity']==2
+    assert any(item['kind']=='INSTANCE' and item['role']=='SENSOR' for item in reviewed['components'])
+    assert any(item['kind']=='REQUIREMENT' and 'muss' in item['source_quote'] for item in reviewed['components'])
+
+
+@pytest.mark.parametrize('source',[
+    'Optional 2 Sensoren. Die Anlage muss Temperatur messen.',
+    'Beispiel: 2 Sensoren. Die Anlage muss Temperatur messen.',
+    'Maximal 2 Sensoren. Die Anlage muss Temperatur messen.',
+    'Anforderungen:\n2 Sensoren. Die Anlage muss Temperatur messen.',
+])
+def test_non_inventory_count_context_does_not_gain_installed_authority(source):
+    result,_,_=_review_source_clauses(source)
+    assert result['roles']['sensors']['state']!='KNOWN'
+
+
+@pytest.mark.parametrize('source,expected',[
+    ('Kommunikation:\nGenau 1 gemeinsamer CAN-Bus mit 500 kbit/s, klassischen 11-Bit-Kennungen.\nDas Signal enthält Temperatur, Faktor 0,1, Offset -20, Wertebereich -20 bis 80 degC.',set()),
+    ('Interfaces:\nThe sensor sends messages over CAN at 500 kbit/s.\nThe value uses scale 0.1, offset -20, range -20 to 80 degC.',set()),
+    ('Schnittstelle: Offset',{'Offset'}),
+    ('Schnittstellen:\n- XYZ\n- CustomLink\nCAN',{'XYZ','CustomLink'}),
+    ('Schnittstellen: CAN mit 500 kbit/s, XYZ',{'XYZ'}),
+])
+def test_parameter_prose_is_not_a_protocol_but_declared_unknown_names_remain(source,expected):
+    schema=_clause_intake.document_model_output_schema(_clause_intake.document_output_schema(
+        source,_clause_intake.DocumentInterpretation.model_json_schema()),_clause_intake.document_source_references(source))
+    choices=_clause_intake.document_technology_grounding(schema)
+    assert set(choices['unresolved_transports'])==expected
+    assert ''.join(item['text'] for item in _clause_intake.document_source_references(source))==source
+
+
+@pytest.mark.parametrize('prefix,reference,expected',[
+    ('1 Controller C1\n1 Temperatursensor T1\n1 Ventilaktor V1\n','Alle drei Geräte gehören funktional zum Prüfkreis.',True),
+    ('1 Controller C1\n','Alle drei Geräte gehören funktional zum Prüfkreis.',False),
+    ('1. System A\n3 Sensoren\n2. System B\n','Alle drei Geräte gehören funktional zum Prüfkreis.',False),
+    ('Optional 3 Sensoren\n','Alle drei Geräte gehören funktional zum Prüfkreis.',False),
+    ('2 Sensoren sind verbaut. Die Anlage muss Temperatur messen.\n','Alle zwei Geräte gehören funktional zum Prüfkreis.',True),
+    ('2 Sensoren sind verbaut.\n','Alle zwei Geräte gehören funktional zum Prüfkreis.',True),
+    ('Optional 2 Sensoren. Die Anlage muss Temperatur messen.\n','Alle zwei Geräte gehören funktional zum Prüfkreis.',False),
+    ('## Anlage A\n2 Sensoren sind verbaut. Die Anlage muss Temperatur messen.\n## Anlage B\n','Alle zwei Geräte gehören funktional zum Prüfkreis.',False),
+])
+def test_collective_membership_requires_the_bound_same_scope_inventory(prefix,reference,expected):
+    units=_clause_intake.document_component_sources(_clause_intake.document_source_references(reference),scope_prefix=prefix)
+    matching=[unit for unit in units if reference in unit['text']]
+    bound=bool(matching and matching[0].get('policy') and matching[0]['policy']['kind']=='FUNCTION')
+    assert bound is expected
+
+
+def test_source_clause_parser_revision_rejects_saved_quantity_decisions(monkeypatch):
+    source = 'Gateways: 0. Gateways: 2.'
+    _, reviewed, _ = _review_source_clauses(source)
+    monkeypatch.setattr(_clause_intake, 'DOCUMENT_QUANTITY_PARSER_VERSION', 'inventory-source-v4')
+    old = _clause_intake.document_quantity_analysis(source, reviewed['components'])
+    assert old['questions']
+    monkeypatch.setattr(_clause_intake, 'DOCUMENT_QUANTITY_PARSER_VERSION', 'inventory-source-v5')
+    with pytest.raises(ValueError, match='Mengenfragen'):
+        _clause_intake.validate_document_quantity_answers(
+            source, reviewed['components'], old['questions'], [],
+            project_id='source-clause-project', expected_project_id='source-clause-project')

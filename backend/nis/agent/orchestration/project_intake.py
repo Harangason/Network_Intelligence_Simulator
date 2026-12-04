@@ -251,6 +251,9 @@ def document_component_policy(text: str):
         return {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
     label = re.sub(r'^\s*(?:[-*]\s+)?\*{0,2}', '', text).strip().rstrip('*')
     if (explicit_zero_quantity(label)
+            or (quantity_rows and all(row['quantity'] == 0 and not row.get('quantity_constraint')
+                                      and explicit_zero_quantity(row.get('source_clause_quote', ''))
+                                      for row in quantity_rows))
             or re.match(r'^(?:je|pro|per|each)\b|^\d+\s+(?:der|of)\s+\d+\b', label, re.I)
             or (re.search(r'(?:->|→)', label) and not any(quantities(label).values()))):
         return {'kind': 'REQUIREMENT', 'role': 'OTHER', 'quantity': None}
@@ -551,6 +554,7 @@ def document_component_sources(rows: list, *, scope_prefix=''):
     heading_sequence = 0
     function_table = False
     declared_scope_quantities = {}
+    declared_scope_members = {}
     from bisect import bisect_right
     full_source = scope_prefix + ''.join(item['text'] for item in rows)
     source_offsets, source_contexts = document_source_contexts(full_source)
@@ -564,6 +568,7 @@ def document_component_sources(rows: list, *, scope_prefix=''):
         if re.match(r'^(?:#{1,6}\s+)?(?:PROJEKT|PROJECT)\s+\d{1,3}\b', text, re.I):
             continue  # Project metadata stays in the full source, never hardware.
         row_policy = _document_inventory_member_policy(text, source_context) or document_component_policy(text)
+        bound_collective_reference = False
         normative_row = row_policy and row_policy['kind'] == 'REQUIREMENT'
         literal_requirement_header = normative_row and text.endswith(':')
         pure_technology_declaration = not normative_row and re.match(
@@ -574,6 +579,12 @@ def document_component_sources(rows: list, *, scope_prefix=''):
         structural = heading[2] if heading else logical
         chapter = document_chapter_kind(structural)
         bare_caption_boundary = row_policy is None and text.endswith(':')
+        # A later normative sentence must not turn a counted first sentence
+        # into a numbered section heading.
+        if heading and not markdown and re.match(r'^\d+\s+', text):
+            first_sentence = re.split(r'[.;!?](?=\s+\S)', text, maxsplit=1)[0]
+            if (document_component_policy(first_sentence) or {}).get('kind') == 'INSTANCE':
+                heading = None
         if markdown:
             level = len(markdown[1])
             markdown_path = [entry for entry in markdown_path if entry[0] < level]
@@ -713,7 +724,66 @@ def document_component_sources(rows: list, *, scope_prefix=''):
                 normative_row = True
             else:
                 declared_scope_quantities[key] = count
-        if row['source_ref'].startswith('CTX-'):
+        # A collective membership statement is not a second inventory group.
+        # Bind it only to a complete, same-scope literal antecedent with the
+        # explicitly stated count. Ambiguous/missing antecedents remain open.
+        scope_key = tuple(document_system_scope(source_context))
+        if row_policy and row_policy['kind'] == 'INSTANCE' and illustration_section is None and not purpose_scope and platform_section is None:
+            member_key = (row_policy['role'], text)
+            declared_scope_members.setdefault(scope_key, {})[member_key] = row_policy['quantity']
+        from backend.nis.agent.tools.inventory_quantities import NUMBER, WORDS
+        collective = re.match(r'^(?:Alle|All|Die|The|Diese|These)\s+' + NUMBER + r'\s+(?:(?:genannten|benannten|named|listed|aforementioned)\s+)?(?:Geräte|Komponenten|devices|components)\b', text, re.I)
+        if collective and re.search(r'\b(?:gehören|gehoeren|gehört|gehoert|belong)\s+(?:(?:funktional|functionally)\s+)?(?:zu|zum|zur|to)\b', text, re.I):
+            literal = collective[1].casefold()
+            count = int(literal) if literal.isdigit() else WORDS[literal]
+            members = declared_scope_members.get(scope_key, {})
+            if members and sum(members.values()) == count:
+                row_policy = {'kind': 'FUNCTION', 'role': 'OTHER', 'quantity': None}
+                bound_collective_reference = True
+        is_context = row['source_ref'].startswith('CTX-')
+        # Preserve independently asserted inventory and subsequent clauses on
+        # one physical source line. Only unambiguous sentence boundaries are
+        # used; normative/illustrative section authority always wins.
+        from backend.nis.agent.tools.inventory_quantities import (quantity_evidence_candidates,
+            mask_invalid_quantity_tokens, uncommitted_inventory_member)
+        independent_parts = []
+        if (not markdown and not heading and not pure_technology_declaration and requirement_section is None and not requirement_lead
+                and assurance_section is None and illustration_section is None and not purpose_scope
+                and function_section is None and interface_section is None and platform_section is None
+                and not re.search(r'\b(?:z\.\s*B\.|e\.\s*g\.)', text, re.I)):
+            masked = mask_invalid_quantity_tokens(text)
+            boundaries = [match.end() for match in re.finditer(r'[.;!?](?=\s+\S)', masked)]
+            previous = 0
+            for end in [*boundaries, len(text)]:
+                part = text[previous:end].strip()
+                if part:
+                    independent_parts.append(part)
+                previous = end
+            positive_part = any(
+                any(q['quantity'] > 0 and not q.get('quantity_constraint') for q in quantity_evidence_candidates(part))
+                and (document_component_policy(part) or {}).get('kind') == 'INSTANCE'
+                and not uncommitted_inventory_member(part)
+                for part in independent_parts)
+            if not positive_part or len(independent_parts) < 2:
+                independent_parts = []
+        if independent_parts:
+            if row_policy and row_policy['kind'] == 'INSTANCE':
+                declared_scope_members.get(scope_key, {}).pop((row_policy['role'], text), None)
+            for index, part in enumerate(independent_parts):
+                policy = _document_inventory_member_policy(part, source_context) or document_component_policy(part)
+                # Unclassified prose stays on the source wire; it is not forced
+                # to become a hardware category or a fabricated requirement.
+                required = bool(policy and policy['kind'] in {'CATEGORY', 'INSTANCE', 'FUNCTION', 'REQUIREMENT'})
+                if not is_context:
+                    result.append({'source_ref': row['source_ref'] + f'.C{index + 1:02d}', 'text':part,
+                        'policy':policy, 'required':required, 'source_context':source_context,
+                        'inventory_role':_document_inventory_member_role(part, source_context),
+                        'source_intent':'INVENTORY' if _document_inventory_member_role(part,source_context) else 'OTHER',
+                        'function_scope':False, 'function_heading':False})
+                if policy and policy['kind'] == 'INSTANCE':
+                    declared_scope_members.setdefault(scope_key, {})[(policy['role'],part)] = policy['quantity']
+            continue
+        if is_context:
             continue
         if pure_technology_declaration:
             continue  # The independent technology grounding preserves these declarations.
@@ -824,6 +894,23 @@ def document_component_sources(rows: list, *, scope_prefix=''):
                 clauses = [*clauses[:-1], *last]
             clauses = [re.sub(r'^[-*]\s+', '', clause).strip().rstrip('.') for clause in clauses]
             clauses = [clause for clause in clauses if clause and clause not in {'-', '*'}]
+        # Independent literal quantity clauses may share one source line. Split
+        # only when every non-delimiter character belongs to a distinct clause;
+        # preserve the full original row and use existing clause references.
+        from backend.nis.agent.tools.inventory_quantities import quantity_evidence_candidates
+        quantity_clauses = quantity_evidence_candidates(body)
+        spans = [tuple(row['source_clause_span']) for row in quantity_clauses]
+        separated_quantities = (len(spans) > 1 and len(set(spans)) == len(spans)
+                                and any(row['quantity'] == 0 for row in quantity_clauses)
+                                and any(row['quantity'] > 0 for row in quantity_clauses)
+                                and all(not row.get('quantity_constraint') for row in quantity_clauses))
+        if separated_quantities:
+            remaining = list(body)
+            for left, right in spans:
+                remaining[left:right] = ' ' * (right - left)
+            separated_quantities = not re.sub(r'[\s,;.!?]', '', ''.join(remaining))
+        if separated_quantities:
+            clauses = [body[left:right].strip() for left, right in spans]
         policies = [document_component_policy(clause) for clause in clauses]
         mixed_hardware = len({p['role'] for p in policies if p and p['kind'] in {'CATEGORY', 'INSTANCE'}}) > 1
         counted_hardware_list = (len(policies) > 1 and all(p and p['kind'] in {'CATEGORY', 'INSTANCE'} for p in policies)
@@ -831,9 +918,9 @@ def document_component_sources(rows: list, *, scope_prefix=''):
         explicit_installed_clause = any(
             policy and policy['kind'] == 'INSTANCE' and re.search(INSTALLATION_ASSERTION, clause, re.I)
             for clause, policy in zip(clauses, policies))
-        split = len(clauses) > 1 and not normative_row and not function_table and (function_list or prefix or architecture_section is not None or explicit_installed_clause or ((mixed_hardware or counted_hardware_list) and not re.search(r'Funktion|Function|Anforderung|REQ|Testf', text, re.I)))
+        split = len(clauses) > 1 and not normative_row and not function_table and (separated_quantities or function_list or prefix or architecture_section is not None or explicit_installed_clause or ((mixed_hardware or counted_hardware_list) and not re.search(r'Funktion|Function|Anforderung|REQ|Testf', text, re.I)))
         for index, clause in enumerate(clauses if split else [text]):
-            policy = row_policy if normative_row or function_table else (_document_inventory_member_policy(clause, source_context) or document_component_policy(clause))
+            policy = row_policy if normative_row or function_table or bound_collective_reference else (_document_inventory_member_policy(clause, source_context) or document_component_policy(clause))
             if purpose_scope and not bare_caption_boundary and not (policy and policy['kind'] in {'INSTANCE', 'REQUIREMENT'}):
                 policy = {'kind': 'FUNCTION', 'role': 'OTHER', 'quantity': None}
             if function_section is not None and not (policy and policy['kind'] == 'REQUIREMENT'):
@@ -1005,7 +1092,9 @@ def document_declared_unknown_transports(rows: list, profiles, *, candidates=Non
             continue
         caption = re.match(r'^(?:(?:Unbekannte|Elektrische|Physische)\s+)?(?:Schnittstellen?|Anschlüsse|Anschluss|Interfaces?|Kommunikation|Kommunikationsnetzwerke|Connectivity|Diagnosezugänge)\s*(?::|\(|$)\s*(.*)', body, re.I)
         content = None
+        typed_declaration = False
         if caption:
+            typed_declaration = True
             ignored = False
             content = caption[1].rstrip(').')
             in_section = not content.strip()
@@ -1014,10 +1103,12 @@ def document_declared_unknown_transports(rows: list, profiles, *, candidates=Non
             policy = document_component_policy(left)
             if in_section or (policy and policy['kind'] in {'CATEGORY', 'INSTANCE'}):
                 content = right
+                typed_declaration = True
         elif not ignored:
             assignment = re.match(r'^(\S+)\s+(?:für|for|über|via)\b', text, re.I)
             if in_section or (assignment and any(document_registered_transport_citation(p['id'], assignment[1], profiles=profiles) for p in candidates)):
                 content = assignment[1] if assignment else text
+                typed_declaration = assignment is not None
         if not content:
             continue
         # A functional partner ("CDC (Lenk-/Bremsanforderungen)") is not a
@@ -1028,6 +1119,9 @@ def document_declared_unknown_transports(rows: list, profiles, *, candidates=Non
         links = re.fullmatch(r'(?:Direkte?\s+|Direct\s+)?(?:Sensorlinks?|sensor links?|Anschlüsse|Interfaces)\s*\(([^)]+)\)\s*\.?', content, re.I)
         if links:
             content = links[1]
+            typed_declaration = True
+        content = re.sub(r'^\s*(?:[-*•]\s+|\d+[.)]\s+)', '', content).strip()
+        qualified_declaration = bool(document_qualified_transports(content, profiles))
         if document_qualified_transports(content, profiles):
             content = re.sub(_DOCUMENT_TRANSPORT_QUALIFIER, '', content, flags=re.I)
         protected = set()
@@ -1036,11 +1130,27 @@ def document_declared_unknown_transports(rows: list, profiles, *, candidates=Non
                 if '/' in alias:
                     for match in re.finditer(re.escape(alias), content, re.I):
                         protected.update(i for i in range(match.start(), match.end()) if content[i] == '/')
+        # A rate unit is data, not two transport names. Preserve its slash
+        # independently of the industry's technology names.
+        for match in re.finditer(r'(?i)\b(?:[kmgt]?bits?|[kmgt]?bytes?)\s*/\s*s\b', content):
+            protected.update(index for index in range(match.start(), match.end()) if content[index] == '/')
+        depth = 0
         pieces, start = [], 0
         for index, char in enumerate(content):
-            if char in ',;' or (char == '/' and index not in protected):
+            if char == '(': depth += 1
+            elif char == ')': depth = max(0, depth - 1)
+            if depth == 0 and (char in ',;' or (char == '/' and index not in protected)):
                 pieces.append(content[start:index]); start = index + 1
         pieces.append(content[start:])
+        if not typed_declaration and not qualified_declaration:
+            # A section heading does not turn every following sentence or
+            # parameter clause into a protocol declaration. Bare names/lists
+            # remain valid; arbitrary prose is still sent in full to the model.
+            def bare_name(piece):
+                piece = re.sub(r'^\s*(?:[-*•]\s+|\d+\s+)', '', piece.strip()).rstrip('.')
+                return bool(re.fullmatch(r'[^\W\d][\w\u2010\u2011\u2012\u2013\u2014\u2212-]*(?:\s*\([^()]*\))?(?:\s+(?:optional|möglich|possible))?', piece, re.I))
+            if not all(bare_name(piece) for piece in pieces):
+                continue
         for piece in pieces:
             piece = piece.strip().rstrip('.')
             if not piece or any(document_registered_transport_citation(p['id'], piece, profiles=profiles) for p in profiles):
@@ -1970,7 +2080,7 @@ def document_fact_identity(fact: dict) -> str:
                       ensure_ascii=False, separators=(',', ':'))
 
 
-DOCUMENT_QUANTITY_PARSER_VERSION = 'inventory-source-v4'
+DOCUMENT_QUANTITY_PARSER_VERSION = 'inventory-source-v5'
 
 _DOCUMENT_QUANTITY_ROLES = {'sensors':'SENSOR','actuators':'ACTUATOR','ecus':'CONTROLLER','gateways':'GATEWAY'}
 
@@ -2107,7 +2217,7 @@ def document_quantity_analysis(source: str, components=()):
         policies=policy_by_ref.get(rows[index]['source_ref'],[])
         if not policies or all(unit.get('source_intent') in {'ILLUSTRATION','TYPE','OPTIONAL'} for unit in policies):
             continue
-        zero=row['quantity']==0 and explicit_zero_quantity(row['source_quote'])
+        zero=row['quantity']==0 and explicit_zero_quantity(row.get('source_clause_quote', ''))
         matching_units=[unit for unit in policies if unit.get('policy')
                         and unit['policy'].get('kind')=='INSTANCE'
                         and unit['policy'].get('role')==_DOCUMENT_QUANTITY_ROLES[row['role']]
