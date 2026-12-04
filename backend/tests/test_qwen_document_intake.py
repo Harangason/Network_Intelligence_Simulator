@@ -924,19 +924,29 @@ def test_local_inference_contract_uses_main_qwen_complete_source_and_no_tools():
 
 
 def test_context_overflow_is_explicit_and_never_sends_a_truncated_document():
+    metadata_requests = []
     async def run():
         reasoner = LocalEngineeringReasoner()
         reasoner.context_tokens = 100
         await reasoner.client.aclose()
-        def forbidden(_):
+        def metadata_only(request):
+            if request.url.path == '/api/show':
+                # Provider admission is allowed; the source itself must never
+                # reach a generation request, even as a shortened fragment.
+                payload = json.loads(request.content)
+                assert payload == {'model': reasoner.model}
+                metadata_requests.append(payload)
+                return httpx.Response(200, json={'details': {'family': 'qwen35'},
+                    'model_info': {'general.parameter_count': 27000000000}})
             pytest.fail('Oversize source must not be sent or truncated.')
-        reasoner.client = httpx.AsyncClient(transport=httpx.MockTransport(forbidden))
+        reasoner.client = httpx.AsyncClient(transport=httpx.MockTransport(metadata_only))
         try:
             with pytest.raises(ValueError, match='nicht gekürzt'):
                 await reasoner.interpret_document(SOURCE, 'context-overflow.txt')
         finally:
             await reasoner.client.aclose()
     asyncio.run(run())
+    assert metadata_requests == [{'model': 'qwen3.8:27b'}]
 
 
 def test_large_document_processes_every_section_and_preserves_complete_fact_union():
