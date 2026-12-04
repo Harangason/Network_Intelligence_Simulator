@@ -2,9 +2,12 @@
 import os
 import json
 import subprocess
+import sys
 import time
+from pathlib import Path
 from uuid import uuid4
 
+import psycopg
 import pytest
 
 from backend.nis.infrastructure.persistence.db import get_connection, close_pool
@@ -13,8 +16,34 @@ from scripts.release.postgres_backup import (
     quiescent_product_database, backup_and_verify, _psql, _query, _container_identity)
 
 
+def _run_in_exclusive_database(request):
+    """The rest of the suite may own live pools and background DB readers.
+
+    Reuse the canonical launcher rather than stopping those clients or weakening
+    the production quiescence check. The child cannot inherit the suite DSN:
+    the launcher replaces it with a new container, database and loopback port.
+    """
+    source = os.environ['NIS_TEST_DB_CONTAINER']
+    parent = os.environ.get('NIS_CUTOVER_PARENT_DATABASE')
+    if parent:
+        assert source.startswith('nis-test-db-') and source != parent
+        return False
+    root = Path(__file__).resolve().parents[2]
+    environment = {**os.environ, 'NIS_CUTOVER_PARENT_DATABASE': source}
+    # pytest's rootdir may be backend/ in a focused invocation and the checkout
+    # root in the full gate. Resolve the file independently of that rootdir.
+    node_id = str(Path(__file__).resolve()) + '::' + request.node.name
+    result = subprocess.run([sys.executable, '-B', str(root/'scripts/run-isolated-tests.py'),
+        '--image', os.environ['NIS_TEST_DB_IMAGE'], '--', node_id, '-q'],
+        cwd=root, env=environment, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + '\n' + result.stderr
+    return True
+
+
 @pytest.mark.parametrize('failure_phase', ['none', 'before_cutover', 'after_cutover'])
-def test_cutover_preserves_sources_and_post_commit_data_on_activation_failure(tmp_path, failure_phase):
+def test_cutover_preserves_sources_and_post_commit_data_on_activation_failure(tmp_path, failure_phase, request):
+    if _run_in_exclusive_database(request):
+        return
     docker = os.environ['NIS_TEST_DOCKER']
     source, image = os.environ['NIS_TEST_DB_CONTAINER'], os.environ['NIS_TEST_DB_IMAGE']
     assert source.startswith('nis-test-db-')
@@ -79,3 +108,41 @@ def test_cutover_preserves_sources_and_post_commit_data_on_activation_failure(tm
         if current['state'] == 'running':
             subprocess.run([docker,'stop','--time','10',original['id']], check=True, stdout=subprocess.DEVNULL)
         subprocess.run([docker,'rm',original['id']], check=True, stdout=subprocess.DEVNULL)
+
+
+def test_cutover_refuses_external_client_without_terminating_it(tmp_path, request):
+    if _run_in_exclusive_database(request):
+        return
+    docker = os.environ['NIS_TEST_DOCKER']
+    source, image = os.environ['NIS_TEST_DB_CONTAINER'], os.environ['NIS_TEST_DB_IMAGE']
+    app = 'nis-cutover-fixture-' + uuid4().hex[:12]
+    subprocess.run([docker, 'run', '-d', '--name', app, '--network', 'none',
+        '--label', 'networkis.test=disposable', '--entrypoint', 'sh', image,
+        '-c', 'trap "exit 0" INT TERM; touch /tmp/ready; sleep 300 & wait'],
+        check=True, stdout=subprocess.DEVNULL)
+    original = _container_identity(docker, app)
+    try:
+        for _ in range(100):
+            if subprocess.run([docker, 'exec', app, 'test', '-e', '/tmp/ready'],
+                              capture_output=True).returncode == 0:
+                break
+            time.sleep(.05)
+        else:
+            pytest.fail('Own cutover fixture did not install its signal handlers.')
+        with psycopg.connect(os.environ['DATABASE_URL'], autocommit=True,
+                             application_name='nis-cutover-external-fixture') as external:
+            client_pid = external.execute('SELECT pg_backend_pid()').fetchone()[0]
+            with pytest.raises(RuntimeError, match='Other database clients remain active'):
+                with quiescent_product_database(docker, tested_image=image,
+                        evidence=tmp_path/'cutover.json', app=app, database=source):
+                    pytest.fail('A connected external client must block cutover.')
+            assert external.execute('SELECT pg_backend_pid()').fetchone()[0] == client_pid
+            assert external.execute('SHOW default_transaction_read_only').fetchone()[0] == 'off'
+            resumed = _container_identity(docker, app)
+            assert resumed['id'] == original['id'] and resumed['state'] == 'running'
+    finally:
+        current = _container_identity(docker, app)
+        if current['state'] == 'running':
+            subprocess.run([docker, 'stop', '--time', '10', original['id']],
+                           check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([docker, 'rm', original['id']], check=True, stdout=subprocess.DEVNULL)

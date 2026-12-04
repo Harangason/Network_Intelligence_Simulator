@@ -6,6 +6,10 @@ The product stack on ports 13500/15050 is never a test target. Run SQL tests wit
 random PostgreSQL container, database and loopback port and removes that container
 after pytest, including on failure. Test collection rejects product DSNs before
 test imports. Each test also receives an independent project context and runtime.
+Cutover scenarios additionally use a child process and a separate canonical
+disposable database: the suite's regular background readers may remain active.
+The production guard still rejects external client sessions without terminating
+them; a real connected-client negative case verifies that boundary.
 
 ## Production candidate
 
