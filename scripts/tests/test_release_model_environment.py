@@ -2,6 +2,7 @@
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 from unittest.mock import patch
@@ -10,6 +11,14 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(autouse=True)
+def isolated_model_policy(monkeypatch):
+    """Each policy scenario owns its explicit roles, not the host's settings."""
+    for key in list(os.environ):
+        if key.startswith(('LOCAL_AI_', 'NIS_EMBEDDING_')) or key == 'NIS_LOCAL_TOKENIZER_URL':
+            monkeypatch.delenv(key, raising=False)
 
 
 def load(name, path):
@@ -27,6 +36,24 @@ def test_embedding_model_binding_preserves_task_prefix_bytes(monkeypatch):
     environment = gate.local_ai_model_environment()
     assert environment['NIS_EMBEDDING_DOCUMENT_PREFIX'] == 'search_document: '
     assert environment['NIS_EMBEDDING_QUERY_PREFIX'] == 'search_query: '
+
+
+def test_embedding_space_and_generation_roles_are_forwarded_independently(monkeypatch):
+    settings = {'LOCAL_AI_MODEL':'qwen3.5:9b', 'LOCAL_AI_FAST_MODEL':'llama3.1:8b',
+        'NIS_EMBEDDING_PROVIDER':'ollama', 'NIS_EMBEDDING_BASE_URL':'http://own-embedding:11434/v1',
+        'NIS_EMBEDDING_MODEL':'nomic-embed-text:latest', 'NIS_EMBEDDING_REVISION':'a'*64,
+        'NIS_EMBEDDING_DIMENSIONS':'768', 'NIS_EMBEDDING_CONTEXT_TOKENS':'2048',
+        'NIS_EMBEDDING_NUM_GPU':'0', 'NIS_EMBEDDING_DOCUMENT_PREFIX':'search_document: ',
+        'NIS_EMBEDDING_QUERY_PREFIX':'search_query: ', 'NIS_EMBEDDING_MIN_SIMILARITY':'0.5'}
+    for key, value in settings.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv('LOCAL_AI_API_KEY', 'private-credential-not-forwarded')
+    gate = load('embedding_and_generation_gate', 'scripts/run-release-gate.py')
+    environment = gate.local_ai_model_environment()
+    assert environment == settings
+    arguments = gate.local_ai_model_arguments(environment)
+    assert arguments[::2] == ['-e'] * len(settings)
+    assert dict(value.split('=', 1) for value in arguments[1::2]) == settings
 
 
 def test_explicit_existing_model_keys_reach_release_docker_arguments_without_secrets(monkeypatch):
