@@ -247,7 +247,8 @@ def test_reference_only_table_does_not_create_missing_project_or_read_foreign_ro
         reset_project(token)
 
 
-def test_reference_only_table_preserves_placeholder_reference_findings(candidate):
+@pytest.mark.parametrize('physical', [False, True])
+def test_reference_only_table_preserves_placeholder_reference_findings(candidate, physical):
     from backend.nis.engineering.projects.project_context import activate_project, reset_project
     from backend.nis.infrastructure.persistence.db import get_connection
     from backend.nis.infrastructure.persistence.repository import list_objects
@@ -255,7 +256,8 @@ def test_reference_only_table_preserves_placeholder_reference_findings(candidate
     token = activate_project(project)
     try:
         legacy = deepcopy(candidate['route'])
-        legacy['route'].pop('physical_paths', None)
+        if not physical:
+            legacy['route'].pop('physical_paths', None)
         with get_connection() as connection:
             connection.execute(
                 "UPDATE engineering_hardware_nodes SET name='100 Sensoren', source='ai_generated', "
@@ -268,6 +270,56 @@ def test_reference_only_table_preserves_placeholder_reference_findings(candidate
             k: v for k, v in expected.items() if k != 'validation_timestamp'}
     finally:
         reset_project(token)
+
+
+@pytest.mark.parametrize('duplicate', [False, True])
+def test_pure_route_apply_preserves_live_validation_and_rollback_without_reloads(candidate, monkeypatch, duplicate):
+    from backend.nis.agent.tools import proposal_service, model
+    from backend.nis.agent.tools.runtime import ToolAuthority
+    from backend.nis.engineering.communication import communication_repair
+    from backend.nis.engineering.routing.repository import list_proposals
+    project = candidate['snapshot']['project_id']
+    authority = ToolAuthority(project)
+    changes = [{'object_type': 'RoutingEntry', 'action': 'CREATE', 'local_ref': f'route-{index}',
+                'data': deepcopy(candidate['route'])} for index in range(2 if duplicate else 1)]
+    def prepare():
+        proposal = proposal_service.create('WIZARD_ROUTING', changes, 'Explicit isolated route review')
+        checked = proposal_service.validate(proposal['proposal_id'])
+        assert checked['validation_result']['valid'], checked
+        return proposal_service.review(proposal['proposal_id'], revision=checked['revision'], decision='approve',
+                                       actor='route-batch-reviewer', trace_id=uuid4().hex)
+    approved = scoped(authority, prepare)
+    original = RoutingValidator.validate
+    comparisons = []
+    def compare(self, route, **kwargs):
+        if not route.get('id'):
+            return original(self, route, **kwargs)
+        expected = original(RoutingValidator(project), route, **kwargs)
+        with monkeypatch.context() as patch:
+            patch.setattr(validation, 'get_connection', forbid_database)
+            patch.setattr(communication_repair, 'load_plan', forbid_database)
+            actual = original(self, route, **kwargs)
+        assert {k: v for k, v in actual.items() if k != 'validation_timestamp'} == {
+            k: v for k, v in expected.items() if k != 'validation_timestamp'}
+        comparisons.append(actual)
+        return actual
+    monkeypatch.setattr(RoutingValidator, 'validate', compare)
+    result = scoped(authority, lambda: proposal_service.apply(approved['proposal_id'],
+                    actor='route-batch-reviewer', trace_id=uuid4().hex), success=not duplicate)
+    routes = scoped(authority, model.routes)
+    if duplicate:
+        assert not result.success and routes == []
+        assert len(comparisons) == 2
+        assert 'DUPLICATE_ROUTE' in {row['code'] for row in comparisons[-1]['errors']}
+        assert scoped(authority, list_proposals) == []
+    else:
+        assert result['status'] == 'APPLIED' and len(routes) == len(comparisons) == 1
+        assert routes[0]['approved_by'] == 'route-batch-reviewer'
+        assert routes[0]['validation']['valid'] is True
+        repeated = scoped(authority, lambda: proposal_service.apply(approved['proposal_id'],
+                          actor='route-batch-reviewer', trace_id=uuid4().hex))
+        assert repeated['canonical_ids'] == result['canonical_ids']
+        assert len(scoped(authority, model.routes)) == 1
 
 
 def test_table_reuses_native_physical_evidence_and_refreshes_after_wire_edit(candidate, monkeypatch):

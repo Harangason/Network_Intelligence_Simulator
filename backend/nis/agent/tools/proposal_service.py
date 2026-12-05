@@ -501,6 +501,12 @@ def apply(proposal_id: str, *, actor: str, trace_id: str) -> dict:
         raise EngineeringValidationError(str(validation["findings"]))
     refs, canonical = {}, []
     capacity_network_batch = None
+    route_validator = None
+    if contract['changes'] and all(change['object_type'] == 'RoutingEntry' and change['action'] == 'CREATE'
+                                   for change in contract['changes']):
+        physical = any((change.get('data', {}).get('route') or {}).get('physical_paths')
+                       for change in contract['changes'])
+        route_validator = RoutingValidator.for_current_write_batch(current_project_id(), include_physical=physical)
     for change_index, change in enumerate(contract["changes"]):
         kind, action = change["object_type"], change["action"]
         data = _resolve(change.get("data") or {}, refs)
@@ -541,8 +547,11 @@ def apply(proposal_id: str, *, actor: str, trace_id: str) -> dict:
             from backend.nis.engineering.routing.repository import approve_routes
             route_proposal = create_proposal({"prompt":row["prompt"],"generated_routes":[data],"actor":contract["approved_by"]})
             item = accept_proposal_routes(str(route_proposal["proposal_id"]),[0],actor=contract["approved_by"])[0]
-            save_validation(str(item["id"]),RoutingValidator().validate(item,exclude_route_id=str(item["id"])),actor=actor)
+            validator = route_validator if route_validator is not None else RoutingValidator()
+            save_validation(str(item["id"]),validator.validate(item,exclude_route_id=str(item["id"])),actor=actor)
             item = approve_routes([str(item["id"])],actor=contract["approved_by"])[0]
+            if route_validator is not None:
+                route_validator._remember_route_write(item)
         elif row['proposal_type'] == 'PERIODIC_ACQUISITION' and kind in {
                 'CommunicationCapability', 'CommunicationController', 'PhysicalPort', 'NetworkConnection'}:
             from backend.nis.engineering.goal_execution.store import save_resource

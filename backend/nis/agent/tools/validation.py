@@ -24,6 +24,13 @@ def _network_supports_interface(network_technology, interface_technology):
 
 
 def validate_effective_model(changes):
+    # Reuse the registry's exact-input, revision-bound native validation only
+    # for this synchronous analysis. Custom evidence validators still run.
+    with DEFAULT_TECHNOLOGY_REGISTRY.parameter_validation_session():
+        return _validate_effective_model(changes)
+
+
+def _validate_effective_model(changes):
     graph = {kind: {str(row['id']): row for row in objects(kind)} for kind in ENTITY_SPECS}
     touched, findings = {}, []
     declared = {str(row['id']): row for row in networks()}

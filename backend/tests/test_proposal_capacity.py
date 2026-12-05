@@ -3,6 +3,52 @@ from backend.nis.agent.tools import proposal_service as proposal_service
 import pytest
 
 
+def test_effective_review_reuses_native_validation_without_changing_findings(monkeypatch):
+    from copy import deepcopy
+    from backend.nis.agent.tools import validation
+    from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY as registry
+    from backend.nis.workflow.services.service import WorkflowStatusService
+    parameters = registry.simulation_defaults_for_project({
+        'technology': 'lin', 'defaults_source': 'technology-registry',
+        'networks': [{'id': f'bus-{i}', 'technology': 'lin'} for i in range(8)]}, ['lin'])
+    rows = {'HardwareNode': [{'id': f'node-{i}', 'name': f'Node {i}'} for i in range(8)],
+            'HardwareNetworkInterface': [{'id': f'port-{i}', 'name': f'Port {i}',
+                'hardware_node_id': f'node-{i}', 'technology': 'lin', 'network_ref': f'bus-{i}',
+                'bitrate': None} for i in range(8)],
+            'Message': [{'id': f'message-{i}', 'hardware_interface_id': f'port-{i}',
+                'dlc': 1, 'cycle_ms': 100} for i in range(8)]}
+    monkeypatch.setattr(validation, 'objects', lambda kind: rows.get(kind, []))
+    monkeypatch.setattr(validation, 'networks', lambda: parameters['networks'])
+    monkeypatch.setattr(WorkflowStatusService, 'get', lambda self: {'parameters': parameters, 'context': {}})
+    changes = [{'object_type': 'HardwareNetworkInterface', 'object_id': f'port-{i}',
+                'action': 'UPDATE', 'data': {'bitrate': None}} for i in range(8)]
+    original = registry._validate_parameters
+    calls = []
+    def observed(*args, **kwargs):
+        calls.append(None)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(registry, '_validate_parameters', observed)
+    with registry.parameter_validation_session():
+        expected = validation.validate_effective_model(changes)
+    baseline_calls = len(calls)
+    assert baseline_calls > 0 and expected
+    calls.clear()
+    actual = validation.validate_effective_model(changes)
+    assert actual == expected
+    assert len(calls) == baseline_calls
+    actual[0]['message'] = 'caller-only mutation'
+    calls.clear()
+    assert validation.validate_effective_model(changes) == expected
+    assert len(calls) == baseline_calls
+    before = deepcopy(parameters)
+    parameters['networks'][-1]['technology'] = 'can_fd'
+    changed = validation.validate_effective_model(changes)
+    assert changed != expected
+    parameters.clear()
+    parameters.update(before)
+    assert validation.validate_effective_model(changes) == expected
+
+
 def test_network_preview_reads_one_inventory_and_still_rejects_existing_identifier(monkeypatch):
     from backend.nis.agent.tools import validation
     reads = []

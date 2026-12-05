@@ -194,14 +194,15 @@ class RoutingValidator:
         if include_physical:
             from backend.nis.engineering.communication.communication_repair import load_plan
             planner, state = load_plan()
-            objects = planner.objects
         else:
             from backend.nis.workflow.services.service import WorkflowStatusService
             state = WorkflowStatusService(selected).routing_source_inputs()
             planner = None
-            reader = cls(selected)
-            objects = {kind: list(reader._rows(ENTITY_SPECS[kind].table, None).values()) for kind in (
-                'HardwareNode', 'HardwareNetworkInterface', 'Function', 'Interface', 'Message', 'Signal')}
+        # Physical graph construction retains its existing filters, while all
+        # reference checks retain the raw scope of the live single validator.
+        reader = cls(selected)
+        objects = {kind: list(reader._rows(ENTITY_SPECS[kind].table, None).values()) for kind in (
+            'HardwareNode', 'HardwareNetworkInterface', 'Function', 'Interface', 'Message', 'Signal')}
         if state['project_id'] != selected:
             raise ValueError('Routing evidence belongs to another project.')
         validator = cls(selected, physical_planner=planner)
@@ -215,6 +216,38 @@ class RoutingValidator:
         })
         validator._index_snapshot()
         return validator
+
+    @classmethod
+    def for_current_write_batch(cls, project_id, *, include_physical=True):
+        """Reuse references only while the caller owns the project's write lock."""
+        from backend.nis.infrastructure.persistence import db
+        unit = db._request_unit.get()
+        if (unit is None or unit.project_id != project_id or project_id != current_project_id()
+                or unit.connection is None or unit.local_project_lock is None):
+            return cls(project_id)
+        return cls.for_current_batch(project_id, include_physical=include_physical)
+
+    def _remember_route_write(self, route):
+        """Advance duplicate references after a real sequential canonical write.
+
+        Routing metadata cannot change the captured hardware/physical graph.
+        This validator does not consume the planner's repair projections.
+        """
+        if self.model_snapshot is None:
+            return  # The ordinary validator keeps reading the current database.
+        if not isinstance(route, dict) or route.get('project_id') != self.project_id or not route.get('id'):
+            raise ValueError('Routing batch update must belong to the selected project.')
+        name = 'engineering_routing_entries'
+        rows = self.model_snapshot['tables'][name]
+        index = self._snapshot_indexes[name]
+        key = str(route['id'])
+        ordinal = index[key][0] if key in index else len(rows)
+        owned = deepcopy(route)
+        if ordinal == len(rows):
+            rows.append(owned)
+        else:
+            rows[ordinal] = owned
+        index[key] = (ordinal, owned)
 
     def _physical_path_mapping(
         self,

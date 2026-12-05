@@ -185,13 +185,14 @@ def reconcile_linked_routes(
 
     reconciled: list[dict[str, Any]] = []
     port_networks = physical_port_networks(topology)
-    validator = RoutingValidator(project_id)
     with get_connection() as connection:
         rows = connection.execute(
             "SELECT * FROM engineering_routing_entries "
             "WHERE id = ANY(%s::uuid[]) AND project_id = %s FOR UPDATE",
             (route_ids, project_id),
         ).fetchall()
+        validator = RoutingValidator.for_current_write_batch(project_id, include_physical=any(
+            (row.get('route') or {}).get('physical_paths') for row in rows))
         for current in rows:
             enriched = enrich_route_from_linked_topology(current, topology, port_networks)
             validation = validator.validate(enriched, exclude_route_id=str(current["id"]))
@@ -236,6 +237,7 @@ def reconcile_linked_routes(
                 after=updated,
                 reason="Physical topology was projected back into the logical route.",
             )
+            validator._remember_route_write(updated)
             reconciled.append(updated)
     return reconciled
 
