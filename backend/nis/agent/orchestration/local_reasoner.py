@@ -399,6 +399,19 @@ def _reference_expand_communication_page(decoded, primary_slots=None, communicat
         if slots not in (None, {}):
             raise ValueError('Nicht angeforderte Primärslots sind nicht zulässig.')
         rows = choices
+    for row in rows:
+        private = {'actor_receiver_device_id', 'other_consumer_device_ids'}
+        if private & row.keys():
+            if row.get('role') != 'COMMAND' or not private <= row.keys() or 'consumer_device_ids' in row:
+                raise ValueError('Privater Aktorempfänger ist nur für Stellbefehle mit vollständiger Empfängerauswahl zulässig.')
+            actor = row.pop('actor_receiver_device_id')
+            others = row.pop('other_consumer_device_ids')
+            if not isinstance(actor, str) or not actor or not isinstance(others, list) or any(not isinstance(v, str) or not v for v in others):
+                raise ValueError('Ungültige private Empfängerauswahl.')
+            consumers = [actor, *others]
+            if len(consumers) != len(set(consumers)):
+                raise ValueError('Doppelte Kommunikationsempfänger.')
+            row['consumer_device_ids'] = consumers
     if len(rows) > _REFERENCE_COMMUNICATION_PAGE_LIMIT:
         raise ValueError('Primärslots und Zusatznachrichten überschreiten gemeinsam die Seitengrenze.')
     if communication_ids is not None:
@@ -527,13 +540,43 @@ def _reference_bound_communication_schema(release_schema, wire_schema, context, 
                 base['properties']['consumer_port_ids']['items'] = {'type':'string','enum':peer_ports}
             sensor = producer['kind'] == 'SENSOR'
             general = deepcopy(base)
-            general['properties']['role'] = {'enum': general_roles + ([] if sensor else [None])}
+            general['properties']['role'] = {'enum': [role for role in general_roles if role != 'COMMAND' or communication_state is None] + ([] if sensor else [None])}
             if prepared is not None:
                 general['properties']['value_origin_ref'] = {'type': 'null'}
                 general['required'] = list(dict.fromkeys([*general.get('required', []), 'value_origin_ref']))
             if sensor:
                 general['required'] = list(dict.fromkeys([*general.get('required', []), 'role']))
             alternatives.append(general)
+            def append_command_variant(variant):
+                # The public DTO remains unchanged; only the private model output
+                # selects one actual actor separately from its other consumers.
+                if communication_state is None:
+                    return
+                actors = [row['id'] for row in communication_state['devices']
+                          if row['kind'] == 'ACTUATOR' and row['id'] != producer_id]
+                if not actors:
+                    return
+                props = variant['properties']
+                consumers = props.pop('consumer_device_ids')
+                others = deepcopy(consumers)
+                others['minItems'] = max(0, consumers.get('minItems', 0) - 1)
+                if 'maxItems' in consumers:
+                    others['maxItems'] = max(0, consumers['maxItems'] - 1)
+                props['actor_receiver_device_id'] = {
+                    'type':'string', 'enum':actors,
+                    'description':'Tatsächlicher Aktorempfänger an erster Empfängerposition; consumer_port_ids beginnt mit dessen Anschluss.'}
+                others['description'] = 'Weitere Empfänger nach dem Aktorempfänger; ihre Reihenfolge entspricht den übrigen consumer_port_ids.'
+                props['other_consumer_device_ids'] = others
+                variant['required'] = [key for key in variant.get('required', []) if key != 'consumer_device_ids']
+                variant['required'].extend(['actor_receiver_device_id', 'other_consumer_device_ids'])
+                alternatives.append(variant)
+            generic_command = deepcopy(base)
+            generic_command['properties']['role'] = {'enum':['COMMAND']}
+            generic_command['required'] = list(dict.fromkeys([*generic_command.get('required', []), 'role']))
+            if prepared is not None:
+                generic_command['properties']['value_origin_ref'] = {'type':'null'}
+                generic_command['required'] = list(dict.fromkeys([*generic_command['required'], 'value_origin_ref']))
+            append_command_variant(generic_command)
             if prepared is not None and communication_state is not None:
                 from backend.nis.agent.orchestration.project_intake import reference_existing_nonmeasurement_origins
                 options = reference_existing_nonmeasurement_origins(producer_id,
@@ -548,7 +591,10 @@ def _reference_bound_communication_schema(release_schema, wire_schema, context, 
                     authored['properties']['role'] = {'enum':[option_kind]}
                     authored['properties']['value_origin_ref'] = {'type':'string','enum':option_ids}
                     authored['required'] = list(dict.fromkeys([*authored.get('required', []), 'role','value_origin_ref']))
-                    alternatives.append(authored)
+                    if option_kind == 'COMMAND':
+                        append_command_variant(authored)
+                    else:
+                        alternatives.append(authored)
             if not sensor or profile is None:
                 continue
             # Identical unit, semantic kind and optional size checks as the final

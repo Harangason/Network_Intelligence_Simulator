@@ -2011,3 +2011,41 @@ def test_native_fresh_inventory_id_resolves_actual_allocated_collision(monkeypat
     monkeypatch.setattr(hashlib, 'sha256', lambda value: Digest())
     used = {'derived-' + 'a' * 24, 'derived-' + 'a' * 24 + '-1'}
     assert _reference_fresh_inventory_id(prepared, 'SENSOR', list(prepared['facts'])[:1], used) == 'derived-' + 'a' * 24 + '-2'
+
+
+def encode_actor_command_reply(value, schema):
+    """Render authored mock messages in the current private provider contract.
+
+    Wire values, identities and all public semantic assertions remain authored.
+    This is test data framing, not a production receiver chooser.
+    """
+    result = deepcopy(value)
+    def actor_choices(node, producer):
+        choices = set()
+        if isinstance(node, dict):
+            props = node.get('properties', {})
+            if (props.get('role', {}).get('enum') == ['COMMAND']
+                    and producer in props.get('producer_device_id', {}).get('enum', [])):
+                choices.update(props.get('actor_receiver_device_id', {}).get('enum', []))
+            for child in node.values():
+                choices.update(actor_choices(child, producer))
+        elif isinstance(node, list):
+            for child in node:
+                choices.update(actor_choices(child, producer))
+        return choices
+    rows = [*result.get('communication_choices', []),
+            *(row for row in result.get('communication_by_id', {}).values() if row is not None)]
+    for row in rows:
+        if row.get('role') != 'COMMAND' or 'consumer_device_ids' not in row:
+            continue
+        choices = actor_choices(schema, row['producer_device_id'])
+        if not choices:
+            continue  # Unbound legacy grammar remains unchanged.
+        consumers = row.pop('consumer_device_ids')
+        index = next(i for i, peer in enumerate(consumers) if peer in choices)
+        row['actor_receiver_device_id'] = consumers[index]
+        row['other_consumer_device_ids'] = consumers[:index] + consumers[index + 1:]
+        ports = row.get('consumer_port_ids', [])
+        if len(ports) == len(consumers):
+            row['consumer_port_ids'] = [ports[index], *ports[:index], *ports[index + 1:]]
+    return result

@@ -4,7 +4,7 @@ import asyncio,json
 import httpx
 from jsonschema import Draft202012Validator
 from backend.nis.agent.orchestration.local_reasoner import LocalEngineeringReasoner
-from backend.tests.test_reference_reasoner import reasoner_with_transport
+from backend.tests.test_reference_reasoner import reasoner_with_transport, encode_actor_command_reply
 
 
 def test_actual_provider_flow_uses_reserved_ids_and_preserves_distinct_values(monkeypatch):
@@ -24,9 +24,11 @@ def test_actual_provider_flow_uses_reserved_ids_and_preserves_distinct_values(mo
         response=authored_handler(httpx.Request(request.method,request.url,json=old_payload))
         body=response.json();decoded=json.loads(body['message']['content'])
         if 'communication_by_id' in decoded:
+            decoded = encode_actor_command_reply(decoded, payload['format'])
             Draft202012Validator(payload['format']).validate(decoded)
             observed.append({'encoded':True})
-            return response
+            body['message']['content'] = json.dumps(decoded)
+            return httpx.Response(200, json=body)
         rows=decoded['communication_choices']
         assert len({row['id'] for row in rows})==len(rows)
         from backend.tests.test_reference_reasoner import effective_reference_context
@@ -50,6 +52,7 @@ def test_actual_provider_flow_uses_reserved_ids_and_preserves_distinct_values(mo
             row.setdefault('value_origin_ref',None)
             decoded['communication_by_id'][identity]={key:deepcopy(value) for key,value in row.items() if key!='id'}
         decoded['communication_choices']=[]
+        decoded = encode_actor_command_reply(decoded, payload['format'])
         Draft202012Validator(payload['format']).validate(decoded)
         observed.append({'ids':deepcopy(ids),'primary':deepcopy(primary),'extras':deepcopy(rows)})
         body['message']['content']=json.dumps(decoded)
