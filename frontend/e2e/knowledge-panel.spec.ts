@@ -48,9 +48,9 @@ test('knowledge source requires explicit review and search remains user initiate
   expect(decision?.body).toMatchObject({status:'ACCEPTED',confirmed_review:true,expected_updated_at:'2026-01-01T00:00:00Z'});
   await panel.getByLabel('Suchbegriff').fill('Sensor'); await panel.getByRole('button',{name:'Suchen',exact:true}).click();
   const result=panel.getByRole('listitem').filter({hasText:'Ein Sensor misst Temperatur'});
-  const sourceFields=result.locator('dl > div').filter({has:page.getByRole('term',{name:'Quelle',exact:true})}).getByRole('definition');
+  const sourceFields=result.locator('dl > div').filter({has:page.locator('dt').filter({hasText:/^Quelle$/})}).locator('dd');
   await expect(sourceFields).toHaveText(['urn:nis:retrieval','urn:nis:quelle']);
-  const retrievalField=result.locator('dl > div').filter({has:page.getByRole('term',{name:'Trefferherkunft',exact:true})}).getByRole('definition');
+  const retrievalField=result.locator('dl > div').filter({has:page.locator('dt').filter({hasText:/^Trefferherkunft$/})}).locator('dd');
   await expect(retrievalField).toHaveText('urn:nis:retrieval');
   await expect(result.getByText('misst Temperatur',{exact:true})).toBeVisible();
   await panel.getByLabel('Suchbegriff').fill('kein Treffer'); await panel.getByRole('button',{name:'Suchen',exact:true}).click();

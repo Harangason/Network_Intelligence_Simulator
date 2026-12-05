@@ -3,6 +3,27 @@ from contextlib import nullcontext
 from backend.nis.engineering.projects import project_bundle as project_bundle
 
 
+def test_json_safe_preserves_scalars_conversions_and_owned_mutable_copies():
+    from datetime import UTC, date, datetime
+    from uuid import UUID
+    identity = UUID('ba2927ec-15d3-4f82-b48e-1ae38d2270dc')
+    instant = datetime(2026, 12, 5, 6, 0, tzinfo=UTC)
+    opaque = object()
+    original = {'scalars': [None, False, True, 0, 1.25, 'source'],
+                'typed': (identity, instant, date(2026, 12, 5)),
+                'nested': {'values': [0]}, 'opaque': opaque}
+    converted = project_bundle._json_safe(original)
+    assert converted['scalars'] == [None, False, True, 0, 1.25, 'source']
+    assert [type(value) for value in converted['scalars']] == [type(value) for value in original['scalars']]
+    assert converted['typed'] == [str(identity), '2026-12-05T06:00:00+00:00', '2026-12-05']
+    assert converted['opaque'] is opaque
+    assert original['typed'] == (identity, instant, date(2026, 12, 5))
+    converted['nested']['values'].append(1)
+    converted['scalars'].append('copy only')
+    assert original['nested']['values'] == [0]
+    assert original['scalars'] == [None, False, True, 0, 1.25, 'source']
+
+
 class FakeConnection:
     def __init__(self) -> None:
         self.calls: list[tuple[object, object]] = []

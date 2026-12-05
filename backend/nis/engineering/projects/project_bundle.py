@@ -142,7 +142,12 @@ def normalize_project_id(value: Any) -> str:
     return project_id
 
 
+_JSON_SCALAR_TYPES = frozenset((type(None), str, int, float, bool))
+
+
 def _json_safe(value: Any) -> Any:
+    if type(value) in _JSON_SCALAR_TYPES:
+        return value
     if isinstance(value, uuid.UUID):
         return str(value)
     if isinstance(value, (datetime, date)):

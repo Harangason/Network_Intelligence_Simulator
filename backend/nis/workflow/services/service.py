@@ -210,6 +210,17 @@ class WorkflowStatusService:
         ).fetchone()
         return self._state(row)
 
+    def routing_source_inputs(self) -> dict[str, Any]:
+        """Read routing inputs without creating or reconciling a project."""
+        with get_connection() as connection:
+            row = connection.execute(
+                "SELECT topology, parameters FROM engineering_workflow_projects WHERE project_id = %s",
+                (self.project_id,),
+            ).fetchone()
+        return {"project_id": self.project_id,
+                "topology": row["topology"] if row else None,
+                "parameters": row["parameters"] if row else None}
+
     def get(self, *, summary: bool = False) -> dict[str, Any]:
         with get_connection() as connection:
             row = connection.execute(

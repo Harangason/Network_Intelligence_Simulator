@@ -79,6 +79,9 @@ INTERFACE_PROTOCOLS = {
     "Other": set(PROTOCOL_CAPACITY),
 }
 DIRECT_SIGNAL_PROTOCOLS = frozenset(item.upper() for item in DIRECT_IO_TECHNOLOGIES)
+_ROUTING_REFERENCE_TABLES = frozenset((
+    'engineering_hardware_nodes', 'engineering_hardware_interfaces', 'engineering_functions',
+    'engineering_interfaces', 'engineering_messages', 'engineering_signals'))
 
 
 def physical_route_technology(value):
@@ -175,30 +178,39 @@ class RoutingValidator:
         return snapshot['tables'][table] if snapshot is not None else None
 
     @classmethod
-    def for_current_batch(cls, project_id=None):
-        """Capture physical evidence once after an atomic batch's model writes.
+    def for_current_batch(cls, project_id=None, *, include_physical=True):
+        """Capture references and optional physical evidence once per batch.
 
         This is caller-owned evidence for that batch, never a cross-request cache.
         Reference, payload, timing and forwarding checks still run on every route.
         """
         from backend.nis.engineering.projects.project_context import normalize_context_project_id
-        from backend.nis.engineering.communication.communication_repair import load_plan
         selected = normalize_context_project_id(project_id or current_project_id())
         if selected != current_project_id():
             raise ValueError('Routing batch must use the active project.')
-        planner, state = load_plan()
-        if state['project_id'] != selected:
-            raise ValueError('Physical routing evidence belongs to another project.')
         from backend.nis.engineering.pagination import all_pages
         from backend.nis.infrastructure.persistence.repository import ENTITY_SPECS
         from backend.nis.engineering.routing.repository import list_routes
+        if include_physical:
+            from backend.nis.engineering.communication.communication_repair import load_plan
+            planner, state = load_plan()
+            objects = planner.objects
+        else:
+            from backend.nis.workflow.services.service import WorkflowStatusService
+            state = WorkflowStatusService(selected).routing_source_inputs()
+            planner = None
+            reader = cls(selected)
+            objects = {kind: list(reader._rows(ENTITY_SPECS[kind].table, None).values()) for kind in (
+                'HardwareNode', 'HardwareNetworkInterface', 'Function', 'Interface', 'Message', 'Signal')}
+        if state['project_id'] != selected:
+            raise ValueError('Routing evidence belongs to another project.')
         validator = cls(selected, physical_planner=planner)
         # The batch owns this post-mutation model. Reuse its references as well
         # as its physical graph; individual routes still run every check. Keep
         # all routing revisions for duplicate detection, not only planner.routes.
         validator.model_snapshot = deepcopy({
             'project_id': selected, 'topology': state['topology'], 'parameters': state['parameters'],
-            'tables': {**{ENTITY_SPECS[kind].table: rows for kind, rows in planner.objects.items()},
+            'tables': {**{ENTITY_SPECS[kind].table: rows for kind, rows in objects.items()},
                        'engineering_routing_entries': all_pages(list_routes)},
         })
         validator._index_snapshot()
@@ -295,11 +307,15 @@ class RoutingValidator:
         ]
         return not unmapped, unmapped
 
-    def _rows(self, table: str, ids: list[str]) -> dict[str, dict[str, Any]]:
-        if not ids:
+    def _rows(self, table: str, ids: list[str] | None) -> dict[str, dict[str, Any]]:
+        if ids == []:
             return {}
+        if table not in _ROUTING_REFERENCE_TABLES:
+            raise ValueError('Unknown routing reference table.')
         preview = self._snapshot_rows(table)
         if preview is not None:
+            if ids is None:
+                return {str(row['id']): row for row in preview}
             indexes = getattr(self, '_snapshot_indexes', None)
             if indexes is not None:
                 index = indexes[table]
@@ -307,10 +323,16 @@ class RoutingValidator:
                     (index[key] for key in set(ids) if key in index), key=lambda item: item[0])}
             return {str(row['id']): row for row in preview if str(row['id']) in ids}
         with get_connection() as connection:
-            rows = connection.execute(
-                f"SELECT * FROM {table} WHERE id = ANY(%s::uuid[]) AND project_id = %s",
-                (ids, self.project_id),
-            ).fetchall()
+            if ids is None:
+                # Preserve the internal reference reader's complete project scope,
+                # including rows hidden from editable inventory lists.
+                rows = connection.execute(f"SELECT * FROM {table} WHERE project_id = %s",
+                                          (self.project_id,)).fetchall()
+            else:
+                rows = connection.execute(
+                    f"SELECT * FROM {table} WHERE id = ANY(%s::uuid[]) AND project_id = %s",
+                    (ids, self.project_id),
+                ).fetchall()
         return {str(row["id"]): row for row in rows}
 
     def _canonical_transport_segments(self, source, destinations, path):
@@ -889,8 +911,12 @@ class RoutingValidator:
         previous_snapshot = getattr(self, 'model_snapshot', None)
         previous_indexes = getattr(self, '_snapshot_indexes', None)
         previous_signals = getattr(self, '_snapshot_signals_by_message', None)
-        if previous is None and any((route.get('route') or {}).get('physical_paths') for route in routes):
-            batch = self.for_current_batch(getattr(self, 'project_id', None))
+        has_physical_paths = any((route.get('route') or {}).get('physical_paths') for route in routes)
+        capture_references = (bool(routes) and previous_snapshot is None
+                              and getattr(self, 'project_id', None) == current_project_id())
+        if previous is None and (has_physical_paths or capture_references):
+            batch = (self.for_current_batch(getattr(self, 'project_id', None)) if has_physical_paths
+                     else self.for_current_batch(self.project_id, include_physical=False))
             self.physical_planner, self.model_snapshot = batch.physical_planner, batch.model_snapshot
             self._snapshot_indexes = batch._snapshot_indexes
             self._snapshot_signals_by_message = batch._snapshot_signals_by_message

@@ -4,6 +4,7 @@
 
 - Wissensbelege bewahren ihre Originalquelle. Eine abweichende Trefferherkunft wird zusätzlich getrennt angezeigt; Zitat, Revision und Fundstelle bleiben erhalten.
 - Große Planungen vermeiden wiederholte Vollsuchen im bereits eingelesenen Modell. Routing-, Signal-, Kapazitäts- und Zonenprüfungen behalten dabei ihre ursprünglichen Grenzen und Nachweise.
+- Die vollständige Routingprüfung liest auch ohne gespeicherte physische Pfade ihre Projektreferenzen einmal je Prüfbatch. Projektexporte verarbeiten einfache Werte direkt; Konvertierungen und geschützte Kopien bleiben erhalten.
 - Gespeicherte Quellen lassen sich ausdrücklich erneut prüfen, ohne den Text ändern zu müssen. Bisherige Übernahmen werden dabei zurückgesetzt; Eingabe und Wiederaufnahme lösen weiterhin keine automatische Analyse aus.
 - Quellenklauseln bewahren ausdrückliche Nullmengen und unabhängige Bestandsangaben. Kollektive Zugehörigkeiten und Kommunikationsparameter erzeugen keine zusätzlichen Geräte oder erfundenen Schnittstellen; Quellenkonflikte und ungeklärte Angaben bleiben sichtbar.
 - Branchenübergreifende Engineering-Begriffe, Synonyme und belegte Beziehungen ergänzen die Geräte- und Clusterplanung. Begriffe, Geräteidentität, physischer Ort und Kommunikationsnetz bleiben getrennt.

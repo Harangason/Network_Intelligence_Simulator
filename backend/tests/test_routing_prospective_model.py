@@ -184,6 +184,92 @@ def test_unused_additional_snapshot_tables_do_not_change_routing_contract(candid
         key: value for key, value in candidate['baseline'].items() if key != 'validation_timestamp'}
 
 
+def test_table_without_saved_paths_uses_owned_references(candidate, monkeypatch):
+    from backend.nis.engineering.projects.project_context import activate_project, reset_project
+    project = candidate['snapshot']['project_id']
+    token = activate_project(project)
+    try:
+        legacy = deepcopy(candidate['route'])
+        legacy['route'].pop('physical_paths', None)
+        expected = RoutingValidator(project).validate(legacy)
+        validator = RoutingValidator(project)
+        connections = []
+        original_connection = validation.get_connection
+        def tracked_connection():
+            connections.append(None)
+            return original_connection()
+        with monkeypatch.context() as patch:
+            patch.setattr(validation, 'get_connection', tracked_connection)
+            actual = validator.validate_table([legacy, deepcopy(legacy)])
+            assert len(connections) <= 6
+            for result in actual['results']:
+                assert {k: v for k, v in result.items() if k != 'validation_timestamp'} == {
+                    k: v for k, v in expected.items() if k != 'validation_timestamp'}
+            broken = deepcopy(legacy)
+            broken['source']['node_id'] = str(uuid4())
+            missing = validator.validate_table([broken])['results'][0]
+            assert len(connections) <= 12
+            assert not missing['valid']
+            assert 'SOURCE_NOT_FOUND' in {item['code'] for item in missing['errors']}
+        assert validator.model_snapshot is None
+        assert validator.physical_planner is None
+        assert validator._snapshot_indexes is None
+    finally:
+        reset_project(token)
+
+
+def test_empty_reference_selection_remains_empty_and_unknown_tables_are_rejected(monkeypatch):
+    monkeypatch.setattr(validation, 'get_connection', forbid_database)
+    validator = RoutingValidator()
+    assert validator._rows('engineering_hardware_nodes', []) == {}
+    with pytest.raises(ValueError, match='Unknown routing reference table'):
+        validator._rows('unregistered_table', None)
+
+
+def test_reference_only_table_does_not_create_missing_project_or_read_foreign_rows(candidate):
+    from backend.nis.engineering.projects.project_context import activate_project, reset_project
+    from backend.nis.infrastructure.persistence.db import get_connection
+    project = 'network-project-routing-readonly-' + uuid4().hex
+    token = activate_project(project)
+    def workflow_count():
+        with get_connection() as connection:
+            return connection.execute('SELECT count(*) AS n FROM engineering_workflow_projects WHERE project_id=%s',
+                                      (project,)).fetchone()['n']
+    try:
+        assert workflow_count() == 0
+        foreign = deepcopy(candidate['route'])
+        foreign['route'].pop('physical_paths', None)
+        result = RoutingValidator(project).validate_table([foreign])['results'][0]
+        assert not result['valid']
+        assert 'SOURCE_NOT_FOUND' in {row['code'] for row in result['errors']}
+        assert workflow_count() == 0
+    finally:
+        reset_project(token)
+
+
+def test_reference_only_table_preserves_placeholder_reference_findings(candidate):
+    from backend.nis.engineering.projects.project_context import activate_project, reset_project
+    from backend.nis.infrastructure.persistence.db import get_connection
+    from backend.nis.infrastructure.persistence.repository import list_objects
+    project = candidate['snapshot']['project_id']
+    token = activate_project(project)
+    try:
+        legacy = deepcopy(candidate['route'])
+        legacy['route'].pop('physical_paths', None)
+        with get_connection() as connection:
+            connection.execute(
+                "UPDATE engineering_hardware_nodes SET name='100 Sensoren', source='ai_generated', "
+                "review_state='unreviewed', approval_state='pending' WHERE project_id=%s AND id=%s",
+                (project, legacy['source']['node_id']))
+        assert legacy['source']['node_id'] not in {str(row['id']) for row in list_objects('HardwareNode')}
+        expected = RoutingValidator(project).validate(legacy)
+        actual = RoutingValidator(project).validate_table([legacy])['results'][0]
+        assert {k: v for k, v in actual.items() if k != 'validation_timestamp'} == {
+            k: v for k, v in expected.items() if k != 'validation_timestamp'}
+    finally:
+        reset_project(token)
+
+
 def test_table_reuses_native_physical_evidence_and_refreshes_after_wire_edit(candidate, monkeypatch):
     from backend.nis.engineering.communication import communication_repair
     from backend.nis.engineering.projects.project_context import activate_project, reset_project
