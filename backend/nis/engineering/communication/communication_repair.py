@@ -83,8 +83,11 @@ class RepairPlanner:
             self.graph[str(b['id'])].append((str(a['id']), edge['id']))
         # Proposals may ask for a specific Ethernet forwarding task on an ECU.
         # It becomes usable only after the user selects that proposal.
+        active_by_owner = defaultdict(list)
+        for port in self.active.values():
+            active_by_owner[str(port['hardware_node_id'])].append(port)
         for hw in self.hardware.values():
-            ports = [p for p in self.active.values() if str(p['hardware_node_id']) == str(hw['id'])]
+            ports = active_by_owner.get(str(hw['id']), ())
             for a in ports:
                 for b in ports:
                     permitted = forwarding_permitted(hw, a, b)

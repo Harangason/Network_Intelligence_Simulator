@@ -100,8 +100,11 @@ def plan_zoning(state, objects, routes, driving_side=None):
     def patch(kind, key, values):
         changes.setdefault((kind, key), {}).update(deepcopy(values))
         if kind == 'HardwareNetworkInterface': physical[key].update(deepcopy(values))
+    nodes_by_engineering_id = {}
+    for node in nodes.values():
+        nodes_by_engineering_id.setdefault(node.get('engineeringId'), node)
     for hw in objects['HardwareNode']:
-        node = next((n for n in nodes.values() if n.get('engineeringId') == str(hw['id'])), None)
+        node = nodes_by_engineering_id.get(str(hw['id']))
         if not node: continue
         identity = deepcopy(hw.get('identity') or {})
         if identity.get('installation_zone_source') in {None, *DERIVED_SOURCES} and not (

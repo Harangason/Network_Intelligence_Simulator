@@ -153,6 +153,37 @@ def test_caller_cannot_change_validated_snapshot_after_construction(candidate, m
     assert validator.validate(candidate['route'])['valid'] is True
 
 
+def test_snapshot_reference_selection_preserves_order_and_unselected_frame_fields(candidate, monkeypatch):
+    monkeypatch.setattr(validation, 'get_connection', forbid_database)
+    snap = candidate['snapshot']
+    messages = snap['tables']['engineering_messages']
+    message_id = str(messages[0]['id'])
+    signal_id = str(uuid4())
+    disabled = {'id': signal_id, 'message_id': message_id, 'name': 'Unselected private field',
+                'configuration': {'routing': {'enabled': False}}}
+    snap['tables']['engineering_signals'].append(disabled)
+    validator = RoutingValidator(snap['project_id'], model_snapshot=snap)
+    ids = [str(row['id']) for row in reversed(messages)] + [str(uuid4())]
+    selected = validator._rows('engineering_messages', ids)
+    assert list(selected) == [str(row['id']) for row in messages]
+    assert validator._messages_with_signals([message_id, 'missing']) == {message_id}
+    assert validator._non_routed_frame_signals([message_id]) == {signal_id: disabled}
+    # A caller's later edit cannot enable a field in an already captured frame.
+    disabled['configuration']['routing']['enabled'] = True
+    assert signal_id in validator._non_routed_frame_signals([message_id])
+    refreshed = RoutingValidator(snap['project_id'], model_snapshot=snap)
+    assert signal_id not in refreshed._non_routed_frame_signals([message_id])
+
+
+def test_unused_additional_snapshot_tables_do_not_change_routing_contract(candidate, monkeypatch):
+    monkeypatch.setattr(validation, 'get_connection', forbid_database)
+    snap = candidate['snapshot']
+    snap['tables'].update(unused_metadata={'description': 'not routing rows'}, unused_rows=[{'note': 'no identity'}])
+    observed = RoutingValidator(snap['project_id'], model_snapshot=snap).validate(candidate['route'])
+    assert {key: value for key, value in observed.items() if key != 'validation_timestamp'} == {
+        key: value for key, value in candidate['baseline'].items() if key != 'validation_timestamp'}
+
+
 def test_table_reuses_native_physical_evidence_and_refreshes_after_wire_edit(candidate, monkeypatch):
     from backend.nis.engineering.communication import communication_repair
     from backend.nis.engineering.projects.project_context import activate_project, reset_project

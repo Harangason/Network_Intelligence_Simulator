@@ -558,6 +558,10 @@ class CapacityTimingService:
         ]
         messages = {str(item["id"]): item for item in all_pages(list_objects, "Message")}
         signals = {str(item["id"]): item for item in all_pages(list_objects, "Signal")}
+        signals_by_message = defaultdict(list)
+        for signal in signals.values():
+            signals_by_message[str(signal.get('message_id'))].append(signal)
+        signal_order = {key: ordinal for ordinal, key in enumerate(signals)}
         interfaces = {str(item["id"]): item for item in all_pages(list_objects, "Interface")}
         hardware = {str(item["id"]): item for item in all_pages(list_objects, "HardwareNode")}
         hardware_interfaces = {str(item["id"]): item for item in all_pages(list_objects, "HardwareNetworkInterface")}
@@ -644,7 +648,9 @@ class CapacityTimingService:
                 message_ids = {str(item) for item in payload.get("message_ids") or []}
                 if message_id:
                     message_ids.add(message_id)
-                selected_signals = [signal for signal in signals.values() if str(signal.get("message_id")) in message_ids]
+                selected_signals = sorted(
+                    (signal for key in message_ids for signal in signals_by_message.get(key, ())),
+                    key=lambda signal: signal_order[str(signal['id'])])
             cycle_requirement = _requirement_value(
                 timing,
                 message,
@@ -1195,9 +1201,12 @@ class CapacityTimingService:
             )
 
         message_metrics: list[dict[str, Any]] = []
+        transmissions_by_message = defaultdict(list)
+        for transmission in physical_transmissions:
+            transmissions_by_message[transmission.get('message_id')].append(transmission)
         for message_id, message in messages.items():
             interface = interfaces.get(str(message.get("interface_id") or ""), {})
-            physical_rows = [item for item in physical_transmissions if item.get("message_id") == message_id]
+            physical_rows = transmissions_by_message.get(message_id, ())
             physical_row = physical_rows[0] if physical_rows else {}
             physical = hardware_interfaces.get(str(message.get("hardware_interface_id") or ""), {})
             configuration = {**(interface.get("configuration") or {}), **(physical.get("capabilities") or {})}
@@ -1232,16 +1241,16 @@ class CapacityTimingService:
                 }
             )
         message_metrics.sort(key=lambda item: item["burst_load_percent"], reverse=True)
+        metrics_by_message = {}
+        for metric in message_metrics:
+            metrics_by_message.setdefault(metric['message_id'], metric)
 
         signal_metrics: list[dict[str, Any]] = []
         for signal_id, signal in signals.items():
             communication = signal.get("communication") or {}
             direct_binding = (signal.get("configuration") or {}).get("direct_signal_binding")
             message = messages.get(str(signal.get("message_id") or ""), {})
-            message_metric = next(
-                (item for item in message_metrics if item["message_id"] == str(message.get("id") or "")),
-                None,
-            )
+            message_metric = metrics_by_message.get(str(message.get('id') or ''))
             signal_metrics.append(
                 {
                     "signal_id": signal_id,

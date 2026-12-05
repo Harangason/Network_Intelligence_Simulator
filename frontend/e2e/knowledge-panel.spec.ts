@@ -29,9 +29,9 @@ test('knowledge source requires explicit review and search remains user initiate
   await panel.locator('summary').filter({hasText:'Quellenprüfung'}).click();
   expect(calls.some(call=>call.path.endsWith('/search'))).toBe(false);
   await panel.getByText(/Begriffe und Beziehungen anzeigen/).click();
-  await expect(panel.getByText('misst temperature')).toBeVisible();
-  await expect(panel.getByText('urn:nis:relation')).toBeVisible();
-  await expect(panel.getByText('misst Temperatur')).toBeVisible();
+  await expect(panel.getByText('misst temperature',{exact:true})).toBeVisible();
+  await expect(panel.getByText('urn:nis:relation',{exact:true})).toBeVisible();
+  await expect(panel.getByText('misst Temperatur',{exact:true})).toBeVisible();
   await panel.getByText('Projektquelle vorschlagen').click();
   await panel.getByLabel('Quellenname').fill('Testquelle');
   await panel.getByLabel('Revision',{exact:true}).fill('r1');
@@ -47,7 +47,12 @@ test('knowledge source requires explicit review and search remains user initiate
   const decision=calls.find(call=>call.method==='PATCH');
   expect(decision?.body).toMatchObject({status:'ACCEPTED',confirmed_review:true,expected_updated_at:'2026-01-01T00:00:00Z'});
   await panel.getByLabel('Suchbegriff').fill('Sensor'); await panel.getByRole('button',{name:'Suchen',exact:true}).click();
-  await expect(panel.getByText('urn:nis:retrieval')).toBeVisible();
+  const result=panel.getByRole('listitem').filter({hasText:'Ein Sensor misst Temperatur'});
+  const sourceFields=result.locator('dl > div').filter({has:page.getByRole('term',{name:'Quelle',exact:true})}).getByRole('definition');
+  await expect(sourceFields).toHaveText(['urn:nis:retrieval','urn:nis:quelle']);
+  const retrievalField=result.locator('dl > div').filter({has:page.getByRole('term',{name:'Trefferherkunft',exact:true})}).getByRole('definition');
+  await expect(retrievalField).toHaveText('urn:nis:retrieval');
+  await expect(result.getByText('misst Temperatur',{exact:true})).toBeVisible();
   await panel.getByLabel('Suchbegriff').fill('kein Treffer'); await panel.getByRole('button',{name:'Suchen',exact:true}).click();
   await expect(panel.getByText('Kein Treffer für diese Suche.')).toBeVisible();
   expect(calls.filter(call=>call.path.endsWith('/search'))).toHaveLength(2);

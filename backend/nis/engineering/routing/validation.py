@@ -124,6 +124,7 @@ class RoutingValidator:
         # A caller validating one atomic batch can reuse its post-mutation snapshot.
         self.physical_planner = physical_planner
         self.model_snapshot = None
+        self._snapshot_indexes = None
         if model_snapshot is not None:
             from backend.nis.engineering.communication.communication_repair import RepairPlanner
             tables = {'HardwareNode': 'engineering_hardware_nodes',
@@ -149,6 +150,25 @@ class RoutingValidator:
                 {key: self.model_snapshot[key] for key in ('topology', 'parameters')},
                 {kind: self.model_snapshot['tables'][name] for kind, name in tables.items()},
                 self.model_snapshot['tables']['engineering_routing_entries'])
+            self._index_snapshot()
+
+    def _index_snapshot(self):
+        # Derived only from this owned post-mutation snapshot. Preserve table
+        # order, including when a route requests references in another order.
+        self._snapshot_indexes = {
+            table: {str(row['id']): (ordinal, row) for ordinal, row in enumerate(self.model_snapshot['tables'][table])}
+            for table in ('engineering_hardware_nodes', 'engineering_hardware_interfaces',
+                          'engineering_functions', 'engineering_interfaces', 'engineering_messages',
+                          'engineering_signals', 'engineering_routing_entries')
+        }
+        self._snapshot_signals_by_message = {}
+        for ordinal, row in enumerate(self.model_snapshot['tables']['engineering_signals']):
+            self._snapshot_signals_by_message.setdefault(str(row.get('message_id')), []).append((ordinal, row))
+
+    def _indexed_signals(self, message_ids):
+        groups = self._snapshot_signals_by_message
+        return [row for _, row in sorted(
+            (item for key in set(message_ids) for item in groups.get(key, ())), key=lambda item: item[0])]
 
     def _snapshot_rows(self, table):
         snapshot = getattr(self, 'model_snapshot', None)
@@ -181,6 +201,7 @@ class RoutingValidator:
             'tables': {**{ENTITY_SPECS[kind].table: rows for kind, rows in planner.objects.items()},
                        'engineering_routing_entries': all_pages(list_routes)},
         })
+        validator._index_snapshot()
         return validator
 
     def _physical_path_mapping(
@@ -279,6 +300,11 @@ class RoutingValidator:
             return {}
         preview = self._snapshot_rows(table)
         if preview is not None:
+            indexes = getattr(self, '_snapshot_indexes', None)
+            if indexes is not None:
+                index = indexes[table]
+                return {str(row['id']): row for _, row in sorted(
+                    (index[key] for key in set(ids) if key in index), key=lambda item: item[0])}
             return {str(row['id']): row for row in preview if str(row['id']) in ids}
         with get_connection() as connection:
             rows = connection.execute(
@@ -384,6 +410,8 @@ class RoutingValidator:
             return set()
         preview = self._snapshot_rows('engineering_signals')
         if preview is not None:
+            if getattr(self, '_snapshot_indexes', None) is not None:
+                return {key for key in message_ids if self._snapshot_signals_by_message.get(key)}
             return {str(row['message_id']) for row in preview if str(row.get('message_id')) in message_ids}
         with get_connection() as connection:
             rows = connection.execute(
@@ -398,6 +426,8 @@ class RoutingValidator:
             return {}
         preview = self._snapshot_rows('engineering_signals')
         if preview is not None:
+            if getattr(self, '_snapshot_indexes', None) is not None:
+                preview = self._indexed_signals(message_ids)
             return {str(row['id']): row for row in preview if str(row.get('message_id')) in message_ids
                     and ((row.get('configuration') or {}).get('routing') or {}).get('enabled') is False}
         with get_connection() as connection:
@@ -857,15 +887,21 @@ class RoutingValidator:
     def validate_table(self, routes: list[dict[str, Any]]) -> dict[str, Any]:
         previous = getattr(self, 'physical_planner', None)
         previous_snapshot = getattr(self, 'model_snapshot', None)
+        previous_indexes = getattr(self, '_snapshot_indexes', None)
+        previous_signals = getattr(self, '_snapshot_signals_by_message', None)
         if previous is None and any((route.get('route') or {}).get('physical_paths') for route in routes):
             batch = self.for_current_batch(getattr(self, 'project_id', None))
             self.physical_planner, self.model_snapshot = batch.physical_planner, batch.model_snapshot
+            self._snapshot_indexes = batch._snapshot_indexes
+            self._snapshot_signals_by_message = batch._snapshot_signals_by_message
         try:
             results = [self.validate(route, exclude_route_id=str(route.get("id")) if route.get("id") else None) for route in routes]
         finally:
             # A later table read must see edited physical connections.
             self.physical_planner = previous
             self.model_snapshot = previous_snapshot
+            self._snapshot_indexes = previous_indexes
+            self._snapshot_signals_by_message = previous_signals
         table_errors = [] if results else [
             {
                 "code": "ROUTING_TABLE_EMPTY",
