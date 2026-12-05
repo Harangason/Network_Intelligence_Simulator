@@ -121,7 +121,7 @@ class CommunicationConfigBuilder:
         def network_info(endpoint, fallback=None):
             protocol = str(endpoint.get("protocol") or (fallback or {}).get("protocol") or "CUSTOM").upper()
             try:
-                technology = DEFAULT_TECHNOLOGY_REGISTRY.profile(protocol)['id']
+                technology = DEFAULT_TECHNOLOGY_REGISTRY.profile(protocol, fields=('id',))['id']
             except KeyError:
                 if protocol != 'CUSTOM':
                     raise EngineeringValidationError(f'Unbekannte Netzwerktechnologie {protocol}; vor der Simulation klären.')

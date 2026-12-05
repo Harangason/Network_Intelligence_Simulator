@@ -123,6 +123,46 @@ class PostgresVectorStore(VectorStore):
                  str(text), json.dumps(metadata, default=str),' '.join(retrieval_tokens(str(text))))).fetchone()
             return self._record(row)
 
+    def add_many(self, entries):
+        """Atomically upsert validated vectors in one project-bound operation.
+
+        Duplicate IDs retain the last supplied value, as repeated add() does.
+        """
+        from backend.nis.knowledge.semantic_vocabulary import retrieval_tokens
+
+        by_id = {}
+        for embedding_id, vector, text, metadata in entries:
+            metadata = dict(metadata)
+            if metadata.get("project_id", self.project_id) != self.project_id:
+                raise ValueError("Foreign project metadata is forbidden.")
+            metadata["project_id"] = self.project_id
+            identifier = str(embedding_id)
+            value = str(text)
+            by_id[identifier] = {
+                "embedding_id": identifier,
+                "embedding": self._vector(vector),
+                "text": value,
+                "metadata": json.loads(json.dumps(metadata, default=str)),
+                "lexical_text": " ".join(retrieval_tokens(value)),
+            }
+        with self._connection() as connection:
+            # Keep all writes and the final authority check within a savepoint,
+            # including when the caller supplied an already active transaction.
+            with connection.transaction():
+                if by_id:
+                    connection.execute(
+                        "INSERT INTO engineering_knowledge_vectors "
+                        "(project_id,space,embedding_id,embedding,text,metadata,lexical_text) "
+                        "SELECT %s,%s,row.embedding_id,row.embedding::vector,row.text,row.metadata,row.lexical_text "
+                        "FROM jsonb_to_recordset(%s::jsonb) AS row(embedding_id text,embedding text,"
+                        "text text,metadata jsonb,lexical_text text) "
+                        "ON CONFLICT (project_id,space,embedding_id) DO UPDATE SET "
+                        "embedding=EXCLUDED.embedding,text=EXCLUDED.text,metadata=EXCLUDED.metadata,"
+                        "lexical_text=EXCLUDED.lexical_text",
+                        (self.project_id, self.space, json.dumps(list(by_id.values()), default=str)))
+                self.assert_current(connection)
+        return len(by_id)
+
     def update(self, embedding_id, *, vector=None, text=None, metadata=None):
         with self._connection() as connection:
             row = connection.execute(

@@ -225,10 +225,21 @@ class EngineeringSemanticVocabulary:
 
     def concept_weights(self, value: str) -> dict[str, float]:
         tokens = engineering_tokens(value)
+        if type(self) is EngineeringSemanticVocabulary:
+            # One set per used phrase width preserves exact contiguous-token
+            # matching without reslicing the same text for every synonym.
+            widths = {len(alias) for aliases in self._aliases.values() for alias in aliases
+                      if alias and len(alias) <= len(tokens)}
+            phrases = {width: {tuple(tokens[index:index + width])
+                               for index in range(len(tokens) - width + 1)} for width in widths}
+            contains = lambda alias: alias in phrases.get(len(alias), ())
+        else:
+            # Custom vocabulary behavior remains authoritative for subclasses.
+            contains = lambda alias: self._contains(tokens, alias)
         weights = {
             concept.key: concept.weight
             for concept in self.concepts
-            if any(self._contains(tokens, alias) for alias in self._aliases[concept.key])
+            if any(contains(alias) for alias in self._aliases[concept.key])
         }
 
         relation_mutation = "intent:relation_mutation" in weights

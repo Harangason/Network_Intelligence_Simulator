@@ -211,8 +211,8 @@ class CanonicalKnowledgeService:
                     check_document_request()
                     if len(embeddings) != len(batch):
                         raise KnowledgeIndexUnavailable('Embedding batch did not cover every source.')
-                    for (document,metadata), vector in zip(batch,embeddings,strict=True):
-                        vectors.add(document.embedding_id,vector,document.text,metadata)
+                    vectors.add_many((document.embedding_id, vector, document.text, metadata)
+                                     for (document, metadata), vector in zip(batch, embeddings, strict=True))
                 connection.execute(
                     "DELETE FROM engineering_knowledge_vectors WHERE project_id=%s AND space=%s "
                     "AND (metadata->>'index_generation' IS DISTINCT FROM %s OR NOT (embedding_id = ANY(%s::text[])))",

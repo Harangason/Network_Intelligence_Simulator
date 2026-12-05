@@ -239,8 +239,15 @@ class HybridRetrievalService:
                 continue
             for node in node_matches:
                 self._merge(merged, self._candidate(node, "graph", 1.0, "Explicitly selected graph object."))
-            for item in graph_walk(seed):
-                path_nodes = self.graph.get_subgraph(item['path'], depth=0)['nodes']
+            # Resolve the same path identities together within this one read
+            # scope; every path still needs all its currently permitted nodes.
+            walked = list(graph_walk(seed))
+            path_ids = list(dict.fromkeys(identifier for item in walked for identifier in item['path']))
+            admitted = {node['id']: node for node in
+                        self.graph.get_subgraph(path_ids, depth=0)['nodes']} if path_ids else {}
+            for item in walked:
+                path_nodes = [admitted[identifier] for identifier in dict.fromkeys(item['path'])
+                              if identifier in admitted]
                 if len(path_nodes) != len(set(item['path'])) or not all(permitted(node) for node in path_nodes):
                     continue
                 graph_score = 1.0 / (1.0 + float(item["distance"]))

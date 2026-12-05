@@ -2,6 +2,8 @@
 
 ## 1.3.0 – 2026-12-04
 
+- PostgreSQL indexiert Graphkennungen je Projekt und Embeddingraum. Das Schema-Upgrade erhält vorhandene Quellen und Vektoren; Suchrechte und Quellenprüfungen bleiben maßgeblich.
+- Wissenssuche und Simulationsaufbau bündeln Vektorschreibvorgänge und Graphpfad-Prüfungen. Exakte Sprachmerkmale und Technologiekennungen vermeiden wiederholte Vollkopien; Quellen-, Projekt- und Widerrufsprüfungen bleiben erhalten.
 - Wissensbelege bewahren ihre Originalquelle. Eine abweichende Trefferherkunft wird zusätzlich getrennt angezeigt; Zitat, Revision und Fundstelle bleiben erhalten.
 - Große Planungen vermeiden wiederholte Vollsuchen im bereits eingelesenen Modell. Routing-, Signal-, Kapazitäts- und Zonenprüfungen behalten dabei ihre ursprünglichen Grenzen und Nachweise.
 - Die vollständige Routingprüfung liest auch ohne gespeicherte physische Pfade ihre Projektreferenzen einmal je Prüfbatch. Projektexporte verarbeiten einfache Werte direkt; Konvertierungen und geschützte Kopien bleiben erhalten.

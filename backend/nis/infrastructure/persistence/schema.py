@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-SCHEMA_VERSION = 32
+SCHEMA_VERSION = 33
 MIGRATION_LOCK_ID = 1_947_042_611
 
 
@@ -994,6 +994,7 @@ KNOWLEDGE_MIGRATION = (
     "ALTER TABLE engineering_knowledge_vectors ADD COLUMN search_text TSVECTOR GENERATED ALWAYS AS (to_tsvector('simple',COALESCE(lexical_text,text))) STORED",
     "CREATE INDEX IF NOT EXISTS idx_knowledge_text ON engineering_knowledge_vectors USING GIN(search_text)",
     "CREATE INDEX IF NOT EXISTS idx_knowledge_metadata ON engineering_knowledge_vectors USING GIN(metadata)",
+    "CREATE INDEX IF NOT EXISTS idx_knowledge_object_scope ON engineering_knowledge_vectors(project_id,space,(metadata->>'object_id'))",
     "CREATE INDEX IF NOT EXISTS idx_knowledge_source_review ON engineering_optimization_proposals(project_id,category,status)",
     """CREATE OR REPLACE FUNCTION engineering_invalidate_knowledge() RETURNS trigger
         LANGUAGE plpgsql AS $$ DECLARE scope TEXT; BEGIN
