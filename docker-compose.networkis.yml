@@ -40,6 +40,8 @@ services:
       NIS_DATA_DIR: /app/var/data
       NIS_RUNTIME_DIR: /app/var/runtime
       NIS_ARTIFACTS_DIR: /app/artifacts
+      # Steuerordner fuer den Aus-Schalter der Oberflaeche (Waechter: scripts/dev/nis-runtime-control.ps1).
+      NIS_CONTROL_DIR: /app/var/control
       NIS_LEGACY_DATA_ROOT: /app/backend/runtime
       NETWORKIS_TRACE_HOST_PATH: I:/PycharmProjects/My_first_Network_Simulator/SAVED
       NETWORKIS_TRACE_MOUNT_PATH: /trace-output
@@ -86,6 +88,7 @@ services:
       # Windows drive shares can fail with EIO while services remain alive.
       # Existing data must be copied and verified before the first cutover.
       - networkis-runtime-data:/app/var/data
+      - ./var/control:/app/var/control
       - type: bind
         source: ./SAVED
         target: /trace-output

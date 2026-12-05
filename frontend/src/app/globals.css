@@ -16054,3 +16054,32 @@ a {
 .fault-glossary dd { margin:6px 0 0; color:var(--muted); font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
 @media(max-width:760px) { .fault-builder {grid-template-columns:repeat(2,minmax(0,1fr));} }
 @media(max-width:480px) { .fault-builder {grid-template-columns:1fr;} }
+
+/* Aus-Schalter (lokal): NIS beenden / vollständig beenden */
+.nis-shutdown-trigger { display: inline-flex; align-items: center; justify-content: center; padding: 6px 8px; }
+.nis-shutdown-backdrop { position: fixed; inset: 0; z-index: 1300; display: grid; place-items: center; padding: 20px; background: var(--backdrop); backdrop-filter: blur(2px); }
+.nis-shutdown-dialog { width: min(460px, 100%); overflow: hidden; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface-raised); box-shadow: 0 24px 70px var(--shadow); color: var(--text); }
+.nis-shutdown-header { display: flex; align-items: flex-start; gap: 12px; padding: 16px; border-bottom: 1px solid var(--border); }
+.nis-shutdown-header > div { flex: 1; min-width: 0; }
+.nis-shutdown-header h2 { margin: 0; font-size: 14px; font-weight: 650; }
+.nis-shutdown-header p { margin: 4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.nis-shutdown-icon { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 36px; height: 36px; border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); border-radius: 6px; color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.nis-shutdown-icon.large { width: 48px; height: 48px; margin: 0 auto 16px; border-radius: 50%; }
+.nis-shutdown-close { padding: 0 6px; border: 0; border-radius: 5px; color: var(--muted); background: transparent; font-size: 20px; line-height: 1.2; cursor: pointer; }
+.nis-shutdown-close:hover:not(:disabled), .nis-shutdown-close:focus-visible { color: var(--text); background: var(--surface-hover); }
+.nis-shutdown-close:disabled { opacity: 0.4; cursor: not-allowed; }
+.nis-shutdown-body { padding: 16px; }
+.nis-shutdown-body > p { margin: 0; font-size: 13px; line-height: 1.6; }
+.nis-shutdown-body > p.nis-shutdown-note { margin-top: 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); background: var(--surface-inset); font-size: 12px; line-height: 1.5; }
+.nis-shutdown-body > p.nis-shutdown-note.critical { color: var(--text); border-color: color-mix(in srgb, var(--danger) 40%, transparent); background: color-mix(in srgb, var(--danger) 9%, transparent); }
+.nis-shutdown-body > p.nis-shutdown-error { margin-top: 12px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--danger) 50%, transparent); border-radius: 6px; color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); font-size: 12px; }
+.nis-shutdown-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border); background: var(--surface-inset); }
+.nis-shutdown-footer.end { justify-content: flex-end; }
+.nis-shutdown-footer > div { display: flex; gap: 8px; }
+.nis-shutdown-footer .button { min-height: 36px; padding: 0 14px; gap: 6px; }
+.button.nis-shutdown-confirm { color: #fff; background: var(--danger); }
+.button.nis-shutdown-confirm:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 88%, #000); }
+.nis-shutdown-done { position: fixed; inset: 0; z-index: 1400; display: grid; place-items: center; padding: 24px; background: var(--background); text-align: center; }
+.nis-shutdown-done > div { max-width: 380px; }
+.nis-shutdown-done h2 { margin: 0; font-size: 18px; }
+.nis-shutdown-done p { margin: 8px 0 0; color: var(--muted); font-size: 13px; line-height: 1.6; }

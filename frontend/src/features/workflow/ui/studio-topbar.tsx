@@ -7,6 +7,7 @@ import { EngineeringImportWizard } from "@/features/engineering/ui/engineering-i
 import { ProjectSyncNotice } from "@/features/projects/ui/project-sync-notice";
 import { ProjectActions } from "@/features/projects/ui/project-actions";
 import { RuntimeStatus } from "@/features/workflow/ui/runtime-status";
+import { NisShutdownButton } from "@/features/workflow/ui/nis-shutdown-button";
 import { StudioThemeControl } from "@/features/workflow/ui/studio-theme-control";
 import {
   ENGINEERING_AGENT_WIZARD_SESSION_EVENT,
@@ -86,6 +87,7 @@ export function StudioTopbar({ initialProjectId = "" }: { initialProjectId?: str
           <StudioThemeControl />
           <Link className="topbar-link" href={withProjectParam("/studio/settings", activeProjectId)}>Einstellungen</Link>
           <RuntimeStatus />
+          <NisShutdownButton />
         </div>
       </header>
       {importOpen && <EngineeringImportWizard onClose={() => setImportOpen(false)} />}

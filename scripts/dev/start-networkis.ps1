@@ -197,6 +197,10 @@ if (-not $networkisRunning) {
 }
 
 Write-Host "Starte NetworkIS inklusive Engineering-Datenbank..."
+# Steuerordner fuer den Aus-Schalter der Oberflaeche; ein alter Auftrag darf den neuen Start nicht beenden.
+$ControlDir = Join-Path $Root "var\control"
+$null = New-Item -ItemType Directory -Force -Path $ControlDir
+Remove-Item -LiteralPath (Join-Path $ControlDir "shutdown-request.json") -Force -ErrorAction SilentlyContinue
 Push-Location $Root
 try {
   $ComposeArguments = @("-f", $ComposeFile)
@@ -242,6 +246,11 @@ try {
 } finally {
   Pop-Location
 }
+
+# Waechter fuer den Aus-Schalter der Oberflaeche (laeuft hoechstens einmal, endet mit NetworkIS).
+$ShutdownWatcher = Join-Path $PSScriptRoot "nis-runtime-control.ps1"
+Start-Process -FilePath (Get-Process -Id $PID).Path -WindowStyle Hidden -WorkingDirectory $Root -ArgumentList @(
+  "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ('"{0}"' -f $ShutdownWatcher), "-Action", "watch") | Out-Null
 
 Write-Host ""
 Write-Host "NetworkIS laeuft unter:"
