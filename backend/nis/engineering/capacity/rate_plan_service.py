@@ -6,6 +6,7 @@ import math
 from typing import Any
 
 from backend.nis.engineering.capacity.dimensioning import bus_rate_plan
+from backend.nis.engineering.capacity.release_profile_service import release_profile
 
 
 class TechnologyRatePlanService:
@@ -52,14 +53,23 @@ class TechnologyRatePlanService:
         for index, message in enumerate(messages):
             if not isinstance(message, dict):
                 return {"error": f"messages[{index}] must be an object.", "catalog_sha256": catalog_hash}, 400
-            extra_message_fields = set(message) - {"payload_bytes", "cycle_ms"}
+            extra_message_fields = set(message) - {"payload_bytes", "cycle_ms", "transmission"}
             if extra_message_fields:
                 return {"error": f"messages[{index}] has unsupported field(s): " + ", ".join(sorted(extra_message_fields)), "catalog_sha256": catalog_hash}, 400
             size, cycle = message.get("payload_bytes"), message.get("cycle_ms")
-            if type(size) is not int or not 0 <= size <= max_payload or type(cycle) not in (int, float) or cycle < 0.001 or cycle > 1_000_000_000 or not math.isfinite(cycle):
-                return {"error": f"messages[{index}] payload_bytes must be 0..{max_payload} and cycle_ms must be finite from 0.001 to 1000000000.", "catalog_sha256": catalog_hash}, 400
+            if type(size) is not int or not 0 <= size <= max_payload:
+                return {"error": f"messages[{index}] payload_bytes must be 0..{max_payload}.", "catalog_sha256": catalog_hash}, 400
+            contract = message.get("transmission", {"mode": "CYCLIC"})
+            if cycle is not None and (type(cycle) not in (int, float) or cycle < 0.001 or cycle > 1_000_000_000 or not math.isfinite(cycle)):
+                return {"error": f"messages[{index}] cycle_ms must be null or finite from 0.001 to 1000000000.", "catalog_sha256": catalog_hash}, 400
+            release, error = release_profile(cycle, contract)
+            if error:
+                return {"error": f"messages[{index}]: {error}", "catalog_sha256": catalog_hash}, 400
+            if release["errors"]:
+                return {"error": f"messages[{index}] has invalid transmission contract.", "catalog_sha256": catalog_hash,
+                        "release_profile": release}, 422
             traffic.append({"id": f"rate-plan-{index}", "dlc": size, "cycle_ms": cycle,
-                            "configuration": {"transmission": {"mode": "CYCLIC", "period_ms": cycle}}})
+                            "configuration": {"communication_contract": {"transmission": contract}}})
         try:
             plan = bus_rate_plan(technology, traffic, {
                 "technology": technology,

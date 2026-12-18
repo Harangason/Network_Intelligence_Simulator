@@ -24,6 +24,7 @@ from backend.nis.engineering.simulation import update_campaign_record
 from backend.nis.communication import DEFAULT_TECHNOLOGY_ONBOARDING, DEFAULT_TECHNOLOGY_REGISTRY as COMMUNICATION_TECHNOLOGY_REGISTRY
 from backend.nis.communication.services.evaluation import TechnologyEvaluationService
 from backend.nis.engineering.capacity.rate_plan_service import TechnologyRatePlanService
+from backend.nis.engineering.capacity.release_profile_service import ReleaseProfileService
 
 
 api = Blueprint("api", __name__)
@@ -203,6 +204,17 @@ def plan_technology_rate():
     body, status = TechnologyRatePlanService(
         COMMUNICATION_TECHNOLOGY_REGISTRY, JOBS.simulations
     ).plan(payload)
+    return jsonify(body), status
+
+
+@api.post("/technologies/release-profiles")
+def technology_release_profiles():
+    if request.content_length is not None and request.content_length > 131_072:
+        return jsonify({"error": "Request body exceeds the 128 KiB limit."}), 413
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or set(payload) != {"messages"}:
+        return jsonify({"error": "A JSON object containing only messages is required."}), 400
+    body, status = ReleaseProfileService().profile_messages(payload["messages"])
     return jsonify(body), status
 
 

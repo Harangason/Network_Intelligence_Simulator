@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.0 – 2026-12-18
+
+- Übertragungsprofile prüfen zyklische, Ereignis-, Anforderungs- und Mischfreigaben über eine begrenzte API; Ratenpläne berücksichtigen explizite Freigabeverträge.
+
 ## 1.6.0 – 2026-12-18
 
 - Explizite periodische Nachrichten erhalten native, technologiegebundene Ratenpläne über die API; veraltete Kataloge und ungültige Eingaben werden abgewiesen.

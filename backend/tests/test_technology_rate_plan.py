@@ -1,6 +1,7 @@
 import hashlib
 
 import pytest
+from flask import Flask
 
 from backend.nis.communication import DEFAULT_TECHNOLOGY_REGISTRY as registry
 from backend.nis.engineering.capacity.rate_plan_service import TechnologyRatePlanService
@@ -77,6 +78,67 @@ def test_unrecognized_timing_options_are_not_silently_ignored(service):
     body, status = service.plan(request(messages=[{"payload_bytes": 8, "cycle_ms": 10,
                                                    "period_ms": 5}]))
     assert status == 400 and "period_ms" in body["error"]
+
+
+def test_rate_plan_accepts_explicit_event_release_contract(service):
+    body, status = service.plan(request(technology="can", parameters={}, target_load_percent=10,
+        messages=[{"payload_bytes": 8, "cycle_ms": None,
+                   "transmission": {"mode": "EVENT", "trigger": "explicit",
+                                    "minimum_interval_ms": 100, "release_times_ms": [0, 100]}}]))
+    assert status == 200, body
+    assert body["plan"]["candidates"]
+
+
+def test_event_rate_plan_demand_tracks_minimum_release_interval(service):
+    def load(contract):
+        body, status = service.plan(request(technology="can", parameters={}, target_load_percent=10,
+            messages=[{"payload_bytes": 8, "cycle_ms": None, "transmission": contract}]))
+        assert status == 200, body
+        return body["plan"]["candidates"][0]["load_percent"]
+    cyclic = load({"mode": "CYCLIC", "period_ms": 100})
+    event_100 = load({"mode": "EVENT", "trigger": "explicit", "minimum_interval_ms": 100})
+    event_50 = load({"mode": "EVENT", "trigger": "explicit", "minimum_interval_ms": 50})
+    assert event_100 == pytest.approx(cyclic)
+    assert event_50 == pytest.approx(event_100 * 2)
+
+
+def test_release_profiles_endpoint_preserves_order_and_rejects_unverifiable_requests():
+    from backend.nis.interfaces.http.simulation import api
+    app = Flask(__name__)
+    app.register_blueprint(api)
+    client = app.test_client()
+    response = client.post("/technologies/release-profiles", json={"messages": [
+        {"cycle_ms": 20, "transmission": {"mode": "CYCLIC"}},
+        {"cycle_ms": None, "transmission": {"mode": "EVENT", "trigger": "explicit",
+                                               "minimum_interval_ms": 50}},
+    ]})
+    assert response.status_code == 200
+    data = response.get_json()["profiles"]
+    assert [item["mode"] for item in data] == ["CYCLIC", "EVENT"]
+    assert [item["period_ms"] for item in data] == [20, 50]
+    assert data[1]["load_basis"] == "BOUNDED_EVENT_DEMAND"
+    rejected = client.post("/technologies/release-profiles", json={"messages": [
+        {"cycle_ms": 10, "transmission": {"mode": "ON_REQUEST", "request_source": "bus_message",
+                                             "minimum_interval_ms": 100}}
+    ]})
+    assert rejected.status_code == 200
+    assert "verified request/response pairs" in rejected.get_json()["profiles"][0]["errors"][0]
+    missing_mode = client.post("/technologies/release-profiles", json={"messages": [
+        {"cycle_ms": 10, "transmission": {"trigger": "explicit", "minimum_interval_ms": 50}}
+    ]})
+    assert missing_mode.status_code == 200
+    assert "mode is required" in missing_mode.get_json()["profiles"][0]["errors"][0]
+    no_mode_interval = client.post("/technologies/release-profiles", json={"messages": [
+        {"cycle_ms": 10, "transmission": {"minimum_interval_ms": 50}}
+    ]})
+    assert no_mode_interval.status_code == 200
+    assert "mode is required" in no_mode_interval.get_json()["profiles"][0]["errors"][0]
+    tiny_period = client.post("/technologies/release-profiles", json={"messages": [
+        {"cycle_ms": None, "transmission": {"mode": "EVENT", "trigger": "explicit",
+                                                "minimum_interval_ms": 1e-320}}
+    ]})
+    assert tiny_period.status_code == 200
+    assert "minimum_interval_ms" in tiny_period.get_json()["profiles"][0]["errors"][0]
 
 
 def test_empty_native_can_parameters_keep_candidate_load_and_all_traffic(service):
