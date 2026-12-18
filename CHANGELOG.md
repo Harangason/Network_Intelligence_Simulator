@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.0 – 2026-12-18
+
+- Technologieevaluation per API nutzt native Parameterprüfung und registrierte Lastmodelle mit kataloggebundener Revision; fehlende Parameterbelege bleiben als UNVERIFIED sichtbar.
+
 ## 1.4.0 – 2026-12-18
 
 - Drei repo-spezifische Entwicklungsrollen für Claude Code und Codex ergänzt; kurze Nutzungshinweise dokumentiert.
