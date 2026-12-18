@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.0 – 2026-12-18
+
+- Drei repo-spezifische Entwicklungsrollen für Claude Code und Codex ergänzt; kurze Nutzungshinweise dokumentiert.
+
+
 ## 1.3.0 – 2026-12-04
 
 - PostgreSQL indexiert Graphkennungen je Projekt und Embeddingraum. Das Schema-Upgrade erhält vorhandene Quellen und Vektoren; Suchrechte und Quellenprüfungen bleiben maßgeblich.
