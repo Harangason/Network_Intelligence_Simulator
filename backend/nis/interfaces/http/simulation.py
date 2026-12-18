@@ -218,6 +218,20 @@ def technology_release_profiles():
     return jsonify(body), status
 
 
+@api.post("/technologies/burst")
+def technology_burst():
+    if request.content_length is not None and request.content_length > 131_072:
+        return jsonify({"error": "Request body exceeds the 128 KiB limit."}), 413
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "A JSON object is required."}), 400
+    from backend.nis.engineering.capacity.burst_service import simulate_burst
+    try:
+        return jsonify(simulate_burst(payload)), 200
+    except (ValueError, TypeError) as error:
+        return jsonify({"error": str(error)}), 400
+
+
 @api.post("/technologies/audit")
 def audit_technology_parameters():
     payload = request.get_json(silent=True)

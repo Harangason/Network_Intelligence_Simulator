@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.0 – 2026-12-18
+
+- Zeitaufgelöste Burstsimulation ergänzt; native Freigabeprofile begrenzen Last und ungültige oder übergroße Zeitraster werden abgewiesen.
+
 ## 1.7.0 – 2026-12-18
 
 - Übertragungsprofile prüfen zyklische, Ereignis-, Anforderungs- und Mischfreigaben über eine begrenzte API; Ratenpläne berücksichtigen explizite Freigabeverträge.
