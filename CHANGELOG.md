@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.0 – 2026-12-18
+
+- Explizite periodische Nachrichten erhalten native, technologiegebundene Ratenpläne über die API; veraltete Kataloge und ungültige Eingaben werden abgewiesen.
+
 ## 1.5.0 – 2026-12-18
 
 - Technologieevaluation per API nutzt native Parameterprüfung und registrierte Lastmodelle mit kataloggebundener Revision; fehlende Parameterbelege bleiben als UNVERIFIED sichtbar.

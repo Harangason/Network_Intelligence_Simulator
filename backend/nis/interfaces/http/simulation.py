@@ -23,6 +23,7 @@ from backend.nis.engineering.simulation import get_campaign_record
 from backend.nis.engineering.simulation import update_campaign_record
 from backend.nis.communication import DEFAULT_TECHNOLOGY_ONBOARDING, DEFAULT_TECHNOLOGY_REGISTRY as COMMUNICATION_TECHNOLOGY_REGISTRY
 from backend.nis.communication.services.evaluation import TechnologyEvaluationService
+from backend.nis.engineering.capacity.rate_plan_service import TechnologyRatePlanService
 
 
 api = Blueprint("api", __name__)
@@ -189,6 +190,19 @@ def evaluate_technology():
     body, status = TechnologyEvaluationService(
         COMMUNICATION_TECHNOLOGY_REGISTRY, JOBS.simulations
     ).evaluate(payload)
+    return jsonify(body), status
+
+
+@api.post("/technologies/rate-plan")
+def plan_technology_rate():
+    if request.content_length is not None and request.content_length > 131_072:
+        return jsonify({"error": "Request body exceeds the 128 KiB limit."}), 413
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"error": "A JSON object is required."}), 400
+    body, status = TechnologyRatePlanService(
+        COMMUNICATION_TECHNOLOGY_REGISTRY, JOBS.simulations
+    ).plan(payload)
     return jsonify(body), status
 
 
