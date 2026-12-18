@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.0 – 2026-12-18
+
+- Optionale Nachrichtenfristen und begrenzte automatische Phasenoptimierung für Burst-Szenarien ergänzt.
+
 ## 1.8.0 – 2026-12-18
 
 - Zeitaufgelöste Burstsimulation ergänzt; native Freigabeprofile begrenzen Last und ungültige oder übergroße Zeitraster werden abgewiesen.

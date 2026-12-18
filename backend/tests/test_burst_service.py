@@ -102,3 +102,27 @@ def test_http_route_maps_invalid_burst_to_400():
     response = app.test_client().post("/technologies/burst", json={"durationMs": 1, "windowMs": 2, "frames": [_frame()]})
     assert response.status_code == 400
     assert "error" in response.get_json()
+
+
+def test_optimizer_preserves_four_periodic_release_counts_and_bounds_metrics():
+    frames = [_frame(messageRef=f"m{i}", cycleTimeMs=4, sourceCycleMs=4) for i in range(4)]
+    base = simulate_burst({"durationMs": 40, "windowMs": 4, "frames": frames})
+    optimized = simulate_burst({"durationMs": 40, "windowMs": 4, "frames": frames, "optimize": True})
+    assert optimized["optimization"]["evaluated"] <= 33
+    assert optimized["traceTotal"] == base["traceTotal"] == 40
+    assert optimized["optimization"]["result"]["missCount"] <= optimized["optimization"]["baseline"]["missCount"]
+    assert optimized["optimization"]["result"]["peakDemandPercent"] <= optimized["optimization"]["baseline"]["peakDemandPercent"] + 1e-9
+    assert optimized["optimization"]["result"]["maxLatencyMs"] <= optimized["optimization"]["baseline"]["maxLatencyMs"] + 1e-9
+
+
+def test_sparse_event_times_do_not_change_under_optimization():
+    event = _frame(messageRef="event", cycleTimeMs=None, sourceCycleMs=None,
+                   transmission={"mode": "EVENT", "minimum_interval_ms": 2, "trigger": "explicit", "release_times_ms": [1, 7]})
+    res = simulate_burst({"durationMs": 10, "windowMs": 1, "frames": [event], "optimize": True})
+    assert [x["releaseMs"] for x in res["trace"]] == [1, 7]
+
+
+@pytest.mark.parametrize("timing", [None, {"phaseMs": 5}, {"unknown": 1}, {"deadlineMs": 0}])
+def test_rejects_malformed_timing(timing):
+    with pytest.raises(ValueError):
+        simulate_burst({"durationMs": 10, "windowMs": 1, "frames": [_frame(timing=timing)]})
